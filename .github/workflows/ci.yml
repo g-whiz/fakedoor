@@ -1,0 +1,99 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches: [main, "feature/**"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref == 'refs/heads/main' && github.run_id || github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  check:
+    name: Run every check on Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - &checkout
+        name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - &toolchain
+        name: Install the Rust toolchain that rust-toolchain.toml pins
+        run: rustup toolchain install --no-self-update
+      # The action checks each download against the SHA-256 that its pinned commit holds.
+      - name: Install the check tools
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+        with:
+          tool: just@1.59.0,shellcheck@0.11.0,typos@1.53.0,taplo@0.10.0,cargo-machete@0.10.1,cargo-deny@0.22.3,cargo-nextest@0.9.154
+          fallback: none
+      - name: Install actionlint
+        env:
+          ACTIONLINT_VERSION: 1.7.12
+          ACTIONLINT_SHA256: 8aca8db96f1b94770f1b0d72b6dddcb1ebb8123cb3712530b08cc387b349a3d8
+        run: |
+          set -euo pipefail
+          archive="actionlint_${ACTIONLINT_VERSION}_linux_amd64.tar.gz"
+          work="$(mktemp -d)"
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 --output "${work}/${archive}" \
+            "https://github.com/rhysd/actionlint/releases/download/v${ACTIONLINT_VERSION}/${archive}"
+          printf '%s  %s\n' "${ACTIONLINT_SHA256}" "${work}/${archive}" | sha256sum --check --strict -
+          mkdir -p "${HOME}/.local/bin"
+          tar -xzf "${work}/${archive}" -C "${HOME}/.local/bin" actionlint
+          printf '%s\n' "${HOME}/.local/bin" >>"${GITHUB_PATH}"
+      - name: Run just check
+        run: just check
+
+  ci-only:
+    name: Run ${{ matrix.recipe }} on Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        recipe: [check-features, check-msrv]
+    steps:
+      - *checkout
+      - *toolchain
+      - name: Install just and cargo-hack
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+        with:
+          tool: just@1.59.0,cargo-hack@0.6.48
+          fallback: none
+      - name: Run the recipe
+        env:
+          RECIPE: ${{ matrix.recipe }}
+        run: just "${RECIPE}"
+
+  coverage:
+    name: Measure test coverage on Linux
+    runs-on: ubuntu-24.04
+    timeout-minutes: 60
+    steps:
+      - *checkout
+      - *toolchain
+      - name: Install the LLVM tools of the toolchain
+        run: rustup component add llvm-tools
+      - name: Install just, cargo-nextest, and cargo-llvm-cov
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+        with:
+          tool: just@1.59.0,cargo-nextest@0.9.154,cargo-llvm-cov@0.9.4
+          fallback: none
+      - name: Write the coverage report
+        run: just coverage
+      - name: Keep the coverage report
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-lcov
+          path: target/lcov.info
+          if-no-files-found: error
+          retention-days: 14
