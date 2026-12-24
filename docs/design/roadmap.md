@@ -143,7 +143,7 @@ The full contract run in M5 covers the rows not marked "Early", ordered by how m
 
 | Order | Behaviour to confirm | Used from | What depends on it |
 | --- | --- | --- | --- |
-| Early | OBO keeps `sid`, and its token expires before the assertion does | M3 | Every OBO chain, session tracking |
+| Early | OBO keeps `sid`, and its token can outlive the assertion | M3 | Every OBO chain, session tracking |
 | Early | `sub` in a user's access token is pairwise for each resource | M2 | Every API that stores `sub` |
 | Early | Live SCIM group traffic: probe attribute, batch size, membership check, and `DELETE` | M4 | Group provisioning |
 | 4 | `iat` and `nbf` are 300 s before issue, and `ext_expires_in` equals `expires_in` | M1 | Every token |

@@ -75,7 +75,7 @@ Each object belongs to one tenant, and its identifier is unique only within that
 
 | Object | Identified by | Holds or refers to |
 | --- | --- | --- |
-| Tenant | `id`, a GUID | Domains, offset, random generator, secret for `sub`, `v1Issuer`, and two OBO switches: `oboCopySid`, and `oboCapExpiry`, which ends a token before its assertion |
+| Tenant | `id`, a GUID | Domains, offset, random generator, secret for `sub`, `v1Issuer`, and two OBO switches: `oboCopySid`, on by default, and `oboCapExpiry`, off by default, which ends a token before its assertion |
 | Domain | DNS name, unique in the emulator | The tenant |
 | User | `id`, `userPrincipalName` | The properties in the next table, `amr`, and the time of the last session revocation |
 | Group | `id` | `displayName`, `securityEnabled`, `mailEnabled`, users and nested groups as members |

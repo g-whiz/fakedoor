@@ -331,7 +331,9 @@ The new token has these values:
 - `aud`, `scp`, and `roles` are the next API, the user's grants to the caller for it, and the user's app roles on it (D OBO).
 - `appid` or `azp`, and `appidacr` or `azpacr`, are the caller and its credential type (A: the definition of the claims, D ATREF).
 - `oid`, `tid`, `amr`, and `acr` are copied (A: the user stays the principal, D OBO). `oid` is always present, even without the scope `profile` or when the assertion lacks it (A). `sub`, `uti`, `iat`, and `nbf` are new, under Section 10 (A).
-- `sid` is copied, and `exp` is the earlier of the token's own expiry and 1 to 2 s before the `exp` of the assertion. Both are A, from an unpublished observation on a test tenant, to be confirmed. Both are on by default, and the tenant properties `oboCopySid` and `oboCapExpiry` turn them off. If the cap leaves no lifetime, the result is 500133.
+- `sid` is copied by default, because tokens of one session share it (A: no source mentions OBO). The tenant property `oboCopySid` turns this off.
+- `exp` follows Section 10.2, and the assertion does not limit it (A: no source states a limit). The tenant property `oboCapExpiry`, off by default, ends the token 1 to 2 s before the assertion instead. If that leaves no lifetime, the result is 500133.
+- No source settles either behaviour, so an application that relies on one needs tests with both values of its property.
 - A refresh token is returned only with `offline_access` (D OBO). It belongs to the caller, and the assertion does not limit it (A). A chain can have any number of hops (A: no source gives a limit).
 
 ## 8. UserInfo
