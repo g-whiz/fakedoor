@@ -1,0 +1,2 @@
+action.yaml:5: uses: 'evil/action@main' is not pinned to a full 40-character commit SHA
+tools/setup/action.yml:5: uses: 'evil/action@main' is not pinned to a full 40-character commit SHA

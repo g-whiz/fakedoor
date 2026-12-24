@@ -1,0 +1,20 @@
+lib.rs:3: comment other than API documentation
+lib.rs:4: comment with four or more slashes, which is not API documentation
+lib.rs:5: block comment, which is not API documentation
+lib.rs:6: block documentation comment, write API documentation with ///
+lib.rs:8: block documentation comment, write API documentation with //!
+lib.rs:9: block comment, which is not API documentation
+lib.rs:11: comment contains TODO
+lib.rs:13: comment contains FIXME
+lib.rs:15: comment other than API documentation
+lib.rs:16: comment other than API documentation
+lib.rs:17: comment other than API documentation
+lib.rs:19: comment other than API documentation
+lib.rs:20: comment other than API documentation
+lib.rs:22: comment other than API documentation
+lib.rs:23: comment other than API documentation
+lib.rs:24: comment other than API documentation
+lib.rs:25: block comment, which is not API documentation
+lib.rs:26: comment with four or more slashes, which is not API documentation
+lib.rs:27: comment other than API documentation
+lib.rs:27: comment contains TODO

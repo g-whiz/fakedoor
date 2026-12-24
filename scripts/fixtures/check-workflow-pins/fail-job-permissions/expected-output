@@ -1,0 +1,6 @@
+.github/workflows/ci.yml:6: job-level permissions 'write-all' grant more than read access
+.github/workflows/ci.yml:12: job-level permission 'id-token: write' grants more than read access
+.github/workflows/ci.yml:14: job-level permission 'contents: write' grants more than read access
+.github/workflows/ci.yml:17: job-level permissions key has no value
+.github/workflows/ci.yml:19: cannot read the line: a flow collection holds the permissions of a job
+.github/workflows/ci.yml:20: cannot read the line: an alias could hide the permissions of a job

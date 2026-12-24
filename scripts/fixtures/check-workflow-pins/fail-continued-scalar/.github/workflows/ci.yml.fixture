@@ -1,0 +1,13 @@
+on: push
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: "quoted
+          text"
+        run: "true"
+      - name: plain
+          text
+        run: "true"

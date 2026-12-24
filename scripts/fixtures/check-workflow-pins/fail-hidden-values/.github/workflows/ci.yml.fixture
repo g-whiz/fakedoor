@@ -1,0 +1,12 @@
+on: "pull_request\u005ftarget"
+permissions: read-all
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - &step { uses: evil/action@main }
+      - run: !!str |
+          true
+      - ?
+          uses
+        : evil/action@main

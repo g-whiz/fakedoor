@@ -1,0 +1,12 @@
+on: push
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - &step uses: evil/action@main
+      - name: &key uses
+        run: "true"
+      - *key : evil/action@main
+      - { *key : evil/action@main }

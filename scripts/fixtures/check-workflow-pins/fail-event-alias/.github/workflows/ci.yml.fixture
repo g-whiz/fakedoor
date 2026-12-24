@@ -1,0 +1,8 @@
+name: &event pull_request_target
+on: *event
+permissions: read-all
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - run: 'true'

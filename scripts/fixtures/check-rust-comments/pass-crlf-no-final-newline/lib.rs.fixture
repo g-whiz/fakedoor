@@ -1,0 +1,5 @@
+/// Reads a byte.<<CR>>
+pub fn read() -> u8 {<<CR>>
+    let value = 0_u8;<<CR>>
+    value<<CR>>
+}<<EOF>>

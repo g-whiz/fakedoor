@@ -1,0 +1,29 @@
+# Demo Design
+
+ZZP-1. Every widget is round.
+
+**ZZB-1.** Every gadget is square.
+
+| Identifier | Rule |
+| --- | --- |
+| ZZT-1 | Every gear is flat. |
+
+````markdown
+```text
+```
+
+ZZF-1. A label in a fenced example.
+
+| ZZG-1 | A table row in a fenced example. |
+````
+
+SHA-256 is a digest that starts a paragraph without a full stop.
+
+The text is encoded in
+UTF-8. The label form at a wrapped line starts no paragraph.
+
+- ZZL-1. A list item cites a rule of another project.
+
+ZZR-1 and ZZR-2 start a paragraph that cites two rules.
+
+**ZZH-1. A bold sentence that is no label.**

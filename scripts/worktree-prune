@@ -1,0 +1,117 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    cat <<'USAGE'
+usage: worktree-prune
+
+Removes the worktrees and local branches that are already squash-merged into
+main. A branch counts as merged when its commits change something and merging it
+into main would leave the tree of main unchanged. Skips the current branch, a
+branch that a rebase or bisect is using or that is checked out twice, and the
+current worktree. Skips a worktree with uncommitted or untracked changes, or
+with ignored files other than the build output in target/ and __pycache__/, or
+with files marked assume-unchanged or skip-worktree, because git status does not
+show edits to them. Files that a sparse checkout leaves out are no obstacle. Does
+nothing while merge-branch is running, which also runs the post-merge hook. When
+git cannot remove a worktree or delete a branch, reports it, goes on with the
+next branch, and exits 1 at the end.
+USAGE
+}
+
+readonly MAIN=main
+
+if [[ $# -gt 0 ]]; then
+    usage
+    [[ "$1" == "-h" || "$1" == "--help" ]] && exit 0
+    exit 2
+fi
+
+# shellcheck source=scripts/worktrees.bash
+source "$(dirname "${BASH_SOURCE[0]}")/worktrees.bash"
+
+say() {
+    printf 'worktree-prune: %s\n' "$*"
+}
+
+die() {
+    say "$@" >&2
+    exit 1
+}
+
+git rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "not inside a git working tree"
+git show-ref --verify --quiet "refs/heads/${MAIN}" || exit 0
+
+common_dir="$(git rev-parse --path-format=absolute --git-common-dir)"
+lock_status=0
+take_lock "${common_dir}" || lock_status=$?
+if [[ ${lock_status} -eq 75 ]]; then
+    say "merge-branch or another worktree-prune is running, so nothing is removed"
+    exit 0
+fi
+[[ ${lock_status} -eq 0 ]] || die "cannot lock ${common_dir}/merge-branch.lock"
+
+git worktree prune
+here="$(git rev-parse --show-toplevel)"
+here_branch="$(git symbolic-ref --quiet --short HEAD || true)"
+main="$(git rev-parse "refs/heads/${MAIN}^{commit}")"
+main_tree="$(git rev-parse "${main}^{tree}")"
+read_worktrees || die "git worktree list failed"
+branches="$(git for-each-ref --format='%(refname:lstrip=2)' refs/heads/)"
+
+failed=false
+while IFS= read -r branch; do
+    [[ "${branch}" != "${MAIN}" && "${branch}" != "${here_branch}" ]] || continue
+    tip="$(git rev-parse --verify --quiet "refs/heads/${branch}^{commit}")" || continue
+    merged_tree="$(git merge-tree --write-tree "${main}" "${tip}" 2>/dev/null)" || continue
+    [[ "${merged_tree}" == "${main_tree}" ]] || continue
+    ! git diff --quiet "${main}...${tip}" || continue
+
+    operation="$(operation_on_branch "${common_dir}" "${branch}")"
+    if [[ -n "${operation}" ]]; then
+        say "skipping ${branch}, a rebase or bisect is using it: ${operation}"
+        continue
+    fi
+    worktree=""
+    count=0
+    for index in "${!worktree_paths[@]}"; do
+        [[ "${worktree_refs[index]}" == "refs/heads/${branch}" ]] || continue
+        worktree="${worktree_paths[index]}"
+        count=$((count + 1))
+    done
+    if [[ ${count} -gt 1 ]]; then
+        say "skipping ${branch}, it is checked out in ${count} worktrees"
+        continue
+    fi
+    if [[ -n "${worktree}" ]]; then
+        if [[ "${worktree}" == "${here}" ]]; then
+            say "skipping ${branch}, it is the current worktree"
+            continue
+        fi
+        loss="$(worktree_loss "${worktree}")"
+        if [[ -n "${loss}" ]]; then
+            say "skipping ${branch}, its worktree ${worktree} is not safe to remove: ${loss}"
+            continue
+        fi
+        if ! git worktree remove "${worktree}"; then
+            say "skipping ${branch}, its worktree ${worktree} was not removed" >&2
+            failed=true
+            continue
+        fi
+        say "removed the worktree ${worktree}"
+    fi
+    if ! delete_error="$(git update-ref -d "refs/heads/${branch}" "${tip}" 2>&1)"; then
+        now="$(git rev-parse --verify --quiet "refs/heads/${branch}")" || true
+        if [[ "${now}" == "${tip}" ]]; then
+            say "deleting the branch ${branch} failed: ${delete_error}" >&2
+            failed=true
+        elif [[ -n "${now}" ]]; then
+            say "skipping ${branch}, it moved after the merged check"
+        else
+            say "skipping ${branch}, another process deleted it"
+        fi
+        continue
+    fi
+    say "deleted the merged branch ${branch}"
+done <<<"${branches}"
+[[ "${failed}" == false ]] || exit 1

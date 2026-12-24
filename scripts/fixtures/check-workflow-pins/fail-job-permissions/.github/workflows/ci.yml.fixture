@@ -1,0 +1,23 @@
+on: push
+permissions:
+  contents: read
+jobs:
+  scalar:
+    permissions: write-all
+    runs-on: ubuntu-latest
+  block:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+  flow:
+    permissions: { contents: write }
+    runs-on: ubuntu-latest
+  empty:
+    permissions:
+    runs-on: ubuntu-latest
+  whole: { runs-on: ubuntu-latest, permissions: write-all }
+  aliased: *job
+  readable:
+    permissions: read-all
+    runs-on: ubuntu-latest

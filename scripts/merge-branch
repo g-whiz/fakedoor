@@ -1,0 +1,319 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    cat <<'EOF'
+usage: merge-branch BRANCH [--message SUBJECT] [--push]
+
+Squash-merges BRANCH onto main from the main checkout. Makes the commit in a
+temporary worktree, where the commit hooks run, and then fast-forwards main to
+it, so a failure or an interrupt before that leaves the main checkout as it was.
+The commit subject is SUBJECT, or by default the subject of the branch's first
+commit, and the body holds the subject and body of every commit on the branch,
+oldest first, with attribution lines removed.
+
+Refuses in these cases:
+- The main checkout or the branch's worktree has uncommitted or untracked changes.
+- The branch's worktree holds ignored files other than the build output in
+  target/ and __pycache__/, because removing the worktree would delete them.
+- The branch's worktree holds files marked assume-unchanged or skip-worktree,
+  because git status does not show edits to them. Files that a sparse checkout
+  leaves out are no obstacle.
+- The branch adds a file over an ignored one in the main checkout.
+- The branch's worktree is locked, or the branch is checked out twice.
+- A rebase or bisect is using the branch.
+- Another merge-branch or worktree-prune is running.
+- --push is given and there is no origin remote.
+
+Then, only once main holds the squash commit, removes the branch's worktree with
+git worktree remove and deletes the branch, both only while the branch still
+points at the squashed commit and main still holds the squash. Contacts no
+remote, unless --push is given. With --push, first pushes main to origin, and at
+the end deletes BRANCH on origin when its tip there is part of the squash. When
+a step after the commit fails, prints the steps that remain and exits 1. Those
+steps remove the worktree and the branch with just worktree-prune, which first
+checks again that nothing is lost. A failed push leaves the worktree and the
+branch in place.
+EOF
+}
+
+say() {
+    printf 'merge-branch: %s\n' "$*"
+}
+
+warn() {
+    say "$@" >&2
+}
+
+die() {
+    warn "$@"
+    exit 1
+}
+
+readonly MAIN=main
+scripts="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+readonly scripts
+# shellcheck source=scripts/worktrees.bash
+source "${scripts}/worktrees.bash"
+
+branch=""
+subject=""
+push=false
+while [[ $# -gt 0 ]]; do
+    case "$1" in
+        -h | --help)
+            usage
+            exit 0
+            ;;
+        --message | -m)
+            [[ $# -ge 2 ]] || die "--message needs a subject"
+            subject="$2"
+            shift 2
+            ;;
+        --message=*)
+            subject="${1#--message=}"
+            shift
+            ;;
+        --push)
+            push=true
+            shift
+            ;;
+        -*) die "unknown option $1" ;;
+        *)
+            if [[ -z "${branch}" ]]; then
+                branch="$1"
+            elif [[ -z "${subject}" ]]; then
+                subject="$1"
+            else
+                die "unexpected argument $1"
+            fi
+            shift
+            ;;
+    esac
+done
+[[ -n "${branch}" ]] || {
+    usage >&2
+    exit 2
+}
+
+git rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "not inside a git working tree"
+git_dir="$(git rev-parse --path-format=absolute --git-dir)"
+common_dir="$(git rev-parse --path-format=absolute --git-common-dir)"
+[[ "${git_dir}" == "${common_dir}" ]] || die "run this from the main checkout, not from a linked worktree"
+[[ "$(git symbolic-ref --quiet --short HEAD || true)" == "${MAIN}" ]] || die "the main checkout is not on ${MAIN}"
+[[ "${branch}" != "${MAIN}" ]] || die "cannot merge ${MAIN} into itself"
+top="$(git rev-parse --show-toplevel)"
+cd "${top}"
+
+lock_status=0
+take_lock "${common_dir}" || lock_status=$?
+[[ ${lock_status} -ne 75 ]] || die "another merge-branch or worktree-prune is running in this repository"
+[[ ${lock_status} -eq 0 ]] || die "cannot lock ${common_dir}/merge-branch.lock"
+
+work=""
+base=""
+squash=""
+finished=false
+push_state=no
+worktree=""
+worktree_left=false
+branch_left=true
+remote_left=false
+remote_tip=""
+
+print_remaining() {
+    local state
+    case "${push}-${push_state}" in
+        true-no) state="holds the unpushed squash commit ${squash} of ${branch}" ;;
+        true-maybe) state="holds the squash commit ${squash} of ${branch}, which may not be on origin" ;;
+        *) state="holds the squash commit ${squash} of ${branch}" ;;
+    esac
+    warn "${MAIN} ${state}"
+    printf 'To finish, run these commands in %s:\n' "${PWD}"
+    if [[ "${push}" == true && "${push_state}" != yes ]]; then
+        # git pull --rebase would overwrite an ignored file that origin now tracks.
+        printf '    git fetch origin %s && git checkout --no-overwrite-ignore --detach FETCH_HEAD && git rebase FETCH_HEAD %s\n' "${MAIN}" "${MAIN}"
+        printf '    git push origin %s\n' "${MAIN}"
+    fi
+    # git worktree remove deletes ignored files without a word.
+    if [[ "${branch_left}" == true ]]; then
+        printf '    just worktree-prune\n'
+    fi
+    if [[ "${remote_left}" == true ]]; then
+        printf 'If origin still has %s, also run:\n' "${branch}"
+        printf '    git push --force-with-lease=%q origin --delete %q\n' "refs/heads/${branch}:${remote_tip:-${tip}}" "${branch}"
+    fi
+} >&2
+
+on_exit() {
+    local status="${1:-$?}" now
+    trap '' INT TERM HUP PIPE
+    trap - EXIT
+    set +e
+    now="$(git rev-parse --verify "refs/heads/${MAIN}")"
+    if [[ -n "${squash}" ]] && git merge-base --is-ancestor "${squash}" "${now}"; then
+        [[ "${finished}" == true ]] || print_remaining
+    elif [[ "${now}" == "${base}" ]]; then
+        warn "${MAIN} is unchanged"
+    elif [[ -n "${base}" ]]; then
+        warn "another process moved ${MAIN} from ${base} to ${now}, and ${branch} is not merged"
+    fi
+    if [[ -n "${work}" ]]; then
+        # Forced twice, because git locks a worktree until it has finished adding it.
+        [[ ! -e "${work}/squash" ]] || git worktree remove --force --force "${work}/squash"
+        rm -rf -- "${work}"
+    fi
+    exit "${status}"
+}
+trap on_exit EXIT
+# These call on_exit and not exit, because exit does not run the EXIT trap again
+# when the signal arrives just as that trap starts.
+trap 'warn interrupted; on_exit 129' HUP
+trap 'warn interrupted; on_exit 130' INT
+trap 'on_exit 141' PIPE
+trap 'warn interrupted; on_exit 143' TERM
+
+git show-ref --verify --quiet "refs/heads/${branch}" || die "no local branch ${branch}"
+if [[ "${push}" == true ]]; then
+    remotes="$(git remote)" || die "git remote failed"
+    [[ $'\n'"${remotes}"$'\n' == *$'\norigin\n'* ]] || die "there is no origin remote to push to"
+fi
+remote_left="${push}"
+
+operation="$(operation_on_branch "${common_dir}" "${branch}")"
+[[ -z "${operation}" ]] || die "a rebase or bisect is using ${branch}: ${operation}"
+
+read_worktrees || die "git worktree list failed"
+for index in "${!worktree_paths[@]}"; do
+    [[ "${worktree_refs[index]}" == "refs/heads/${branch}" ]] || continue
+    [[ "${worktree_left}" == false ]] || die "${branch} is checked out in two worktrees, ${worktree} and ${worktree_paths[index]}"
+    worktree="${worktree_paths[index]}"
+    worktree_left=true
+    [[ "${worktree_locks[index]}" == false ]] || die "the worktree ${worktree} of ${branch} is locked, run git worktree unlock first"
+done
+if [[ "${worktree_left}" == true ]]; then
+    loss="$(worktree_loss "${worktree}")"
+    [[ -z "${loss}" ]] || die "the worktree ${worktree} of ${branch} is not safe to remove: ${loss}"
+fi
+
+changes="$(git status --porcelain)" || die "git status failed in the main checkout"
+[[ -z "${changes}" ]] || die "the main checkout has uncommitted or untracked changes"
+
+base="$(git rev-parse --verify "refs/heads/${MAIN}^{commit}")"
+tip="$(git rev-parse --verify "refs/heads/${branch}^{commit}")"
+listing="$(git rev-list --reverse "${base}..${tip}")" || die "git rev-list failed"
+[[ -n "${listing}" ]] || die "${branch} has no commits that are not on ${MAIN}"
+mapfile -t commits <<<"${listing}"
+
+if [[ -z "${subject}" ]]; then
+    subject="$(git log -1 --format=%s "${commits[0]}")"
+fi
+[[ "${subject}" != *$'\n'* ]] || die "the subject must be a single line"
+
+work="$(mktemp -d)"
+message="${work}/message"
+{
+    printf '%s\n' "${subject}"
+    for commit in "${commits[@]}"; do
+        printf '\n'
+        git log -1 --format=%B "${commit}" >"${work}/commit"
+        "${scripts}/check-commit-message" --strip-attribution "${work}/commit"
+    done
+} >"${message}"
+
+tree_status=0
+tree="$(git merge-tree --write-tree --name-only "${base}" "${tip}")" || tree_status=$?
+if [[ ${tree_status} -eq 1 ]]; then
+    printf '%s\n' "${tree#*$'\n'}" >&2
+    die "squash-merging ${branch} failed with conflicts"
+fi
+[[ ${tree_status} -eq 0 ]] || die "git merge-tree failed on ${branch}"
+[[ "${tree}" != "$(git rev-parse "${base}^{tree}")" ]] || die "${branch} changes nothing on ${MAIN}"
+
+git worktree add --quiet --detach "${work}/squash" "${base}"
+git -C "${work}/squash" read-tree -m -u "${tree}"
+git -C "${work}/squash" commit --quiet --cleanup=whitespace --file "${message}" \
+    || die "committing the squash failed, correct ${branch} and run this again"
+squash="$(git -C "${work}/squash" rev-parse --verify HEAD)"
+
+[[ "$(git symbolic-ref --quiet HEAD)" == "refs/heads/${MAIN}" ]] || die "the main checkout is no longer on ${MAIN}"
+# A session of its own keeps an interrupt at the terminal from stopping git
+# between writing the files and moving the branch. The options --squash and
+# --strategy=ours in mergeoptions make git merge succeed without fast-forwarding.
+if ! setsid --wait git -c "branch.${MAIN}.mergeoptions=" merge --quiet --ff-only --no-overwrite-ignore --no-autostash "${squash}" 9>&- \
+    || ! git merge-base --is-ancestor "${squash}" "refs/heads/${MAIN}"; then
+    changes="$(git status --porcelain)" || changes="git status failed"
+    # Without a path, git stash push resets the files marked assume-unchanged too.
+    [[ -z "${changes}" ]] || warn "the main checkout is not clean:"$'\n'"${changes}"$'\n'"To set these changes aside, run git stash push --include-untracked -- :/"
+    die "fast-forwarding ${MAIN} to ${squash} failed"
+fi
+say "squash-merged ${branch} onto ${MAIN} as ${squash}"
+
+if [[ "${push}" == true ]]; then
+    push_state=maybe
+    if ! git push origin "refs/heads/${MAIN}"; then
+        push_state=no
+        die "pushing ${MAIN} to origin failed, so the worktree and the branch are left in place"
+    fi
+    push_state=yes
+fi
+
+git merge-base --is-ancestor "${squash}" "refs/heads/${MAIN}" \
+    || die "${MAIN} no longer holds the squash commit ${squash}, so the worktree and the branch are left in place"
+
+failed=false
+now="$(git rev-parse --verify --quiet "refs/heads/${branch}")" || true
+if [[ "${now}" == "${tip}" && "${worktree_left}" == true ]]; then
+    loss="$(worktree_loss "${worktree}")"
+    if [[ -z "${loss}" ]] && git worktree remove "${worktree}"; then
+        worktree_left=false
+        say "removed the worktree ${worktree}"
+    else
+        failed=true
+        warn "the worktree ${worktree} was not removed, so the branch is left in place${loss:+: ${loss}}"
+    fi
+fi
+if [[ "${failed}" == false ]]; then
+    delete_error=""
+    if [[ "${now}" == "${tip}" ]] && delete_error="$(git update-ref -d "refs/heads/${branch}" "${tip}" 2>&1)"; then
+        branch_left=false
+        say "deleted the branch ${branch}"
+    else
+        now="$(git rev-parse --verify --quiet "refs/heads/${branch}")" || true
+        if [[ "${now}" == "${tip}" ]]; then
+            failed=true
+            warn "deleting the branch ${branch} failed: ${delete_error}"
+        else
+            branch_left=false
+            worktree_left=false
+            if [[ -n "${now}" ]]; then
+                warn "${branch} moved after the squash of ${tip}, so the branch is left in place"
+            else
+                warn "${branch} was deleted by another process"
+            fi
+        fi
+    fi
+fi
+
+if [[ "${push}" == true ]]; then
+    if ! remote_head="$(git ls-remote --heads origin "refs/heads/${branch}")"; then
+        failed=true
+        warn "reading ${branch} on origin failed"
+    else
+        remote_tip="${remote_head%%$'\t'*}"
+        # Without the subshell, a trap that runs meanwhile would lose its messages too.
+        if [[ -z "${remote_tip}" ]]; then
+            remote_left=false
+        elif ! (git merge-base --is-ancestor "${remote_tip}" "${tip}" 2>/dev/null); then
+            remote_left=false
+            warn "origin/${branch} has commits that were not squashed, so it is left in place"
+        elif git push --force-with-lease="refs/heads/${branch}:${remote_tip}" origin --delete "refs/heads/${branch}"; then
+            remote_left=false
+        else
+            failed=true
+            warn "deleting ${branch} on origin failed"
+        fi
+    fi
+fi
+[[ "${failed}" == false ]] || exit 1
+finished=true

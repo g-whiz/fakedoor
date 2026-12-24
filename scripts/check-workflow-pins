@@ -1,0 +1,318 @@
+#!/usr/bin/env -S python3 -I
+import os
+import re
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+try:
+    import rust_lexer
+except ImportError as error:
+    print(f"check-workflow-pins: cannot load scripts/rust_lexer.py: {error}", file=sys.stderr)
+    sys.exit(2)
+
+USAGE = """usage: check-workflow-pins [workflow.yml | action.yml ...]
+
+Checks the rules on GitHub Actions workflows that a tool can check. In
+every workflow and composite action, reports a uses: whose reference is
+not a full 40-character lowercase hexadecimal commit SHA, except a local
+action, which starts with ./, and a docker:// reference pinned by an
+@sha256: digest. In every workflow, also reports the pull_request_target
+event or an alias under the top-level on: key, a workflow without a
+top-level permissions: key, and a permission of the workflow or of a job
+other than read or none, such as write-all or contents: write. A file
+named action.yml or action.yaml outside .github/workflows/ is read as a
+composite action, and any other file as a workflow.
+The files are read line by line, not with a YAML parser. Anything that
+could hide a key from this reader is reported instead of skipped: a line
+that is not a key with a value or a list item in block style, a quoted
+scalar or flow collection that does not end on its line, a flow collection
+that holds uses or an alias, a job written as an alias or as a flow
+collection with permissions, a \\x, \\u, or \\U escape in a quoted scalar,
+and a line break other than a line feed. A scalar continued over several
+lines must therefore use a block indicator such as | or >-. The text of a
+block scalar, such as the script of run: |, is skipped. The text after a
+# that starts a line or follows a space is read as a comment, except
+inside quotes.
+With no files, checks every .yml and .yaml file under .github/workflows/
+and every action.yml and action.yaml file in any directory of the git
+repository that contains the current directory, tracked or not ignored,
+and prints paths relative to its root. Prints one path:line:
+message line per finding. Exits 1 if there are findings, and 2 if a file
+cannot be read, is not valid UTF-8, or the setup is broken, after
+checking every readable file."""
+
+KEY = re.compile(r"""^(\s*)((?:-\s+)?)(["']?)([A-Za-z0-9_-]+)\3\s*:(?:\s+(.*))?$""")
+BLOCK_SCALAR = re.compile(r"^[|>][0-9+-]*$")
+COMMIT_SHA = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
+DOCKER_DIGEST = re.compile(r"^docker://[^@\s]+@sha256:[0-9a-f]{64}$")
+PULL_REQUEST_TARGET = re.compile(r"(^|[^A-Za-z0-9_-])pull_request_target([^A-Za-z0-9_-]|$)")
+READ_ONLY = ("read", "none")
+WORKFLOW_PATTERNS = (".github/workflows/*.yml", ".github/workflows/*.yaml")
+ACTION_PATTERNS = (":(glob)**/action.yml", ":(glob)**/action.yaml")
+FOREIGN_BREAK = re.compile("\r(?!\n)|[\x85\u2028\u2029]")
+PROPERTIES = re.compile(r"^(?:[&!]\S*(?:\s+|$))+")
+QUOTED = re.compile(r"""^(?:'(?:[^']|'')*'|"(?:[^"\\]|\\.)*")$""")
+HIDING_ESCAPE = re.compile(r"\\[xuU]")
+FLOW_USES = re.compile(r"(^|[^A-Za-z0-9_-])uses([^A-Za-z0-9_-]|$)")
+FLOW_ALIAS = re.compile(r"[\[{,:?\s]\*")
+FLOW_PERMISSIONS = re.compile(r"(^|[^A-Za-z0-9_-])permissions([^A-Za-z0-9_-]|$)")
+MAPPING_VALUE = re.compile(r":(\s|$)")
+
+
+def unquoted_characters(line):
+    quote = None
+    index = 0
+    while index < len(line):
+        character = line[index]
+        if quote:
+            if quote == '"' and character == "\\":
+                index += 1
+            elif character == quote:
+                if quote == "'" and line.startswith("''", index):
+                    index += 1
+                else:
+                    quote = None
+        elif character in "'\"" and (index == 0 or line[index - 1] in " \t[{,:"):
+            quote = character
+        else:
+            yield index, character
+        index += 1
+
+
+def strip_comment(line):
+    for index, character in unquoted_characters(line):
+        if character == "#" and (index == 0 or line[index - 1] in " \t"):
+            return line[:index].rstrip()
+    return line.rstrip()
+
+
+def flow_end(value):
+    depth = 0
+    for index, character in unquoted_characters(value):
+        if character in "[{":
+            depth += 1
+        elif character in "]}":
+            depth -= 1
+            if depth == 0:
+                return index + 1
+    return None
+
+
+def unreadable_value(value):
+    value = PROPERTIES.sub("", value)
+    if value[:1] in ("'", '"'):
+        if not QUOTED.match(value):
+            return "a quoted scalar continues on the next line or has text after it"
+        if value[0] == '"' and HIDING_ESCAPE.search(value):
+            return "a quoted scalar holds a character escape"
+    elif value[:1] in ("[", "{"):
+        if flow_end(value) != len(value):
+            return "a flow collection continues on the next line or has text after it"
+        if HIDING_ESCAPE.search(value):
+            return "a flow collection holds a character escape"
+        if FLOW_USES.search(value) or FLOW_ALIAS.search(value):
+            return "a flow collection holds uses or an alias"
+    elif value[:1] in ("|", ">"):
+        return "a block scalar has a tag, an anchor, or an unknown header"
+    elif MAPPING_VALUE.search(value) or value.startswith(("? ", "- ")) or value in ("?", "-"):
+        return "a key is not at the start of its line"
+    return None
+
+
+def unquote(value):
+    if len(value) >= 2 and value[0] == value[-1] and value[0] in "'\"":
+        return value[1:-1]
+    return value
+
+
+def logical_lines(text, findings):
+    if text.startswith(rust_lexer.BOM):
+        text = text[1:]
+    block_indent = None
+    for number, raw in enumerate(text.split("\n"), start=1):
+        if FOREIGN_BREAK.search(raw + "\n"):
+            findings.append((number, "cannot read the line: it holds a line break other than a line feed"))
+        raw = raw.rstrip("\r")
+        indent = len(raw) - len(raw.lstrip(" "))
+        if block_indent is not None:
+            if not raw.strip() or indent > block_indent:
+                continue
+            block_indent = None
+        line = strip_comment(raw)
+        if not line.strip() or line in ("---", "..."):
+            continue
+        match = KEY.match(line)
+        if match:
+            column = len(match.group(1)) + len(match.group(2))
+            key = match.group(4)
+            value = (match.group(5) or "").strip()
+        else:
+            column = indent
+            key = None
+            value = line.strip()
+            if value != "-" and not value.startswith("- "):
+                findings.append((number, "cannot read the line: it is neither a key nor a list item in block style"))
+                yield number, column, key, value
+                continue
+            value = value[1:].strip()
+        if BLOCK_SCALAR.match(value):
+            block_indent = column
+            value = ""
+        reason = unreadable_value(value)
+        if reason:
+            findings.append((number, f"cannot read the line: {reason}"))
+        yield number, column, key, value
+
+
+def check_uses(value):
+    reference = unquote(value)
+    if reference.startswith("./"):
+        return None
+    if reference.startswith("docker://"):
+        if DOCKER_DIGEST.match(reference):
+            return None
+        return f"uses: '{reference}' is a docker reference not pinned by an @sha256: digest"
+    if COMMIT_SHA.match(reference):
+        return None
+    return f"uses: '{reference}' is not pinned to a full 40-character commit SHA"
+
+
+def flow_permissions(value):
+    inner = value[1:-1].strip() if value.endswith("}") else value[1:]
+    pairs = []
+    for item in inner.split(","):
+        if not item.strip():
+            continue
+        name, _, level = item.partition(":")
+        pairs.append((unquote(name.strip()), unquote(level.strip())))
+    return pairs
+
+
+def check_permission(scope, name, level):
+    if level in READ_ONLY:
+        return None
+    return f"{scope} permission '{name}: {level}' grants more than read access"
+
+
+def check_permissions_value(scope, value):
+    level = unquote(value)
+    if level.startswith("{"):
+        messages = [check_permission(scope, name, entry) for name, entry in flow_permissions(level)]
+        return [message for message in messages if message]
+    if level != "read-all":
+        return [f"{scope} permissions '{level}' grant more than read access"]
+    return []
+
+
+def check_job_value(value):
+    if value.startswith("*"):
+        return "cannot read the line: an alias could hide the permissions of a job"
+    if value.startswith("{") and FLOW_PERMISSIONS.search(value):
+        return "cannot read the line: a flow collection holds the permissions of a job"
+    return None
+
+
+def permissions_scope(path):
+    if path == ["permissions"]:
+        return "top-level"
+    if len(path) == 3 and path[0] == "jobs" and path[2] == "permissions":
+        return "job-level"
+    return None
+
+
+def check_text(text, workflow):
+    findings = []
+    parents = []
+    has_top_level = False
+    block = None
+    for number, column, key, value in logical_lines(text, findings):
+        if key == "uses":
+            message = check_uses(value)
+            if message:
+                findings.append((number, message))
+        if not workflow:
+            continue
+        while parents and (parents[-1][0] > column or (key is not None and parents[-1][0] == column)):
+            closed = parents.pop()
+            if block is not None and closed[0] == block[0]:
+                findings.extend(empty_permissions(block))
+                block = None
+        if key is not None:
+            parents.append((column, key))
+        path = [name for _, name in parents]
+        plain = PROPERTIES.sub("", value)
+        scope = permissions_scope(path) if key is not None else None
+        if block is not None:
+            block[3] += 1
+            message = check_permission(block[2], key if key is not None else value, unquote(value) if key is not None else "")
+            if message:
+                findings.append((number, message))
+        elif scope is not None:
+            has_top_level = has_top_level or scope == "top-level"
+            block = [column, number, scope, 1 if value else 0]
+            if value:
+                findings.extend((number, message) for message in check_permissions_value(scope, value))
+        elif path[:1] == ["jobs"] and len(path) <= 2:
+            message = check_job_value(plain)
+            if message:
+                findings.append((number, message))
+        elif path[:1] in (["on"], ["true"]):
+            if PULL_REQUEST_TARGET.search(value if column == 0 else f"{key or ''} {value}"):
+                findings.append((number, "workflow uses the pull_request_target event"))
+            if plain.startswith("*"):
+                findings.append((number, "cannot read the line: an alias could hide the pull_request_target event"))
+    if block is not None:
+        findings.extend(empty_permissions(block))
+    if workflow and not has_top_level:
+        findings.append((1, "workflow has no top-level permissions key"))
+    return findings
+
+
+def empty_permissions(block):
+    _, number, scope, entries = block
+    return [] if entries else [(number, f"{scope} permissions key has no value")]
+
+
+def is_action(path):
+    path = Path(os.path.abspath(path))
+    in_workflows = (".github", "workflows") in zip(path.parts, path.parts[1:])
+    return path.name in ("action.yml", "action.yaml") and not in_workflows
+
+
+def main(argv):
+    if any(a in ("-h", "--help") for a in argv):
+        print(USAGE)
+        return 0
+    try:
+        paths = argv or rust_lexer.repository_files(*WORKFLOW_PATTERNS, *ACTION_PATTERNS)
+    except rust_lexer.SetupError as error:
+        rust_lexer.emit(f"check-workflow-pins: {error}", sys.stderr)
+        return 2
+    findings = []
+    unreadable = False
+    for path in paths:
+        shown = rust_lexer.display(path)
+        try:
+            found = check_text(rust_lexer.read_source(path), not is_action(path))
+        except OSError as error:
+            rust_lexer.emit(f"check-workflow-pins: cannot read {shown}: {rust_lexer.os_error(error)}", sys.stderr)
+            unreadable = True
+            continue
+        except rust_lexer.SourceError as error:
+            rust_lexer.emit(f"check-workflow-pins: cannot read {shown}: {error}", sys.stderr)
+            unreadable = True
+            continue
+        found.sort(key=lambda finding: finding[0])
+        findings.extend(f"{shown}:{number}: {message}" for number, message in found)
+    for finding in findings:
+        rust_lexer.emit(finding)
+    if unreadable:
+        return 2
+    return 1 if findings else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

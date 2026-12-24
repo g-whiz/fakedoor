@@ -1,0 +1,19 @@
+on: push
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - &setup
+        name: 'It''s # one "name"'
+        run: "echo \"quoted\" # text"
+      - *setup
+      - run: true
+        env: { FIRST: "a, b", SECOND: [one, two] }
+      - |
+        uses: this is text
+      - name: Fold
+        run: >-
+          uses:
+          text

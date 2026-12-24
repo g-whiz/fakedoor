@@ -1,0 +1,10 @@
+on: push
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - run: true # comment<<CR>>      - uses: evil/action@main
+      - run: |
+          true<<CR>>      - uses: evil/action@main

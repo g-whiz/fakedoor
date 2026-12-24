@@ -1,0 +1,2 @@
+.github/workflows/ci.yml:8: cannot read the line: a quoted scalar continues on the next line or has text after it
+.github/workflows/ci.yml:9: cannot read the line: a flow collection holds a character escape

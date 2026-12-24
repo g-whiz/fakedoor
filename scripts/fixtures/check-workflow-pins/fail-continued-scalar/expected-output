@@ -1,0 +1,3 @@
+.github/workflows/ci.yml:8: cannot read the line: a quoted scalar continues on the next line or has text after it
+.github/workflows/ci.yml:9: cannot read the line: it is neither a key nor a list item in block style
+.github/workflows/ci.yml:12: cannot read the line: it is neither a key nor a list item in block style

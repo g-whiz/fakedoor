@@ -1,0 +1,7 @@
+.github/workflows/ci.yml:1: cannot read the line: a quoted scalar holds a character escape
+.github/workflows/ci.yml:7: cannot read the line: a flow collection holds uses or an alias
+.github/workflows/ci.yml:8: cannot read the line: a block scalar has a tag, an anchor, or an unknown header
+.github/workflows/ci.yml:9: cannot read the line: it is neither a key nor a list item in block style
+.github/workflows/ci.yml:10: cannot read the line: a key is not at the start of its line
+.github/workflows/ci.yml:11: cannot read the line: it is neither a key nor a list item in block style
+.github/workflows/ci.yml:12: cannot read the line: it is neither a key nor a list item in block style
