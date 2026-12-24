@@ -27,11 +27,11 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "S
 15. Code and configuration name no file under `docs/`, no section, and no rule identifier. Code states the reason itself. `check-doc-references` checks this.
 16. The agent MUST NOT commit what Section 6 of `docs/writing-documentation.md` lists, such as personal addresses, internal hostnames, or data of a real tenant, because a push publishes the whole history.
 17. Licences are checked before reuse, under Section 12 of the coding standard.
-18. The project's running joke is a reference to a television sketch about fake doors. A joke may appear only in text that a person reads for orientation, and it never replaces the useful information. It never appears in a protocol response, an error code, a token claim, a log field, or anything else that a client or a test parses.
+18. The project's running joke is a reference to a television sketch about fake doors. A joke may appear only in text that a person reads for orientation, and it never replaces the useful information. It never appears in a protocol response, an error code, a token claim, a log field, or anything else that a client or a test parses. The one exception is the name of the generated CA, `Real Fake Doors Test CA`, because it helps a person who finds the CA in a trust store to see where it came from.
 
 ## Project Status
 
-As of 2026-12-24, only the workspace, the tooling, and the standards exist. No crate emulates anything yet: there are no tenants, grants, tokens, signing keys, or routes. There is no design document.
+As of 2026-12-24, only the workspace, the tooling, the standards, and draft design documents exist. The owner has not approved the design. No crate emulates anything yet: there are no tenants, grants, tokens, signing keys, or routes.
 
 An agent MUST NOT assume that a planned crate feature, recipe, file, or tool exists, because code built on something absent cannot work. The change that alters what exists updates this section and its date.
 
@@ -58,6 +58,10 @@ The server depends on the core, and the core depends on neither of the others.
 | `docs/writing-documentation.md` | The structure, sources, and style of all documentation |
 | `docs/avoiding-claudelish.md` | The prose habits to avoid |
 | `docs/rust-coding-standards.md` | The rules for Rust code |
+| `docs/design/architecture.md` | Crates, state, clock, TLS, control API, faults, and limits |
+| `docs/design/protocol.md` | Endpoints, grants, tokens, claims, and errors |
+| `docs/design/provisioning.md` | Outbound provisioning over SCIM |
+| `docs/design/roadmap.md` | Milestones, phases, and behaviours to confirm |
 | `justfile`, `scripts/` | Every recipe, and the scripts and checkers that recipes run |
 | `clippy.toml`, `deny.toml`, `taplo.toml`, `typos.toml`, `.config/nextest.toml` | Tool configuration |
 | `LICENSE` | The GNU Affero General Public License, version 3 |
@@ -66,9 +70,9 @@ These paths are planned and do not exist yet:
 
 | Planned path | Intended contents |
 | --- | --- |
-| `docs/design/` | Design documents, one for each component |
 | `contract/python/` | Contract tests that use Python client libraries |
 | `contract/go/` | Contract tests that use Go client libraries |
+| `contract/recordings/` | Recorded traffic with its origin and licence |
 
 ## Workflow
 

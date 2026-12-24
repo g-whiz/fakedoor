@@ -1,0 +1,419 @@
+# Architecture
+
+| Field | Value |
+| --- | --- |
+| Status | Draft |
+| Date | 2026-12-24 |
+| Applies to | The crates `fakedoor-core`, `fakedoor-server`, and `fakedoor-cli`, and the contract tests |
+
+## Abstract
+
+This document specifies the structure of the emulator: the crates, the state of a tenant, time and randomness, TLS and host names, the control API, fault injection, the request log, limits, startup, and the contract tests.
+
+## 1. Introduction
+
+`fakedoor` replaces a real Entra ID tenant in the tests of an application. An application points its client library at the emulator, and a test arranges tenants and outcomes through a control API.
+
+`docs/design/protocol.md` specifies endpoints, grants, tokens, and protocol errors. `docs/design/provisioning.md` specifies outbound provisioning, and `docs/design/roadmap.md` gives the order of work.
+
+## 2. Terminology
+
+`docs/rust-coding-standards.md` defines core, emulated clock, modelled, request log, and secret. This document adds:
+
+- base URL: The one public address of an emulator, such as `https://localhost:8443`. Advertised endpoints start with it, written as `{base}`.
+- instance discovery: The request with which a Microsoft Authentication Library (MSAL) checks that an authority host is known.
+- control API: The JSON interface below `/_fakedoor/v1/` through which a test manages the emulator.
+- offset: The number of seconds that a test has added to the emulated clock of one tenant.
+- SCIM: System for Cross-domain Identity Management, the provisioning protocol.
+- OBO: The On-Behalf-Of flow, in which an API exchanges a user's token for a token to another API.
+
+## 3. Goals
+
+The owner made these decisions on 2026-12-24. Everything else in this document is a proposal until the owner approves it.
+
+- The emulator is written in Rust, under AGPL-3.0-or-later, and is published on github.com.
+- It matches the real service as closely as possible, except for delays that slow CI.
+- Phase one of the roadmap comes before phase two.
+- The project has a running joke, which Section 15 confines.
+
+Three more goals are proposed:
+
+- Tests run in parallel against one process, each in its own tenant.
+- Client libraries work unmodified. Mode A of Section 7.3 still needs a code change in an application that offers no setting to disable instance discovery.
+- A known feature that is not modelled returns an explicit error with HTTP 400, never a 5xx status, because a client library may retry a 5xx response. Section 6.3 of `docs/design/protocol.md` states the exception for mutual TLS.
+
+Consent, key rotation, and directory changes act at once. Throttling (HTTP 429), response delay, and loop detection (AADSTS50196) occur only when a test injects them (Section 11).
+
+The emulator does not protect real data, evaluate Conditional Access policy, keep state across a restart, or copy the look of the Microsoft login page.
+
+## 4. Crates
+
+| Crate | Owns | Never does |
+| --- | --- | --- |
+| `fakedoor-core` | State, validation, grants, claims, signing, SCIM planning, and fault matching | HTTP, `async`, reading a clock, or drawing entropy |
+| `fakedoor-server` | Routes, TLS, HTML, the control API, outbound calls, timers, clock, and entropy | Deciding about a grant, a token, or a claim |
+| `fakedoor-cli` | Command line, configuration, seed file, and exit status | Protocol logic |
+
+These values cross the boundary between the server and the core:
+
+| Into the core | Out of the core |
+| --- | --- |
+| A parsed request, with its tenant segment, parameters, and credentials | A decision: a success, a protocol error, a redirect, or a page to show |
+| The current real time, read once for each request | A fault to carry out: a status, a delay, or a dropped connection |
+| The response to an outbound SCIM request | The next outbound SCIM request, or the end of the run |
+| Entropy, when a tenant is created | Nothing |
+
+The core makes every time comparison itself, against the time it was given. It turns off any check in a library that reads the system clock, such as a check of `exp`, because the emulated clock would not apply there.
+
+The server uses `axum` and `tokio`. TLS uses `rustls`, and signatures use `jsonwebtoken`, both with `aws-lc-rs`. The published crates `aws-lc-rs` 1.20.0 and `aws-lc-sys` 0.48.0 were read on 2026-12-24. They declare parts under ISC, Apache-2.0, MIT, and BSD-3-Clause, hold nothing under the old OpenSSL licence, and build without CMake or clang. `deny.toml` needs ISC and BSD-3-Clause when they are added, after the check in DEP-6 of the coding standard.
+
+## 5. State
+
+### 5.1. Objects
+
+Each object belongs to one tenant, and its identifier is unique only within that tenant. Section 8.1 says how properties are named.
+
+| Object | Identified by | Holds or refers to |
+| --- | --- | --- |
+| Tenant | `id`, a GUID | Domains, offset, random generator, secret for `sub`, `v1Issuer`, and two OBO switches: `oboCopySid`, and `oboCapExpiry`, which ends a token before its assertion |
+| Domain | DNS name, unique in the emulator | The tenant |
+| User | `id`, `userPrincipalName` | The properties in the next table, `amr`, and the time of the last session revocation |
+| Group | `id` | `displayName`, `securityEnabled`, `mailEnabled`, users and nested groups as members |
+| Application | `appId`, the client ID | `id`, and the properties in the next table |
+| Service principal | `appId` | `id`, `appRoleAssignmentRequired` |
+| App role assignment | `id` | `principalId`, `resourceId`, `appRoleId` |
+| Grant | `id` | `clientId`, `resourceId`, `consentType`, `principalId`, `scope` |
+| Agent identity | `appId` | `id`, and `blueprintAppId` for its parent application |
+| Session | Session ID (`sid`) | User, sign-in time, address of the sign-in |
+| Authorization code | Opaque value | User, client, redirect URI, scopes, challenge and method of Proof Key for Code Exchange (PKCE), `nonce`, session, used state |
+| Refresh token | Opaque value | User, client, original scopes, time of issue, session |
+| Signing key | Key ID (`kid`) | Active, previous, or withdrawn |
+| Provisioning job | `appId` of its application | Configuration, links, run reports, and watermark, as `docs/design/provisioning.md` defines them |
+
+| Group of properties | Properties |
+| --- | --- |
+| User, identity | `id`, `userPrincipalName`, `mailNickname`, `accountEnabled` (`true` by default), `userType`, `employeeId` |
+| User, profile | `displayName`, `givenName`, `surname`, `mail`, `jobTitle`, `department`, `manager`, `preferredLanguage` |
+| User, contact | `streetAddress`, `city`, `state`, `postalCode`, `country`, `businessPhones`, `mobilePhone` |
+| Application, identity | `displayName`, `identifierUris`, `signInAudience` |
+| Application, redirect URIs | `web.redirectUris`, `publicClient.redirectUris`, `spa.redirectUris` |
+| Application, credentials | `passwordCredentials` with `secretText`, and `keyCredentials`, each with an optional `endDateTime`. A secret without one never expires. |
+| Application, as an API | `api.requestedAccessTokenVersion`, `api.oauth2PermissionScopes`, `api.preAuthorizedApplications`, `appRoles` |
+| Application, claims | `groupMembershipClaims`, `optionalClaims.accessToken`, and `optionalClaims.idToken`, such as `idtyp` with `include_user_token` |
+| Application, as a client | `requiredResourceAccess`, the permissions that `.default` asks consent for |
+| Application, emulator only | `accessTokenLifetimeSeconds` (600 to 86,399, or absent for a random lifetime) and `autoApproveUser` |
+
+- `mailNickname` defaults to the local part of `userPrincipalName`, and `manager` holds the `id` of a user.
+- Phase one accepts only `Member` for `userType`, `AzureADMyOrg` for `signInAudience`, and `true` for `securityEnabled`, because guests, multi-tenant applications, and distribution lists are in phase two.
+- An entry of `keyCredentials` takes a certificate in `key`, as PEM text or as DER in base64. The emulator derives the SHA-1 and SHA-256 thumbprints from it.
+- Every new tenant holds a service principal for Microsoft Graph, because UserInfo needs a Graph token.
+- An agent identity is a static object. In phase one, only token minting produces its tokens, because the flow that acquires them is in phase two.
+- An access token is not stored.
+
+### 5.2. Evidence for the Model
+
+A service principal is separate from its application and is created separately (Documented, [APP-SP]). A refresh token is bound to a user and a client, and to no resource or tenant (Documented, [REFRESH]). Sections 4.1, 4.2, and 6.6 of `docs/design/protocol.md` hold the evidence for domain names, signing keys, and `sid`.
+
+Known deviation: in phase one, the emulator also binds a refresh token to its tenant. Multi-tenant applications remove this in phase two.
+
+### 5.3. Tenant Isolation
+
+- Every tenant endpoint that the emulator advertises contains the tenant GUID. A request may use the GUID or a domain of the tenant.
+- No request reads or changes an object of another tenant. A code or token of tenant A is unknown in tenant B.
+- The base URL, the TLS material, the limits, and the index of domain names belong to the emulator as a whole. Everything else belongs to one tenant, including the lock, offset, random generator, faults, settings, key rotation, and request log.
+
+Parallel tests that share a tenant also share its clock, its signing keys, its faults, and the `autoApproveUser` of each application. A test of the clock or of key rotation therefore needs its own tenant, and its own instance of an application that is configured with one tenant.
+
+`autoApproveUser` names one user, so parallel sign-ins as different users go through the login page. A fault can be limited to one of them with `userId` (Section 11).
+
+### 5.4. Signing Keys
+
+Four RSA 2048 test keys are committed, each with its certificate. All tenants use them, so an API that checks only the signature accepts a token of any tenant. The issuer and `tid` tell the tokens apart.
+
+A tenant publishes two keys: the active key, which signs, and the previous one. A rotation activates the next of the four, keeps the old active key as the previous one, and withdraws the one before it. A token therefore validates after one rotation and fails after two.
+
+A key signs again only after a full round of four rotations. A token that it signed earlier and that has not expired then validates again, so a test that rotates four times uses a new tenant.
+
+A client that caches the key set meets an unknown `kid` after a rotation. Microsoft advises a client to refetch at most every 5 minutes in that case [ROLLOVER], and the emulator cannot shorten that.
+
+## 6. Time and Randomness
+
+### 6.1. Emulated Clock
+
+The emulated clock of a tenant is the real time plus its offset. The control API can increase the offset and never decreases it, so an expired code stays expired.
+
+The offset does not reach a client, which validates with its own clock. To show a client an expired token, a test therefore mints an expired or short-lived one. After an offset of more than 300 s, new tokens have `nbf` in the client's future, and the client may reject them.
+
+The core validates a client assertion against the real time and never against the tenant's clock. The client dates it with its own clock, and Microsoft recommends a lifetime of 5 to 10 minutes [CERT], so an advance of 10 minutes would otherwise break certificate authentication.
+
+### 6.2. Randomness
+
+The server passes entropy into the core when it creates a tenant. The core seeds one generator from it, which produces every identifier, code, and random lifetime of that tenant.
+
+A test may set the seed. The same seed and the same requests in the same order then give the same values. Parallel requests have no fixed order, so their values can swap.
+
+## 7. TLS and Host Names
+
+### 7.1. Listener and Certificates
+
+One HTTPS listener serves the protocol and the control API. There is no plain HTTP listener in phase one. MSAL for Python, Go, and JavaScript reject an authority that is not `https`, and no exception for `localhost` was found in them [MSAL-PY] [MSAL-GO] [MSAL-JS]. The same is assumed for .NET and Java, because no source is recorded for them.
+
+By default, the server creates a certificate authority (CA) named `Real Fake Doors Test CA` and a server certificate at each start. It writes the CA certificate to a configured path. The CA key stays in memory and is dropped after it signs. The server certificate covers the host of the base URL, `localhost`, `127.0.0.1`, and `::1`. A user can instead supply a certificate and a key as files, and the server then writes no CA file.
+
+In CI, a supplied, long-lived test certificate and CA are the recommended setup. The variables in Section 7.4 replace a client's default roots, so a client that also calls public hosts needs one file with the public roots and the test CA. With a generated CA, that file can be built only after the emulator has started, and every client has to start later still.
+
+For outbound provisioning calls, the process setting `--outbound-ca-file` names a PEM file of CAs that the server trusts besides the public roots bundled in the binary. It applies to every tenant, and no setting turns verification off.
+
+### 7.2. Base URL
+
+One emulator has one base URL, by default `https://localhost:8443`. The bind address and port are configurable, including port 443, and default to `127.0.0.1:8443`. The server answers a request with an unknown `Host` header using the base URL and never reflects the header.
+
+A browser on the host and a service in a container must therefore reach the emulator under the same name, or the issuer will not match for one of them. `localhost` cannot be that name, because inside a container it means the container itself. This compose file shares the name `entra.test`. The image and the option `--base-url` are proposed and do not exist yet:
+
+```yaml
+services:
+  entra:
+    image: fakedoor
+    command: ["--base-url", "https://entra.test:8443"]
+    ports: ["127.0.0.1:8443:8443"]
+    networks: {default: {aliases: ["entra.test"]}}
+  orders:
+    image: orders
+    environment: {AUTHORITY: "https://entra.test:8443/{tid}"}
+```
+
+The hosts file of the computer that runs the browser maps `entra.test` to `127.0.0.1`. A browser that runs in a container of the same network needs no such entry.
+
+Section 10.3 of `docs/design/protocol.md` gives the issuer of each token version. The tenant property `v1Issuer` replaces the v1.0 issuer.
+
+### 7.3. Host Modes
+
+| | Mode A: own host name (default) | Mode B: DNS alias |
+| --- | --- | --- |
+| Base URL | Any, such as `https://localhost:8443` | `https://login.microsoftonline.com` |
+| Port that clients reach | Any | 443 |
+| DNS | None | `login.microsoftonline.com` resolves to the emulator for the clients under test |
+| Client library | Authority, and instance discovery disabled | No change |
+| Main risk | A client that still performs instance discovery contacts Microsoft | A missing alias sends the test to the real service |
+
+In mode B on a container network, the emulator itself listens on port 443, under the condition in Section 18, and has the network alias `login.microsoftonline.com`. Such a network does not apply port mappings.
+
+An application that calls `graph.microsoft.com` directly still reaches the real Microsoft Graph in mode B, because only the login host is aliased.
+
+### 7.4. Client Configuration
+
+In mode A, the authority is `{base}/{tid}` and each library needs one more setting. In mode B, only the last column applies.
+
+| Client | Setting for mode A | Source | How the client trusts the CA |
+| --- | --- | --- | --- |
+| MSAL Python | `instance_discovery=False` | [MSAL-PY] | `REQUESTS_CA_BUNDLE`. One application can also need `SSL_CERT_FILE`, depending on its other HTTP libraries. |
+| MSAL Go | `WithInstanceDiscovery(false)` | [MSAL-GO], v1.10.1 | `SSL_CERT_FILE` on Linux, or `WithHTTPClient` |
+| MSAL.NET | `WithInstanceDiscovery(false)` | [MSAL-NET] | The trust store of the operating system |
+| MSAL.js | `knownAuthorities` with the host of the base URL | [MSAL-JS] | `NODE_EXTRA_CA_CERTS`, or the trust store of the browser |
+| MSAL Java | `instanceDiscoveryMetadata(...)` | [MSAL-JAVA] | `javax.net.ssl.trustStore` |
+| An identity broker, such as Keycloak | Not checked | None | The broker's own truststore |
+
+The CA column, and the statement in Section 7.1 that the variables replace the default roots, come from general knowledge of each runtime and have not been checked. The contract tests confirm the MSAL Python and MSAL Go rows. No planned test covers the others.
+
+## 8. Control API
+
+### 8.1. Conventions
+
+The control API lives at `{base}/_fakedoor/v1/`. It speaks JSON and has no authentication.
+
+- Every property name is in camelCase. An object or property that Microsoft Graph has keeps its Graph name and nesting, so that a reader can copy values from Graph documentation and the Graph subset of phase two can share the model.
+- A path identifies an application or its service principal by `{appId}`. The object ID appears only as the property `id`.
+- A test may supply any identifier or secret, and the emulator generates what is missing.
+- A request with a body needs `Content-Type: application/json`, so that a web page cannot send one with a plain form.
+- An unknown field is an error, because a misspelled setting would otherwise pass unnoticed.
+- An error has the form `{"error":{"code":"...","message":"..."}}`. A secret is returned only by the request that creates it.
+
+### 8.2. Resources
+
+Paths are relative to `/_fakedoor/v1`, and `{t}` stands for `/tenants/{tid}`.
+
+| Resource | Path | Operations |
+| --- | --- | --- |
+| Health | `/health` | GET |
+| Tenants and settings | `/tenants`, `{t}` | POST, GET, PATCH, DELETE |
+| Users | `{t}/users`, `{t}/users/{id}` | POST, GET, PATCH, and DELETE for a soft delete |
+| Deleted users | `{t}/directory/deletedItems/{id}` | GET, and DELETE for a permanent delete |
+| Restore a user | `{t}/directory/deletedItems/{id}/restore` | POST |
+| Session revocation | `{t}/users/{id}/revokeSignInSessions` | POST |
+| Groups | `{t}/groups`, `{t}/groups/{id}` | POST, GET, PATCH, and DELETE, which is permanent |
+| Members | `{t}/groups/{id}/members`, `{t}/groups/{id}/members/{memberId}` | POST and GET, and DELETE for one member |
+| Applications | `{t}/applications`, `{t}/applications/{appId}` | POST, GET, PATCH, DELETE |
+| Service principals | `{t}/servicePrincipals`, `{t}/servicePrincipals/{appId}` | POST, GET, PATCH, DELETE |
+| Role assignments, grants | `{t}/appRoleAssignments`, `{t}/oauth2PermissionGrants`, each also with `/{id}` | POST and GET, and DELETE for one item |
+| Agent identities | `{t}/agentIdentities`, `{t}/agentIdentities/{appId}` | POST, GET, DELETE |
+| Clock | `{t}/clock`, `{t}/clock/advance` | GET, POST |
+| Signing keys | `{t}/signingKeys`, `{t}/signingKeys/rotate` | GET, POST |
+| Token minting | `{t}/tokens` | POST |
+| Faults, request log | `{t}/faults`, `{t}/requests` | GET and DELETE, and POST for faults |
+| Provisioning | `{t}/applications/{appId}/provisioning` | Defined in `docs/design/provisioning.md` |
+
+A soft-deleted user cannot sign in. `docs/design/provisioning.md` defines what each deletion sends to a target.
+
+Token minting signs whatever claims the test asks for, including an expired token or a wrong audience. It can also sign with a withdrawn key, which the tenant does not publish.
+
+### 8.3. Examples
+
+The examples here and in Section 9 show the proposed format. No code implements them yet. Section 9 shows the body of `POST /tenants`, whose response has status 201 and holds the tenant with its `id` and its `authority`.
+
+`POST {t}/faults` makes the next client credentials request fail:
+
+```json
+{ "match": { "endpoint": "token", "grantType": "client_credentials" }, "count": 1, "outcome": { "aadsts": 7000215 } }
+```
+
+## 9. Seed File
+
+The command line can name a JSON file with the form `{"tenants": [...]}`. Each entry has the format of the body of `POST /tenants`, so one parser and one set of checks serve both. An invalid file stops the start with a message that names the field and never prints a secret.
+
+This seed serves a web application that signs users in and has an API. The sign-in and the API are separate registrations:
+
+```json
+{"tenants": [{
+  "id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", "domains": ["alpha.test"],
+  "users": [
+    {"userPrincipalName": "ada@alpha.test", "displayName": "Ada Example", "mail": "ada@alpha.test", "accountEnabled": true},
+    {"userPrincipalName": "ben@alpha.test", "displayName": "Ben Example", "mail": "ben@alpha.test", "accountEnabled": true}],
+  "applications": [
+    {"appId": "11111111-2222-3333-4444-555555555555", "displayName": "Orders Web",
+     "web": {"redirectUris": ["https://app.example/callback"]},
+     "passwordCredentials": [{"secretText": "example-secret"}]},
+    {"appId": "66666666-7777-8888-9999-aaaaaaaaaaaa", "displayName": "Orders API",
+     "identifierUris": ["api://orders"],
+     "api": {"requestedAccessTokenVersion": 2, "oauth2PermissionScopes": [{"value": "read"}]},
+     "optionalClaims": {"accessToken": [{"name": "idtyp"}, {"name": "email"}]},
+     "accessTokenLifetimeSeconds": 3600}],
+  "servicePrincipals": [
+    {"appId": "11111111-2222-3333-4444-555555555555"}, {"appId": "66666666-7777-8888-9999-aaaaaaaaaaaa"}]
+}]}
+```
+
+The defaults follow the real service, as Section 10 of `docs/design/protocol.md` specifies, so `Orders API` sets what the application relies on. Without its `optionalClaims`, an app-only token has no `idtyp` and a delegated token has no `email`. Without `api.requestedAccessTokenVersion`, the token has version 1.0 and the `sts.windows.net` issuer, and without `accessTokenLifetimeSeconds` its lifetime is random.
+
+The keys of an entry are the resource names of Section 8.2, such as `groups` and `oauth2PermissionGrants`. The seed holds no grant, so the first sign-in of each user asks for consent on the login page.
+
+## 10. Login Page
+
+The login page lists the enabled users of the tenant, and the person or browser test picks one. It has no password field and no CAPTCHA.
+
+A test without a browser sets `autoApproveUser`, and the authorize endpoint then signs in that user and redirects at once. Auto-approve never creates a grant, so the test creates it through the control API or the seed file. Section 5.4 of `docs/design/protocol.md` gives the outcome of a missing consent.
+
+## 11. Fault Injection
+
+A fault belongs to one tenant. It matches on any combination of `endpoint`, `grantType`, `appId`, `userId`, and `resource`, and applies to the next `count` matching requests. When several match, the oldest applies.
+
+`userId` is the `id` of the user whose session, code, refresh token, or assertion the request uses. `resource` is the client ID or an Application ID URI of the requested resource. A fault that names either one does not match a request without it.
+
+| Outcome | Effect |
+| --- | --- |
+| `aadsts`, with optional `error`, `status`, `message`, and `claims` | The error for that code. The request is not processed. |
+| `status`, with optional `retryAfter` | That HTTP status and `Retry-After` header. The request is not processed. |
+| `delayMs` | The server waits, then processes the request normally. |
+| `dropConnection` | The server closes the connection without a response. The request is not processed. |
+
+Section 11 of `docs/design/protocol.md` records the `error` value and HTTP status of each AADSTS code. For a code without a record, the control API rejects a fault that lacks `error` or `status`.
+
+`count` counts requests that reach the emulator, as the request log shows them, and a client can report one fault more often. MSAL Python 1.38.0 caches an HTTP 400 for 60 s and returns it to each identical request [MSAL-PY-CACHE]. It caches a 429, a 5xx, or any response with `Retry-After` for the period in that header, or for 5 s without one, and returns it to requests with the same client, scope, and account.
+
+Conditional Access, multi-factor authentication, and continuous access evaluation appear only as injected outcomes. No source states the rule by which Entra ID chooses between `invalid_grant` and `interaction_required` for the same code, so a policy engine would have to invent it.
+
+## 12. Request Log
+
+Each tenant keeps a log of the requests that named it. An entry holds the emulated time, method, path without the query string, grant type, client ID, scopes, correlation ID, parameter names, HTTP status, AADSTS code, and applied fault.
+
+An entry never holds a secret, the value of an unrecognized parameter, or a response body. EMU-6 of `docs/rust-coding-standards.md` defines which parameter names are recorded. A request that names no existing tenant goes only to the process log, under the same rules.
+
+## 13. Limits
+
+These defaults are proposed and have not been measured. The first six rows are configurable at startup.
+
+| Limit | Default | When it is reached |
+| --- | --- | --- |
+| Request body, emulated endpoints | 64 KiB | HTTP 413 |
+| Request body, control API and seed file | 4 MiB | HTTP 413, or the start fails |
+| Tenants, and directory objects in a tenant | 1,000, and 10,000 | The control API returns an error |
+| Unexpired codes, sessions, and refresh tokens in a tenant | 10,000 each | The request fails with HTTP 400 |
+| Request log entries in a tenant | 1,000 | The oldest entry is dropped, and a counter records it |
+| Injected delay | 30 s | The control API rejects the fault |
+| Run reports in a provisioning job | 20 | The oldest report is dropped |
+| Exchanges in a run report | 10,000 | The rest are left out, and the report says so |
+| Response body from a provisioning target | 1 MiB | A transport failure, as Section 11 of `docs/design/provisioning.md` says |
+
+Expired codes, sessions, and refresh tokens are removed before a limit is applied. A limit response states that it comes from the emulator and carries no AADSTS code.
+
+## 14. Contract Tests
+
+Contract tests drive the emulator with real client libraries: MSAL Python in `contract/python/` and MSAL Go in `contract/go/`. CI runs them against the emulator on every change, which shows that the libraries accept its responses.
+
+A person who holds credentials for a test tenant can run the same suite by hand against the real service, which shows that its expectations are true. Tests of faults, the clock, and other emulator features are marked emulator-only and are left out.
+
+Such a run writes recordings to `contract/recordings/`. The recorder replaces every identifier and secret before it writes, and a person reviews the result before a commit. Comparison ignores values that change between runs, such as GUIDs, times, and signatures. Recordings from other projects sit in the same directory, each with its origin, revision, and licence file.
+
+When sources conflict, the design records the conflict and follows the first of these that exists: a capture by this project, a recent capture by others, Microsoft's documentation, the behaviour of a client library, or an assumption.
+
+## 15. Text for People
+
+Hard Rule 18 of `AGENTS.md` restricts the running joke. It may appear only in the name of the generated CA, the help text of the command line, the start page at `{base}/`, and the footer of the login page.
+
+## 16. Open Questions
+
+| Question | What decides it |
+| --- | --- |
+| Should mode B also cover `graph.microsoft.com`, with a certificate for both names? | The design of the Graph subset |
+
+## 17. Security Considerations
+
+The emulator assumes that everyone who can reach it is trusted. It defends its host against malformed input and its users against leaking a real secret, and nothing else.
+
+**A container that publishes the port exposes the control API with it. Run the container only on a private test network.**
+
+| Threat | Treatment | Residual risk |
+| --- | --- | --- |
+| Forged tokens. The signing keys are public. | The start page says so. The default v2.0 issuer names the emulator's host. | v1.0 tokens carry the real `sts.windows.net` issuer, and mode B uses the real v2.0 issuer. A system that skips signature checks, or trusts the public keys, accepts them. |
+| Anyone who reaches the control API controls the emulator. | The default bind address is loopback. | A container binds a wider address. |
+| A web page sends requests to the control API. | The control API requires the JSON content type and sends no cross-origin headers. | A local program is not stopped. |
+| A real secret arrives by mistake. | SECRET-1 and SECRET-2 of the coding standard, and Section 12. | The secret was still sent over the network, so its owner should replace it. |
+| A test reaches the real service, as Section 7.3 describes. | Tests use invented secrets and tenants. | The emulator cannot log or stop requests that it never sees. |
+| Outbound provisioning is pointed at an internal address. | Only the control API and the seed file set targets. | The emulator can call any address that its host can reach. |
+| The generated CA stays trusted on a developer's computer. | The CA key is never written, as Section 7.1 says. The name of the CA tells a person who finds it where it came from. | A supplied CA is the user's responsibility. |
+| Oversized or malformed input. | Section 13, and errors in place of panics. | A flood of requests slows the emulator, because signing uses CPU time. |
+
+Dependencies follow Section 12 of the coding standard. `aws-lc-sys` compiles native code in a build script, so building the emulator runs code from that dependency.
+
+## 18. Operational Considerations
+
+At startup, the program reads its configuration, loads the seed file, prepares the certificates, writes the CA file, and binds the address. It then prints the base URL on standard output and accepts connections. Port 0 selects a free port, which the default base URL uses.
+
+A script waits for that line, or for HTTP 200 from `/_fakedoor/v1/health`. On `SIGTERM` or `SIGINT`, the server stops accepting connections, finishes open requests within a short limit, and exits with status 0.
+
+The container image holds the static binary, runs as a user other than root, and binds `0.0.0.0:8443` by default. The user sets the base URL to the name that clients use and mounts a directory for the CA file. The binary checks its own health, because the image has no shell.
+
+Some container runtimes do not let a user other than root bind a port below 1024. On such a runtime, port 443 for mode B needs the runtime's setting for unprivileged ports or the capability to bind such ports. This has not been verified on any runtime.
+
+No crate has a Cargo feature. Linux on x86-64 and ARM64 is proposed for the binary and the image.
+
+| Failure | Behaviour | Recovery |
+| --- | --- | --- |
+| The address is in use, the seed file is invalid, or a certificate path cannot be used | The start fails and names the cause | Correct the cause |
+| A client rejects the certificate | The TLS handshake fails | Trust the CA file of the current start, or supply a certificate and CA (Section 7.1) |
+| A client reports an unknown authority or issuer | The client stops before it requests a token | Check the base URL and the setting in Section 7.4 |
+| The process restarts | All state is gone | Create the tenants again, or use a seed file |
+
+## 19. References
+
+All pages were read on 2026-12-24.
+
+- [APP-SP] Microsoft, "Apps and service principals", <https://learn.microsoft.com/en-us/entra/identity-platform/app-objects-and-service-principals>.
+- [CERT] Microsoft, "Certificate credentials", <https://learn.microsoft.com/en-us/entra/identity-platform/certificate-credentials>.
+- [MSAL-GO] Microsoft, MSAL Go, `apps/confidential/confidential.go` at v1.10.1, <https://github.com/AzureAD/microsoft-authentication-library-for-go/blob/v1.10.1/apps/confidential/confidential.go>.
+- [MSAL-JAVA] Microsoft, "Instance discovery", MSAL Java, <https://learn.microsoft.com/en-us/entra/msal/java/advanced/instance-discovery>.
+- [MSAL-JS] Microsoft, MSAL.js, `UrlString.ts` and `Authority.ts` on the branch `dev`, <https://raw.githubusercontent.com/AzureAD/microsoft-authentication-library-for-js/dev/lib/msal-common/src/url/UrlString.ts>.
+- [MSAL-NET] Microsoft, "WithInstanceDiscovery", MSAL.NET, <https://learn.microsoft.com/en-us/dotnet/api/microsoft.identity.client.abstractapplicationbuilder-1.withinstancediscovery>.
+- [MSAL-PY] Microsoft, MSAL Python, `authority.py` on the branch `dev`, <https://raw.githubusercontent.com/AzureAD/microsoft-authentication-library-for-python/dev/msal/authority.py>.
+- [MSAL-PY-CACHE] Microsoft, MSAL Python 1.38.0, `msal/throttled_http_client.py`, read in the published package, <https://pypi.org/project/msal/1.38.0/>.
+- [REFRESH] Microsoft, "Refresh tokens", <https://learn.microsoft.com/en-us/entra/identity-platform/refresh-tokens>.
+- [ROLLOVER] Microsoft, "Signing key rollover", <https://learn.microsoft.com/en-us/entra/identity-platform/signing-key-rollover>.

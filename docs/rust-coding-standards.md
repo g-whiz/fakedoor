@@ -30,7 +30,7 @@ The rules are written as statements. A change that breaks one is not merged unti
 ## 2. Terminology
 
 - core: The crate `fakedoor-core`, as the Crates section of `AGENTS.md` describes it.
-- emulated clock: The time that the emulator uses for every token and expiry. A test can move it.
+- emulated clock: The time that the emulator uses for every token and expiry, and that a test can move. The one exception is a client assertion, which is checked against real time because the client dates it with its own clock.
 - modelled: Implemented on purpose, with an evidence record as Section 8 defines it.
 - request log: The record of the requests that the emulator received, for a person or a test to read.
 - secret: A token, an authorization code, an assertion, a client secret, a password, a code verifier of Proof Key for Code Exchange (PKCE), a session cookie, or a private key other than the committed test signing keys.

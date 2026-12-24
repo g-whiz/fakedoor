@@ -1,3 +1,7 @@
 [default.extend-identifiers]
 # A fragment of the shell name pattern in the shebang checks.
 ba = "ba"
+# Tokens of the P3P header that Entra ID sends.
+OTPi = "OTPi"
+OTRi = "OTRi"
+ONL = "ONL"

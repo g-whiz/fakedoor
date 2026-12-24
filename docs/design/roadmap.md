@@ -1,0 +1,176 @@
+# Roadmap
+
+| Field | Value |
+| --- | --- |
+| Status | Draft |
+| Date | 2026-12-24 |
+| Applies to | The order in which the emulator is built |
+
+## Abstract
+
+This document orders the work on the emulator. Phase one makes it complete enough for the CI of an application that relies on Entra ID, in five milestones with exit criteria that a test can check. Phase two adds the rest of what can reasonably be reproduced. The document also lists the behaviours to confirm against a real tenant.
+
+## 1. Introduction
+
+An agent reads this document to learn what to build next and what a milestone must prove. The designs are in `docs/design/architecture.md`, `docs/design/protocol.md`, and `docs/design/provisioning.md`. Project Status in `AGENTS.md` records what exists.
+
+The order of the two phases is an owner decision of 2026-12-24. The milestones, the order within phase two, and the numbers in the exit criteria are proposals.
+
+## 2. Terminology
+
+`docs/design/architecture.md` defines control API, instance discovery, SCIM, and OBO. This document adds:
+
+- milestone: A set of features that is merged and usable before the next one starts.
+- exit criterion: A statement that an automated test proves, unless it names a manual step.
+- contract suite: The contract tests that Section 14 of `docs/design/architecture.md` describes.
+- CAE: Continuous access evaluation, by which an API rejects a token before it expires.
+
+## 3. Principles
+
+1. Phase one covers sign-in, app-to-app access, delegated access, and provisioning. Phase two then adds as much of the remaining feature set as can reasonably be reproduced.
+2. A known feature that is not built yet returns HTTP 400 with an error that names it.
+3. Each phase two item gets its own design section, with evidence, before any code.
+4. The checks marked "Early" in Section 7 run as soon as a test tenant is available, independent of the milestones.
+
+## 4. Phase One
+
+### 4.1. M1: Server and Client Credentials
+
+Depends on: nothing.
+
+Scope: the server, TLS, tenants, control API, seed file, emulated clock, request log, error format, basic fault injection, discovery, key set, instance discovery, client credentials with a secret or a certificate, `roles` and `idtyp`, configurable access token lifetimes, and the contract suite.
+
+Exit criteria:
+
+- The contract suite passes in mode A and in mode B. In each mode, MSAL Python and MSAL Go obtain an app-only token with a secret and with a certificate.
+- An app-only token for the API in the seed of Section 9 of `docs/design/architecture.md` has the `idtyp`, version, issuer, and lifetime that the section promises.
+- A standard JWT library validates a version 2.0 token of that kind from the discovery document alone. The v2.0 document does not name the issuer of a version 1.0 token.
+- `roles` lists the assigned app roles and is absent when there are none.
+- Two tenants with the same client ID accept only their own secrets.
+- An injected AADSTS code, status, delay, and dropped connection each apply to exactly `count` requests in the request log.
+- A secret sent in a request appears in neither the request log nor the process output.
+
+### 4.2. M2: User Sign-In
+
+Depends on: M1.
+
+Scope: authorization code with PKCE, login page with a consent step, consent errors, auto-approve, ID tokens, `sid`, UserInfo, refresh tokens with rotation, resource switching and revocation, groups and overage, minimal logout, and the container image. An application sees the overage claims, and the Graph lookup behind them arrives with the directory subset in phase two.
+
+Exit criteria:
+
+- MSAL Python completes a sign-in through the login page and one through auto-approve. With the seed of M1, the delegated access token has `email`.
+- A second redemption of a code fails, as does a redemption after the clock passes the lifetime of the code.
+- A refresh token obtains a token for a second resource, and fails after its sessions are revoked.
+- A scope without a grant returns AADSTS65001 with auto-approve. Accepting consent on the login page creates the grant.
+- A request with a `spa` redirect URI returns the unmodelled response.
+- A user in 200 groups gets `groups`, and a user in 201 gets the overage claims.
+- The contract suite passes against the container image.
+
+### 4.3. M3: Delegated Access
+
+Depends on: M2, for user tokens and grants.
+
+Scope: OBO with chains and the tenant properties `oboCopySid` and `oboCapExpiry`, token minting for negative tests and for agent identities, and key rotation.
+
+Exit criteria:
+
+- MSAL Python and MSAL Go each complete an OBO exchange, and a chain of three APIs keeps `oid` and `tid`.
+- OBO rejects an app-only assertion, a wrong audience, and an expired assertion with the errors in `docs/design/protocol.md`.
+- A minted token that is expired, has a wrong audience, or is signed by an unpublished key fails validation in a standard JWT library.
+- After one rotation, new tokens carry a new `kid` from the key set, and an earlier token still validates. After a second rotation, the earlier token fails.
+- A minted agent identity token carries the claims in `docs/design/protocol.md`.
+
+### 4.4. M4: Provisioning
+
+Depends on: M1. It can run in parallel with M2 and M3.
+
+Scope: everything in `docs/design/provisioning.md`, which includes users and groups, both dialects, and `--outbound-ca-file`. The default dialect is in this milestone because recordings of real traffic exist for it.
+
+Before a crate that bundles the public roots is added, such as `webpki-roots`, its licence is checked as Section 12 of `docs/rust-coding-standards.md` requires.
+
+Exit criteria:
+
+- An initial cycle, an incremental cycle, and an on-demand run each start from the control API and end without a timer.
+- User requests match the recordings in both dialects, apart from the differences that Section 14 of `docs/design/provisioning.md` allows.
+- Group requests match Microsoft's published samples, and the group probe filters on the attribute by which the job matches groups.
+- Creating, changing, disabling, and permanently deleting a user produce the requests in `docs/design/provisioning.md`.
+- A mapping with an ordered list of attributes sends the first non-empty value.
+- A response body over the limit gives the reaction code `response_too_large`.
+- A job with a scoping filter or an accidental deletion threshold returns HTTP 400.
+
+### 4.5. M5: Hardening and First Release
+
+Depends on: M1 to M4, a test tenant, and the owner's go-ahead to publish.
+
+Scope: the injected outcomes in Section 11.1 of `docs/design/protocol.md`, a test of every error code, parallel load, a full contract run against a real tenant, and the first release.
+
+Exit criteria:
+
+- Every AADSTS code in Section 11 of `docs/design/protocol.md` has a test for its body and status.
+- With 100 tenants under parallel sign-in, no response or log entry holds an identifier of another tenant.
+- Reaching each limit in Section 13 of `docs/design/architecture.md` has the effect that the table states, and the next valid request succeeds.
+- Manual step: the contract suite passes against a real tenant, except for tests marked emulator-only.
+- Every "Assumed" record that the run covered is now "Observed" or corrected.
+
+## 5. Phase Two
+
+Evidence and difficulty are judgements from the published sources.
+
+| Order | Item | Why at this place | Evidence | Difficulty |
+| --- | --- | --- | --- | --- |
+| 1 | Code redemption for single-page applications, then device code, password grant (ROPC), and implicit and hybrid flows | MSAL.js in a browser cannot redeem a code without the first. The rest completes sign-in for command-line tools. | Very good for device code, good for the rest | Low to medium |
+| 2 | `common` and `organizations`, multi-tenant applications, guests | Many applications accept more than one tenant | Good | Medium. Refresh tokens stop being bound to one tenant. |
+| 3 | Admin consent endpoint | Builds on multi-tenant applications | Good for v2.0, thin for v1.0 | Low |
+| 4 | Microsoft Graph directory subset: users, groups, membership, applications, service principals, grants, paging, filters, and batch, then delta and optional replication lag | Lets an application read the directory and resolve a group overage | Very good for reads, good for the rest | Medium to high. Filter support varies by property. |
+| 5 | Directory roles and distribution lists. `DirectoryRole` and `All` give `wids` with role template IDs, `SecurityGroup` adds directory roles to `groups`, and `All` also adds distribution lists. | Completes the values of `groupMembershipClaims` | Good, from the sources FED and ATREF of `docs/design/protocol.md` | Low |
+| 6 | SCIM provisioning: simulation of retry intervals and quarantine | Lets a test check how a job recovers from failures of its target | Good, from the source S4 of `docs/design/provisioning.md` | Medium |
+| 7 | Workload identity federation, managed identity endpoints, and agent identity flows | Replaces secrets in deployed workloads | Good. Federation error codes come from captures. | Medium. Fixed paths and addresses. |
+| 8 | SAML sign-in and logout, and front-channel logout | Serves older enterprise applications | Good for sign-in, partial for logout | High. XML signatures. |
+| 9 | Conditional Access and CAE outcomes | Injected codes from phase one already cover the token endpoint | Thin for errors, good for the claims challenge | Low as injected outcomes |
+| 10 | v1.0 endpoints, and claims mapping policies | Serves older applications and those that customize claims | Partial | Medium |
+| 11 | External ID | A separate product with its own hosts and API | Partial | Medium |
+
+## 6. Out of Scope
+
+- A Conditional Access policy engine, for the reason in Section 11 of `docs/design/architecture.md`.
+- An admin portal. The control API and the seed file do its work.
+- Real throttling accounting. A test needs the 429 response, which a fault provides.
+- Kerberos, and client authentication with mutual TLS.
+
+## 7. Behaviours to Confirm
+
+The full contract run in M5 covers the rows not marked "Early", ordered by how much code and how many tests they affect. "Used from" is the first milestone that relies on the assumption.
+
+| Order | Behaviour to confirm | Used from | What depends on it |
+| --- | --- | --- | --- |
+| Early | OBO keeps `sid`, and its token expires before the assertion does | M3 | Every OBO chain, session tracking |
+| Early | `sub` in a user's access token is pairwise for each resource | M2 | Every API that stores `sub` |
+| Early | Live SCIM group traffic: probe attribute, batch size, membership check, and `DELETE` | M4 | Group provisioning |
+| 4 | `iat` and `nbf` are 300 s before issue, and `ext_expires_in` equals `expires_in` | M1 | Every token |
+| 5 | How client assertions treat clock skew, `jti` reuse, and other forms of `aud` | M1 | Every certificate sign-in |
+| 6 | Success bodies and headers for the code and refresh grants, and the returned `scope`, including a resource named by its GUID and a Microsoft Graph scope in its full form | M2 | Every sign-in |
+| 7 | Which authorize errors redirect and which show a page | M2 | Error handling in web applications |
+| 8 | OBO works across more than two APIs and accepts v1.0 and v2.0 assertions | M3 | Every OBO chain |
+| 9 | OBO and refresh requests drop an OIDC scope without a grant and still give AADSTS65001 for a resource scope, and an OBO token always has `oid` | M2 | Every OBO and refresh request from MSAL |
+| 10 | OBO for the caller's own Application ID URI gives AADSTS90009 | M3 | APIs that request a token for themselves |
+| 11 | A rotated refresh token starts a new lifetime, and code reuse revokes no issued token | M2 | Tests of long sessions |
+| 12 | SCIM request headers, and the reaction to 409, 429, and 5xx | M4 | Error handling in SCIM servers |
+| 13 | When the same code returns `invalid_grant` or `interaction_required` | M5 | Injected Conditional Access outcomes |
+| 14 | Body and headers of a 429 response | M1 | Tests of client retries |
+| 15 | Values of `xms_idrel` and the facet claims beyond the documented ones | M3 | Agent identity tokens |
+
+`docs/design/protocol.md` and `docs/design/provisioning.md` hold the evidence record of each behaviour.
+
+## 8. Open Questions
+
+| Question | What decides it |
+| --- | --- |
+| Who provides the test tenant? It has to allow assigning groups for provisioning. | The owner |
+
+## 9. Security Considerations
+
+This plan changes no trust boundary. The threat model is in Section 17 of `docs/design/architecture.md`.
+
+A run against a real tenant uses real credentials. They come from the environment of the person who runs it, never enter the repository, and are not available to CI. The residual risk is a recording that still holds an identifier after the review in Section 14 of `docs/design/architecture.md`.
+
+The first release makes the public signing keys widely available. A release therefore states that no system with real data may trust them.

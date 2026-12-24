@@ -1,0 +1,599 @@
+# Protocol
+
+| Field | Value |
+| --- | --- |
+| Status | Draft |
+| Date | 2026-12-24 |
+| Applies to | The emulated endpoints of phase one, and every token and error that they return |
+
+## Abstract
+
+This document specifies what the emulator accepts and returns in phase one: discovery, the key set, instance discovery, the authorize and token endpoints, UserInfo, logout, client authentication, tokens, claims, groups, and errors. Each behaviour has an evidence mark that says whether Microsoft documents it, whether someone observed it, or whether it is assumed.
+
+## 1. Introduction
+
+An implementer writes the core and the routes from this document. Hosts, the control API, the login page, fault injection, and limits are in `docs/design/architecture.md`, whose Section 3 lists the owner decisions. Everything else here is a proposal until the owner accepts this document.
+
+Each behaviour carries one of these marks, with a source key from Section 16. Section 8 of `docs/rust-coding-standards.md` defines the three kinds. Where sources conflict, the order in Section 14 of `docs/design/architecture.md` applies, and Section 13 records the result. Conflicts that concern only phase two are left to its design.
+
+- D: Documented, with the key of a Microsoft page, such as `AC`.
+- O: Observed, with `LV` for a capture by this project, or `C` for a response that someone else published. The `C` captures were read through a page reader, so check a string against its source before a test asserts it exactly.
+- A: Assumed, with the basis where it is more than the author's judgement.
+
+## 2. Terminology
+
+`docs/rust-coding-standards.md` defines core, emulated clock, modelled, request log, and secret. `docs/design/architecture.md` defines base URL (`{base}`), control API, instance discovery, and OBO.
+
+- `{tid}`: The GUID of the tenant.
+- resource: The application that a token is for, named by its client ID or one of its Application ID URIs.
+- OpenID Connect (OIDC) scopes: `openid`, `profile`, `email`, and `offline_access`.
+- app-only token: An access token with no user. A delegated token has one.
+- pairwise: A property of `sub`, whose value for one user differs between applications.
+- assertion: In client authentication, the JSON Web Token (JWT) that a client signs. In OBO, the user's access token.
+- error page and unmodelled response: The two forms of error that Section 3.3 defines beside the JSON error.
+
+## 3. Common Rules
+
+### 3.1. Requests
+
+- `{tenant}` in a path is the GUID or a domain name of the tenant (D OIDC). Any other value gives AADSTS90002 (O LV3 for a GUID, A for other forms), except the three segments in Section 12.
+- The token endpoint reads only `application/x-www-form-urlencoded`. A JSON body counts as empty and gives 900144 for `grant_type` (O LV10).
+- Spaces and double quotes in values are kept (D BRK). An empty value counts as absent (A: RFC 6749, Section 3.2). Section 6.5 has the one exception.
+- A known parameter that appears twice, and a body that is not valid form encoding, give 9002313 (O C23 for a malformed request, A for these two causes).
+- Parameter names and scopes are case-sensitive (A: RFC 6749, Section 3.3).
+- An unrecognized parameter does not change the response, as EMU-6 of the coding standard requires.
+
+### 3.2. Response Headers
+
+| Response | Headers | Evidence |
+| --- | --- | --- |
+| All of Sections 4 to 7 and 9 | `Strict-Transport-Security: max-age=31536000; includeSubDomains`, `X-Content-Type-Options: nosniff`, `P3P: CP="DSP CUR OTPi IND OTRi ONL FIN"`, `x-ms-srs: 1.P`, `X-XSS-Protection: 0` | O LV1 to LV13 |
+| The same | `x-ms-request-id`, a new GUID that equals `trace_id` in an error, and `x-ms-ests-server: {version} - fakedoor` | O LV1 to LV13 for the names |
+| Section 4, any status | `Access-Control-Allow-Origin: *`, `Access-Control-Allow-Methods: GET, OPTIONS`, JSON type | O LV1 to LV6 |
+| Section 4, by status | 200: `Cache-Control: max-age=86400, private`. 400: `Cache-Control: private`. | O LV1 to LV6 |
+| Sections 5 to 7, and error pages | `Cache-Control: no-store, no-cache`, `Pragma: no-cache`, `Expires: -1` | O LV7 to LV13 |
+| Token, JSON error, and authorize, error page | `x-ms-clientdata: e\|{code}\|\|microsoftonline.com\|none` | O LV7 to LV10, LV14 to LV17, LV19 |
+| Authorize, HTML | `X-DNS-Prefetch-Control: on`, and on the login page also `X-Frame-Options: DENY` | O LV12, LV18, LV19 |
+| Token, when the request has `Origin` | `Access-Control-Allow-Origin: *` | A: a browser cannot read the response without it |
+
+- The JSON type is `application/json; charset=utf-8`, and the HTML type is `text/html; charset=utf-8` (O LV1 to LV12).
+- A `client-request-id` that is a GUID, sent as a header or a parameter, becomes the `correlation_id` and is returned as a header (A: a v1.0 capture echoed the header, C37). Otherwise `correlation_id` is a new GUID.
+- The real `x-ms-ests-server` names a build and a data centre, such as `2.1.25901.4 - EUS ProdSlices`. The emulator names itself there, so that a reader of a trace can tell the two apart. This is a known deviation.
+- Known deviation: the emulator omits the captured cookies and the headers `Link`, `Content-Security-Policy`, `Reporting-Endpoints`, and `Cross-Origin-Opener-Policy-Report-Only`. They hold Microsoft's own routing state, asset hosts, and reporting addresses.
+
+### 3.3. Errors
+
+A JSON error has these fields in this order (O LV3 up to `error_uri`, O C4 for `suberror`). The position of `claims` is A.
+
+| Field | Type | Value |
+| --- | --- | --- |
+| `error` | string | Section 11 |
+| `error_description` | string | `AADSTS{code}: {message} Trace ID: {trace_id} Correlation ID: {correlation_id} Timestamp: {timestamp}`, with single spaces |
+| `error_codes` | array of numbers | One AADSTS code |
+| `timestamp` | string | Emulated time in UTC, such as `2026-12-24 20:22:05Z` |
+| `trace_id`, `correlation_id` | string | GUIDs, as in Section 3.2 |
+| `error_uri` | string, optional | `https://login.microsoftonline.com/error?code={code}`, only for the codes that Section 11 marks. It keeps the real host, because Microsoft's page explains the code. |
+| `suberror`, `claims` | string, optional | Section 11. `claims` is JSON text and comes only from an injected fault. |
+
+An error page is HTML with status 200 and shows the `AADSTS{code}: {message}` text, both identifiers, and the timestamp. A GET on the token endpoint and a silent sign-in returned such pages, which recorded status 400 only inside their scripts (O LV11, LV19). Status 200 for the other pages is A, by analogy.
+
+The unmodelled response has HTTP status 400. It answers a request for a feature that Entra ID acts on and that phase one does not model, and its text cannot be mistaken for an answer from Entra ID. Section 3 of `docs/design/architecture.md` gives the reason for the status. This is a design choice, so it has no evidence mark.
+
+- `error` is `unsupported_grant_type`, `unsupported_response_type`, or `invalid_request`. `error_codes` is `[]`. The identifiers and the timestamp are as above, and there is no `error_uri`.
+- `error_description` starts with `fakedoor does not emulate {parameter} '{value}'.` in place of the AADSTS text. The value is printed only for `grant_type`, `response_type`, `prompt`, `requested_token_type`, and the path. Any other value could be a secret, so only its parameter is named. For a `spa` redirect URI, the text is `fakedoor does not emulate the 'spa' platform of redirect_uri.`
+- The authorize and logout endpoints show the same text on a page with status 400 and do not redirect.
+
+## 4. Metadata Endpoints
+
+### 4.1. Discovery
+
+`GET /{tenant}/v2.0/.well-known/openid-configuration` returns the document below, with these fields in this order (O LV1, LV2). A domain name in the path becomes the GUID in every URL (O LV2).
+
+```json
+{"token_endpoint": "{base}/{tid}/oauth2/v2.0/token",
+ "token_endpoint_auth_methods_supported": ["client_secret_post", "private_key_jwt", "client_secret_basic", "self_signed_tls_client_auth"],
+ "jwks_uri": "{base}/{tid}/discovery/v2.0/keys", "response_modes_supported": ["query", "fragment", "form_post"], "subject_types_supported": ["pairwise"],
+ "id_token_signing_alg_values_supported": ["RS256"], "response_types_supported": ["code", "id_token", "code id_token", "id_token token"],
+ "scopes_supported": ["openid", "profile", "email", "offline_access"], "issuer": "{base}/{tid}/v2.0", "request_uri_parameter_supported": false, "userinfo_endpoint": "{base}/oidc/userinfo",
+ "authorization_endpoint": "{base}/{tid}/oauth2/v2.0/authorize", "device_authorization_endpoint": "{base}/{tid}/oauth2/v2.0/devicecode",
+ "http_logout_supported": true, "frontchannel_logout_supported": true, "end_session_endpoint": "{base}/{tid}/oauth2/v2.0/logout",
+ "claims_supported": ["sub", "iss", "cloud_instance_name", "cloud_instance_host_name", "cloud_graph_host_name", "msgraph_host", "aud", "exp", "iat", "auth_time", "acr", "nonce", "preferred_username", "name", "tid", "ver", "at_hash", "c_hash", "email"],
+ "kerberos_endpoint": "{base}/{tid}/kerberos", "mtls_endpoint_aliases": {"token_endpoint": "{base}/{tid}/oauth2/v2.0/token"},
+ "tls_client_certificate_bound_access_tokens": true, "tenant_region_scope": "NA",
+ "cloud_instance_name": "microsoftonline.com", "cloud_graph_host_name": "graph.windows.net", "msgraph_host": "{host and port of base}", "rbac_url": "https://pas.windows.net"}
+```
+
+- Known deviation: `userinfo_endpoint`, `msgraph_host`, and `mtls_endpoint_aliases` name the emulator. The real hosts are `graph.microsoft.com` and `mtlsauth.microsoft.com` (O LV1), and no client under test may be sent there. `tenant_region_scope` is always `NA` (A: one tenant showed another region code, O LV2).
+- The document advertises features that phase one does not model, because the real one does. Section 12 gives the responses of their endpoints and parameters, and Section 6.3 covers mutual TLS.
+- `code_challenge_methods_supported` is absent, as in the real document (O LV1), although Proof Key for Code Exchange (PKCE) works.
+- With the optional query `appid`, the returned `jwks_uri` carries the same query (D AT).
+
+### 4.2. Key Set
+
+`GET /{tenant}/discovery/v2.0/keys` returns `{"keys":[...]}`. Each key has these fields in this order, and no `alg` (O LV4):
+
+- `kty` is `RSA`, and `use` is `sig`. `kid` and `x5t` are the same string, the base64url SHA-1 thumbprint of the certificate.
+- `n` is a 2048-bit modulus, `e` is `AQAB`, and `x5c` is an array with one certificate in standard base64.
+- `cloud_instance_name` is `microsoftonline.com`, and `issuer` is `{base}/{tid}/v2.0`.
+- At least two keys are always published, and their order has no meaning (D KEY). `appid` is accepted and changes nothing, because no application has its own signing key in phase one (D MAPJ for the parameter).
+
+### 4.3. Instance Discovery
+
+`GET /common/discovery/instance` tells a client library which hosts belong together.
+
+- `authorization_endpoint` is required. Its host is that of `{base}` or an alias below. An unknown host gives 50049 (O LV5), and an absent parameter gives 900144 (A).
+- `api-version` is `1.1` (O LV6) or `1.0` (A: MSAL Python sends both). Any other value, or none, gives the unmodelled response.
+
+The body has the fields `tenant_discovery_endpoint`, `api-version`, and `metadata`, in this order (O LV6). The first is `{base}/{segment}/v2.0/.well-known/openid-configuration`, with the first path segment of `authorization_endpoint` (A for segments other than `common`). The second is the requested version. The third holds the entries below. If the host of `{base}` is in none of them, an entry with that host in all three fields comes first (A: a library looks up its own host).
+
+```json
+[{"preferred_network":"login.microsoftonline.com","preferred_cache":"login.windows.net","aliases":["login.microsoftonline.com","login.windows.net","login.microsoft.com","sts.windows.net"]},
+ {"preferred_network":"login.partner.microsoftonline.cn","preferred_cache":"login.partner.microsoftonline.cn","aliases":["login.partner.microsoftonline.cn","login.chinacloudapi.cn"]}, {"preferred_network":"login.microsoftonline.de","preferred_cache":"login.microsoftonline.de","aliases":["login.microsoftonline.de"]},
+ {"preferred_network":"login.microsoftonline.us","preferred_cache":"login.microsoftonline.us","aliases":["login.microsoftonline.us","login.usgovcloudapi.net"]}, {"preferred_network":"login-us.microsoftonline.com","preferred_cache":"login-us.microsoftonline.com","aliases":["login-us.microsoftonline.com"]}]
+```
+
+## 5. Authorize Endpoint
+
+### 5.1. Request Parameters
+
+`/{tenant}/oauth2/v2.0/authorize` accepts GET, and POST with a form body (A: OpenID Connect Core requires both).
+
+| Parameter | Rule | When wrong | Evidence |
+| --- | --- | --- | --- |
+| `client_id` | Required | Absent: 900144. Not found: 700016, after the sign-in. Both on an error page. | D AC, O LV18 for no report before the sign-in. The rest is A. |
+| `redirect_uri` | Section 5.2. When absent, the first registered URI is used. | No match: 50011 on an error page, after the sign-in. Platform `spa`: unmodelled response. | D URI. "After" is A. "First" is A: the documentation says one is picked at random (D OIDC). |
+| `response_type` | Required. Only `code` is modelled. | Absent: 900144. With `id_token` or `token`: unmodelled response. Other: 700051. | D AC. The codes are A. |
+| `response_mode` | `query` (default for `code`), `fragment`, or `form_post` | 90023 | D AC. The error is A. |
+| `scope` | Required. May name several resources. | Absent: 900144. Bad: 70011. Unknown resource: 500011. | D AC. The errors are A. |
+| `state` | Optional. Returned unchanged. | Contains `<` or `>`: unmodelled response | D AC. Entra ID strips HTML from it (D URI), and no source gives the algorithm. |
+| `nonce` | Optional with `code`. Copied into the ID token. | - | D OIDC |
+| `prompt` | `login`, `none`, `consent`, or `select_account` | `create`: unmodelled response. Other: 90023. | D AC, O C53 |
+| `login_hint` | Optional. Selects the user. | With `select_account`: unmodelled response | D AC, OIDC. The documentation forbids the pair and names no error. |
+| `max_age` | Seconds. An older sign-in is repeated. | Not a whole number: 90023 | D PYREF. The error is A. |
+| `code_challenge` | Required when a method is given. 43 to 128 characters. | 501491 | D AC, ERR. The length is A: RFC 7636. |
+| `code_challenge_method` | `S256` or `plain`. When absent, `plain`. | 50149 | D AC, ERR |
+| `claims` | JSON, as below | Not JSON: 9002313. Other content: unmodelled response. | D CLM. The error is A. |
+| `client_info` | `1` adds `client_info` to the response | Other values are ignored | A: MSAL sends it |
+
+The authorize and token endpoints accept two forms of `claims`. The first is `{"access_token":{"xms_cc":{"values":["cp1"]}}}`, compared without case, which adds `xms_cc` if the resource configures that claim (D CLM). The second is a string that an injected fault returned in this tenant, which has no further effect (A: the retry after a claims challenge has to succeed).
+
+Some parameters are accepted and deliberately ignored. `domain_hint` skips a search for the user's home, which the login page does not have (D AC). `ui_locales` and `mkt` set the language of the page (D LOC). `x-client-SKU`, `x-client-VER`, `x-client-OS`, `x-client-CPU`, `sid`, and `instance_aware` come from MSAL.js, and no source says that they change the response (A).
+
+### 5.2. Redirect URI Matching
+
+- The whole string is compared, including case and query (D URI for the path, D BRK for the query, A for scheme and host).
+- The port is ignored when the host is `localhost`, and only then (D URI). `127.0.0.1` needs the exact port (O C36). If registrations differ only by port, the first one matches (A: the documentation calls the choice arbitrary, D URI).
+- An `http` URI is accepted only for the hosts `localhost` and `127.0.0.1` (D URI). The browser therefore has to reach an identity broker under one of those, or over HTTPS. The control API rejects any other `http` registration, and also `[::1]`, a wildcard, more than 256 URIs, a URI over 256 characters, and any of `! $ ' ( ) , ;` (D URI). Wildcards exist in Entra ID and are not modelled.
+- An application registers each URI for one platform, in `web.redirectUris`, `publicClient.redirectUris`, or `spa.redirectUris`. The platform decides whether a code needs a client credential (Section 6.3). A `spa` URI can be registered, but a request that uses it gets the unmodelled response until phase two.
+
+### 5.3. Order of Checks
+
+Without a session, the service does not report an unknown application. It shows the sign-in page (O LV18), or with `prompt=none` an error page with 50058 (O LV19). For an application without keys, it also showed the sign-in page and reported nothing about the redirect URI (O LV12). The rest of this order is A.
+
+1. `{tenant}` and the presence of `client_id`. A failure shows an error page.
+2. The application, then the redirect URI. A failure is held until step 5, and step 3 is skipped, because no address is known to be safe for a redirect.
+3. The platform of the redirect URI, `response_type`, `response_mode`, `prompt`, PKCE, `claims`, and `scope`. Except for an unmodelled response, a failure redirects. One report describes this for a `response_type` that is not enabled (TEN), and Microsoft describes it for `prompt=none` with an invalid scope (D MSB).
+4. The session. Without a usable one, `prompt=none` fails with 50058, auto-approve signs in the user in `autoApproveUser`, or the login page appears.
+5. A failure held from step 2 (700016 or 50011). It shows an error page and never redirects (D URI for the redirect URI).
+6. User enabled (50057) and user assigned to the application (50105). A failure shows an error page (D BRK for 50105).
+7. Consent. Then the code is issued.
+
+### 5.4. Outcomes
+
+| Case | Result | Evidence |
+| --- | --- | --- |
+| Success | `code`, `client_info` if requested, `state`, `session_state`, in this order | O C29, C30 for the names. Order and `client_info` are A. |
+| `query` | 302, and the `Location` ends with an empty fragment, `#` | D BRK. The status is A: RFC 6749. |
+| `fragment` | 302, with the parameters after `#` | D AC |
+| `form_post` | 200, with an auto-submitted `<form method="POST" name="hiddenform" action="{redirect_uri}">` and one hidden field for each parameter | O C29 |
+| Redirect URI without a path | A trailing `/` is added, in `query` and `fragment` modes only | D URI |
+| Error redirect | `error`, `error_description`, `error_uri` if any, `state`, in the requested mode | O C28 |
+| User cancels | `error=access_denied`, `error_subcode=cancel`, `state` | O C28 |
+| User declines consent | `error=consent_required` with 65004, `error_uri`, `state` | O C28 |
+| `prompt=none` without a session | `error=login_required` with 50058. If the application or redirect URI is not valid: an error page with 50058. | D AC for the redirect, whose code is A. O LV19 for the page with an unknown application. |
+| `prompt=none`, other failure in steps 3, 6, and 7 | `error=interaction_required`, with the code of the failure | D MSB, BRK, AC |
+| Consent missing | The login page shows a consent step, and accepting creates the grant. With auto-approve: `interaction_required` with 65001, and no grant is created. | D SC. Auto-approve is a design choice: no person can answer. |
+
+- An authorization code works once and lasts 60 s (D AC, which says about 1 minute).
+- `session_state` is an opaque GUID (D V1), constant for one session and client (A). `client_info` is base64url JSON, `{"uid":"{oid}","utid":"{tid}"}` (A: MSAL.js and MSAL Go parse it).
+- `prompt=login` ignores the session, `select_account` shows the user list, and `consent` asks again (D AC).
+- `.default` asks for every registered permission when no grant exists, and otherwise uses the existing grants (D SC).
+
+## 6. Token Endpoint
+
+### 6.1. Methods
+
+- POST `/{tenant}/oauth2/v2.0/token`: Sections 6.2 to 7.
+- OPTIONS: 200 with no body, `Access-Control-Allow-Origin: *`, `Access-Control-Expose-Headers: Content-Length,Content-Encoding,x-ms-request-id`, and `Access-Control-Allow-Methods: POST, OPTIONS` (O LV13).
+- GET: The error page with 900561 and status 200 (O LV11). Any other method gives the same page with its own name (A).
+
+### 6.2. Order of Checks
+
+The steps marked O are observed, and the rest is A.
+
+1. The tenant (90002), then the form of the body (9002313).
+2. `grant_type` present (900144). It comes before `client_id`, because an empty body names only `grant_type` (O LV7).
+3. `grant_type` known (70003), then modelled (Section 12).
+4. `client_id` present (900144). For client credentials, a credential present (7000216) and `scope` present (90014). For a code, its form (9002313). An unregistered client got each of the last three errors, so they come before step 5 (O LV15 to LV17). Their order among themselves is A.
+5. The application found (700016, O LV14).
+6. No `Origin` header with a code or a refresh token (9002326). Only the `spa` platform allows cross-origin redemption (O C24), and phase one issues no code for it.
+7. Client authentication.
+8. The other required parameters (900144), then the code, refresh token, or assertion.
+9. Scope, resource, consent, and app role assignment.
+
+### 6.3. Client Authentication
+
+The client sends `client_id` with `client_secret` in the body, the same pair in HTTP Basic, or `client_id` with a signed assertion (D AC, CC, CERT). Both halves of the Basic value are form-decoded after base64 (A: MSAL Python encodes them).
+
+Known deviation: discovery advertises mutual TLS, as the real service does (O LV1), but the server never requests a client certificate, because that can make a browser prompt the user. A mutual TLS request therefore looks like one without a credential and gets 7000216 or 7000218, not the unmodelled response.
+
+| Case | Result | Evidence |
+| --- | --- | --- |
+| Code or refresh token from a `publicClient` redirect URI, with a credential | 700025 | O C16. Deciding by platform is A. |
+| Client credentials, without a credential | 7000216 | O LV15 |
+| Code or refresh token from a `web` redirect URI, or OBO, without a credential | 7000218 | O C21 for a confidential client |
+| A secret, and the application has neither a secret nor a certificate | 700026 | O LV9 |
+| A secret that matches none, or an application with only certificates | 7000215 | D AZID. The second case is A. |
+| A secret that matches and has expired | 7000222 | O C22 |
+| Two methods in one request | Unmodelled response | None: no source describes it |
+
+A signed assertion is checked in this order (A). Its times are compared with real time and not with the emulated clock, for the reason in Section 6.1 of `docs/design/architecture.md`.
+
+| Check | Rule | When wrong | Evidence |
+| --- | --- | --- | --- |
+| `client_assertion_type` | Exactly `urn:ietf:params:oauth:client-assertion-type:jwt-bearer` | 90023 | O C27 |
+| Form | `client_assertion` is a signed JWT | 50027 | D ERR for the code. Its use here is A. |
+| `alg` | RS256, RS384, RS512, PS256, PS384, or PS512, with either thumbprint type | 5002738 | O C42, for federated credentials. Its use here is A. |
+| `x5t`, `x5t#S256`, or `kid` | At least one, in base64url or standard base64. `kid` is read as a thumbprint. | 5002723 | D LOOKUP. The encodings are A: MSAL Go sends `x5t#S256` in standard base64. |
+| Certificate | Its thumbprint is registered, it is in date, and the signature is valid | 700027 | O C17. The date rule is A. |
+| `iss`, `sub` | Both equal `client_id` | 700021 | D LOOKUP |
+| `aud` | A string equal to `{base}/{tenant}/oauth2/v2.0/token`, with the GUID or a domain of this tenant | 700023 | D CERT, O C26, C43 |
+| `exp`, `nbf` | By real time, `exp` is in the future, with no maximum. `nbf` is optional and at most 300 s in the future. | 700024 | D CERT for no maximum, O C25 for the error. The tolerances are A. |
+
+`iat` and `jti` are optional, and a `jti` can be used again (A: libraries omit `iat`, and no source names an error for reuse). `x5c` is accepted and ignored (A: Microsoft calls authentication by certificate chain internal, D HA).
+
+### 6.4. Success Body
+
+The fields have this order. It was captured for the password, device code, and client credentials grants, and it is A for the others.
+
+| Field | Type | Present | Evidence |
+| --- | --- | --- | --- |
+| `token_type` | string | Always `Bearer` | O C31, C32 |
+| `scope` | string | User grants only | O C31, C32 |
+| `expires_in`, `ext_expires_in` | number | Always, and equal to each other | O C31, C32. Equality is A. |
+| `access_token` | string | Always | O C31, C32 |
+| `refresh_token` | string | User grants, if `offline_access` was granted | D AC, CC |
+| `id_token` | string | User grants, if `openid` was granted | D AC |
+| `client_info` | string | User grants, if the request sent `client_info=1` | O C31. The condition is A. |
+
+`refresh_in`, `refresh_token_expires_in`, and `foci` are never sent. No capture shows the first two, and `foci` was seen only for a client of Microsoft (O C35). The returned `scope` depends on the resource:
+
+- Microsoft Graph: short names such as `User.Read`, then the granted `openid`, `profile`, and `email`. `offline_access` is left out (O C33, C34). The order is A, because it varied. A scope requested in the full form, such as `https://graph.microsoft.com/User.Read`, also returns as the short name (A, Section 14). `.default` is returned if it was requested (A).
+- Another resource: full names such as `api://orders/read`, plus `.default` if it was requested, and no OIDC scopes (O C31). The resource part is echoed exactly as requested, as in `api://orders/.default`, `{guid}/.default`, or `api://{guid}/.default`. For the forms with a GUID this is A: MSAL Go v1.10.1 fails a call when a requested scope is not echoed (`findDeclinedScopes`).
+- A resource whose identifier ends with a slash keeps the double slash, as in `https://api.example//.default` (O C35).
+
+### 6.5. Scopes
+
+- A scope is `{resource}/{name}`. A name without a resource belongs to Microsoft Graph, and so does a request with only OIDC scopes (D SC).
+- An unknown resource gives 500011 (O C13). An unknown scope name, `address`, and `phone` give 70011 (D SC says that the last two are not supported. The code is A).
+- `.default` with a named scope gives 70011 (D OBO). OIDC scopes may accompany it (A: MSAL.NET sends them together).
+- A requested resource scope without a grant gives 65001 (O C10). In OBO and refresh requests, an OIDC scope without a grant is dropped instead (A: MSAL adds these scopes to every user grant). A pre-authorized client needs no grant (D OBO).
+- The token carries every scope granted to the client for this user and resource, and the returned `scope` says the same (D BRK says that it can. "Every" is A).
+- In a user grant, `{own Application ID URI}/.default` gives 90009 (D ERR, A for OBO). `{own client ID}/.default` gives the unmodelled response: an ID token replaces the access token (D SC), and no source shows the body.
+- A `scope` that is present but empty gives 28003 at code redemption (O C2). In other grants it counts as absent.
+
+### 6.6. Grants
+
+| Grant and parameter | Rule | When wrong | Evidence |
+| --- | --- | --- | --- |
+| `authorization_code`: `code` | Required. Issued to this client. | Absent: 900144. Malformed: 9002313. Unknown, or of another client: 70000. Used: 54005. Expired: 70008. | D AC, O LV17, C9, C11, C12. "Another client" is A. |
+| `redirect_uri` | Required. Equal to the one in the authorize request. | 500112 | D AC, O C14 |
+| `code_verifier` | Required if a challenge was sent | Wrong, absent, or unexpected: 501481 | O C6. The last two are A. |
+| `scope` | Optional. One resource, plus OIDC scopes. When absent, the first resource of the authorize request. | Several resources: 28000 | D AC, O C1. The default is A. |
+| `refresh_token`: `refresh_token` | Required. Issued to this client in this tenant. | Absent: 900144. Unknown, or of another client or tenant: 70000. | D AC, O C11. The last two are A. |
+| | At most 90 days old, not revoked, and its user enabled | 700082, 50173, 50057 | D RT, O C18, D ERR, O C3 |
+| `scope` | Optional. Any resource with a grant. The first one counts if there are several. When absent, the original scopes. | 65001, 500011, 70011 | D AC, RT |
+| `client_credentials`: `scope` | Required. Exactly one `{resource}/.default`. | Absent: 90014. Without `/.default`: 1002012. Several: 70011. Unknown resource: 500011. | D CC, O LV16, C19, C13. 70011 is A. |
+
+- A code is malformed when it lacks the length or the characters of a code that the emulator issues (A: LV17 shows the error and not the rule).
+- Only a successful redemption uses up a code, and reuse revokes no issued token (A: no source).
+- Known deviation: Entra ID answers 700005 to a code of another tenant (D ERR). Tenants share no state here, so the emulator does not know such a code and answers 70000.
+- Every use returns a new refresh token, and the old one keeps working (D RT). The new one has its own 90 days (A: only single-page applications carry the old expiry over, D RT). Revoking the sessions of a user ends every refresh token issued before that moment (D RT).
+- New tokens keep the `sid` of the session (D SID). A refresh token is an opaque string of at least 100 characters (A).
+- With client credentials, a client without an app role gets a token without `roles` (D CC). If the resource requires assignment, that client gets 501051 instead (D EXPOSE). 65001 does not occur, because the app role assignment is the consent (A).
+
+## 7. On-Behalf-Of
+
+This grant has the `grant_type` `urn:ietf:params:oauth:grant-type:jwt-bearer` at the token endpoint (D OBO).
+
+| Parameter | Rule | When wrong | Evidence |
+| --- | --- | --- | --- |
+| `requested_token_use` | `on_behalf_of` | Absent: 900144. Other: 90023. | D OBO. The errors are A. |
+| `assertion` | A user's access token for the calling application, version 1.0 or 2.0 | Absent: 900144. Otherwise as below. | D OBO. Accepting both versions is A: published examples use each. |
+| `scope` | Required. One resource, plus OIDC scopes. | Absent: 90014. Several resources: 70011. | D OBO. The errors are A: 90014 follows client credentials. |
+| `requested_token_type` | Absent, or `urn:ietf:params:oauth:token-type:access_token` | For `saml2`: unmodelled response | D OBO for `saml2`. The rest is A. |
+
+The assertion is checked in this order (A):
+
+| Check | When it fails | Evidence |
+| --- | --- | --- |
+| It is a well-formed JWT | 50027 | D ERR |
+| It is no ID token, which has neither `appid` nor `azp` | 240002 | D LOOKUP, O C40. The test on claims is A. |
+| Its key is published, its signature is valid, and `iss` and `tid` are of this tenant | 50013 | D LOOKUP. The issuer rule is A. |
+| It has a user, so it contains `scp` | 7000114 | O C41. The test on `scp` is A. |
+| `aud` is the client ID or an Application ID URI of the caller, with or without a trailing slash | 500131 | O C38, D ATREF |
+| `exp` is in the future by the emulated clock, with no tolerance | 500133 | O C39: refused 0.18 s late |
+| The user exists and is enabled | 50057 | A: as for a refresh token |
+| The resource exists, and each resource scope has a grant (Section 6.5) | 500011, 65001 | O C13, C10. Neither capture is confirmed as OBO. |
+
+The new token has these values:
+
+- `aud`, `scp`, and `roles` are the next API, the user's grants to the caller for it, and the user's app roles on it (D OBO).
+- `appid` or `azp`, and `appidacr` or `azpacr`, are the caller and its credential type (A: the definition of the claims, D ATREF).
+- `oid`, `tid`, `amr`, and `acr` are copied (A: the user stays the principal, D OBO). `oid` is always present, even without the scope `profile` or when the assertion lacks it (A). `sub`, `uti`, `iat`, and `nbf` are new, under Section 10 (A).
+- `sid` is copied, and `exp` is the earlier of the token's own expiry and 1 to 2 s before the `exp` of the assertion. Both are A, from an unpublished observation on a test tenant, to be confirmed. Both are on by default, and the tenant properties `oboCopySid` and `oboCapExpiry` turn them off. If the cap leaves no lifetime, the result is 500133.
+- A refresh token is returned only with `offline_access` (D OBO). It belongs to the caller, and the assertion does not limit it (A). A chain can have any number of hops (A: no source gives a limit).
+
+## 8. UserInfo
+
+`GET` or `POST /oidc/userinfo` takes an access token for Microsoft Graph in the `Authorization: Bearer` header. The body has the string fields `sub`, `name`, `family_name`, `given_name`, and `email`, in this order, and no setting changes them (D UI). `sub` equals `sub` in the ID token of the same client (A: OpenID Connect Core, Section 5.3.2). The names need the scope `profile`, `email` needs `email`, and a field without a value is absent (A). Known deviation: `picture` is documented and omitted, because phase one has no photo endpoint. A token that is absent, expired, wrongly signed, or for another audience gives 401 with `WWW-Authenticate: Bearer` and the body `{"error":{"code":"InvalidAuthenticationToken","message":"{text}","innerError":{"date":"{time}","request-id":"{guid}","client-request-id":"{guid}"}}}`. The code is O C55, and the rest is A.
+
+## 9. Logout
+
+`GET` or `POST /{tenant}/oauth2/v2.0/logout` ends the browser session (D OIDC). Refresh tokens stay valid (A).
+
+- `post_logout_redirect_uri`: If it matches a redirect URI of any application of the tenant and a session is active, the response is a 302 to it. Otherwise a signed-out page with status 200 stays open (D OIDC, JLOGOUT. "Any application" and both statuses are A).
+- `state`: Added to that redirect (A: OpenID Connect RP-Initiated Logout).
+- `logout_hint`: The `login_hint` claim of an ID token, which selects the session (D OIDC).
+- `id_token_hint`: Accepted and deliberately ignored (A: MSAL.js can send it, and the documentation does not list it).
+
+## 10. Tokens
+
+### 10.1. Version
+
+`api.requestedAccessTokenVersion` of the resource decides the version of an access token. Absent or `1` gives 1.0, and `2` gives 2.0. The endpoint has no influence (D API). An ID token has the version of the endpoint (D IDT), so every ID token of phase one is 2.0. The header has `typ` (`JWT`), `alg` (`RS256`), `x5t` in a 1.0 access token only, and `kid`. `x5t` has the value of `kid` (D ATREF).
+
+An access token for Microsoft Graph also has the header `nonce`, and an API cannot validate its signature in the normal way (D AT, O C54). The emulator signs a header whose `nonce` is the base64url SHA-256 of the value that it sends (A: NONCE describes this transformation). An API that validates Graph tokens by mistake then fails in a test, as it does in production.
+
+### 10.2. Lifetimes
+
+- In every token, `iat` = `nbf` = now - 300, where now is the emulated clock (O C44, C45).
+- In an access token, `exp` = now + `expires_in`, which is random from 3,600 to 5,400 s (D AT for the range). The formula is O C44, where `exp - iat` is 3,900 s for one hour. `accessTokenLifetimeSeconds` of the resource sets an exact value, within the range of a policy in Entra ID (D CTL).
+- In an ID token, `exp` = now + 3,600 (D IDT).
+
+### 10.3. Access Token Claims
+
+| Claim | 1.0 delegated | 2.0 delegated | 1.0 app-only | 2.0 app-only | Value | Evidence |
+| --- | --- | --- | --- | --- | --- | --- |
+| `aud` | Yes | Yes | Yes | Yes | 1.0: the URI or GUID as requested. 2.0: the client ID of the resource. | D ATREF, OPT |
+| `iss` | Yes | Yes | Yes | Yes | 1.0: `https://sts.windows.net/{tid}/`, unless the tenant sets `v1Issuer`. 2.0: `{base}/{tid}/v2.0`. | D ATREF |
+| `iat`, `nbf`, `exp` | Yes | Yes | Yes | Yes | Numbers | O C44 |
+| `acr` | Yes | No | No | No | `"1"` | D ATREF. The value is A. |
+| `aio`, `rh`, `uti` | Yes | Yes | Yes | Yes | Opaque strings. `uti` is unique and has 22 base64url characters. | D ATREF. The format is A. |
+| `amr` | Yes | No | No | No | Array from the user's settings, by default `["pwd"]` | D OPT. The default is A. |
+| `appid`, `appidacr` | Yes | No | Yes | No | Client ID, and `"0"` public, `"1"` secret, or `"2"` certificate | D ATREF |
+| `azp`, `azpacr` | No | Yes | No | Yes | As in the row above | D ATREF |
+| `email` | Optional | Optional | No | No | The user's `mail`, absent when there is none | D OPT. The source `mail` is A. |
+| `family_name`, `given_name`, `ipaddr`, `upn` | Yes | Optional | No | No | Left out without a value. `ipaddr` is the address of the sign-in. | D OPT |
+| `groups` | Setting | Setting | No | No | Section 10.6 | D FED, ATREF |
+| `idp` | No | No | Yes | No | Equal to `iss`. For a member, absence means `iss`. | D ATREF, O C46, C48 |
+| `idtyp` | Optional | Optional | Optional | Optional | `app`. `user` needs `include_user_token`. | D OPT, O C47 |
+| `name` | Yes | `profile` | No | No | Display name | D ATREF. Presence in 1.0 is A. |
+| `oid` | Yes | `profile`, or issued through OBO | Yes | Yes | Object ID of the user or the service principal | D ATREF. Section 7 for OBO. |
+| `preferred_username` | No | `profile` | No | No | User principal name | D IDREF |
+| `roles` | Assigned | Assigned | Assigned | Assigned | Array of app role values, absent when empty | D ATREF, O C48 |
+| `scp` | Yes | Yes | No | No | Short names with spaces. OIDC scopes only for Graph. | D ATREF. The Graph rule is A. |
+| `sid` | Yes | Yes | No | No | GUID of the session | D ATREF, SID |
+| `sub`, `tid` | Yes | Yes | Yes | Yes | Section 10.5, and `{tid}` | D ATREF. `tid` without `profile` is A. |
+| `unique_name` | Yes | No | No | No | User principal name | D IDREF. The value is A. |
+| `ver` | `"1.0"` | `"2.0"` | `"1.0"` | `"2.0"` | String | D ATREF |
+| `xms_cc` | Optional | Optional | Optional | Optional | `["cp1"]`, only when the client also requests it | D CLM |
+
+- "Optional" means that the resource lists the claim in `optionalClaims.accessToken`. The settings of the client have no effect on an access token (D OPTC). "`profile`" means that the client was granted this scope (D ATREF. Applying it to every resource is A).
+- Known deviation: `xms_ftd` was seen in captures (O C48), and no source explains it. `onprem_sid`, `pwd_exp`, `pwd_url`, and `in_corp` are documented for 1.0 (D OPT), and the user object holds no such data. The emulator omits all five.
+
+### 10.4. ID Token Claims
+
+| Claim, version 2.0 | Present | Value | Evidence |
+| --- | --- | --- | --- |
+| `aud`, `iss`, `tid`, `ver` | Always | Client ID, `{base}/{tid}/v2.0`, `{tid}`, `"2.0"` | D IDREF |
+| `iat`, `nbf`, `exp`, `sub` | Always | Sections 10.2 and 10.5 | D IDREF, O C45 |
+| `aio`, `rh`, `uti` | Always | Opaque strings | D IDREF |
+| `name`, `oid`, `preferred_username` | `profile` | As in Section 10.3 | D IDREF |
+| `email` | `email` scope, or optional | The user's address, absent when there is none | D IDREF |
+| `nonce` | If sent to the authorize endpoint | Unchanged | D IDREF |
+| `groups`, `roles` | Setting of the client, or assigned on it | Section 10.6, and the user's app roles | D FED, ATREF |
+| `auth_time` | Optional, or with `max_age` | Time of the sign-in | O C45 |
+| `sid`, `login_hint` | Optional | Session GUID, and an opaque string | D OPT, OIDC. Absence by default is A. |
+| `given_name`, `family_name`, `upn`, `ipaddr` | Optional | As in Section 10.3 | D OPT |
+
+"Optional" means that the client lists the claim in `optionalClaims.idToken`. `c_hash` and `at_hash` are absent, because only tokens from the authorize endpoint have them (D IDREF). The control API rejects any optional claim that is not in these two tables, and any additional property except `include_user_token`.
+
+### 10.5. Subject
+
+In an app-only token, `sub` equals `oid` (D VERIFY, O C46, C47). In an ID token it is pairwise for the client (D IDREF). In a delegated access token it is pairwise for the resource (A: the page says only "a particular application ID", D ATREF). The real derivation is not public. The emulator uses the base64url SHA-256 of a tenant secret, `oid`, and the client ID, which has 43 characters (A).
+
+### 10.6. Groups
+
+`groupMembershipClaims` of the resource applies to access tokens, and that of the client applies to ID tokens (D OPTC, FED). `None` gives no claim. `SecurityGroup` and `All` both give `groups` with security groups, because directory roles and distribution lists are in phase two. The control API rejects `DirectoryRole` for the same reason. `ApplicationGroup` gives `groups` with the groups assigned to the application, for direct members only.
+
+`groups` lists object IDs and includes nested groups except for `ApplicationGroup` (D FED). App-only tokens have no `groups` (D OPTC). The control API rejects name formats such as `sam_account_name`, and `emit_as_roles`.
+
+Above 200 groups, the claims `{"_claim_names":{"groups":"src1"},"_claim_sources":{"src1":{"endpoint":"https://graph.windows.net/{tid}/users/{oid}/getMemberObjects"}}}` replace `groups`, serialized without spaces (D ATREF, O C49). The endpoint names the retired Azure AD Graph, as real tokens do. The limit also applies to `ApplicationGroup` (A).
+
+### 10.7. Agent Identities
+
+A token of an agent identity has the claims of Section 10.3 and these (D AGC). In phase one, a test obtains it only through token minting, because the real flow uses `fmi_path`.
+
+| Claim, always a string | Autonomous | On behalf of a user | Agent's own user account |
+| --- | --- | --- | --- |
+| `idtyp` | `app` | `user` | `user` |
+| `xms_par_app_azp` | Client ID of the blueprint | The same | The same |
+| `xms_act_fct` | `11` | `11` | `11` |
+| `xms_sub_fct` | `11` | Absent | `13` |
+| `xms_idrel` | `7` | `1` | Absent |
+
+"Absent" is A, because the page states no value. The same holds for `xms_tnt_fct`, which is always absent. The last three claims can hold several numbers with spaces between them, in any order, and Microsoft's samples contain numbers that no page explains (D AGC).
+
+## 11. Error Catalogue
+
+In "Marks", the first mark covers `error` and HTTP status, and the second covers the message. Most messages come from Microsoft's lookup page (D LOOKUP) with its placeholder names. The service can send another text, as it does for 50058 and 90023, so a test asserts the code and not a message marked D. "URI" means that `error_uri` is present.
+
+These placeholder values are A. `{redirectTerm}` is `redirect URI`, and `{akamsLink}` is the address of the `reply-url` page (URI in Section 16). `{namePhrase}` is ` named '{appName}'`, with the leading space. `{detail}` and `{detailsPhrase}` are empty. `{time}` has the form `90.00:00:00`.
+
+At the authorize endpoint, a code with status 400 becomes a page or a redirect, as Section 5.3 says. 90002 at the token endpoint is A: the capture is from discovery, and the one report for the token endpoint shows `invalid_request` (LITELLM).
+
+| Code | `error`, `suberror` | HTTP | Message | Marks |
+| --- | --- | --- | --- | --- |
+| 28000 | `invalid_request` | 400 | `Provided value for the input parameter scope is not valid because it contains more than one resource. Scope {scope} is not valid.` | O C1, status A / D LOOKUP |
+| 28003 | `invalid_request` | 400 | `Provided value for the input parameter scope cannot be empty when requesting an access token using the provided authorization code. Please specify a valid scope.` | O C2 / D LOOKUP |
+| 50011 | page | 200 | `The {redirectTerm} '{replyAddress}' specified in the request does not match the {redirectTerm}s configured for the application '{identifier}'. Make sure the {redirectTerm} sent in the request matches one added to your application in the Azure portal. Navigate to {akamsLink} to learn more about how to fix this. {detail}` | A / D LOOKUP |
+| 50013 | `invalid_grant` | 400 | `Assertion failed signature validation. Possibly because the token issuer doesn't match the API version within its valid time range, it's expired or malformed, or the refresh token in the assertion is not a primary refresh token.` | A / D LOOKUP |
+| 50027 | `invalid_request` | 400 | `JWT token is invalid or malformed.` | A / D LOOKUP |
+| 50049 URI | `invalid_instance` | 400 | `Unknown or invalid instance.` | O LV5 / O LV5 |
+| 50057 | `invalid_grant`, `bad_token` | 400 | `The user account is disabled.` | O C3 / D LOOKUP |
+| 50058 | `login_required`, or page | redirect, 200 | `A silent sign-in request was sent but no user is signed in. The cookies used to represent the user's session were not sent in the request to Azure AD. This can happen if the user is using Internet Explorer or Edge, and the web app sending the silent sign-in request is in different IE security zone than the Azure AD endpoint (login.microsoftonline.com).` | D AC, O LV19 / O LV19 |
+| 50105 | page, or `interaction_required` | 200, redirect | `Your administrator has configured the application {appName} ('{appId}') to block users unless they are specifically granted ('assigned') access to the application. The signed in user '{user}' is blocked because they are not a direct member of a group with access, nor had access directly assigned by an administrator. Please contact your administrator to assign access to this application.` | D BRK / D LOOKUP |
+| 50149 | `invalid_request` | redirect | `Invalid Code_Challenge_method parameter.` | A / D LOOKUP |
+| 501491 | `invalid_request` | redirect | `Invalid size of Code_Challenge parameter.` | A / D LOOKUP |
+| 50173 | `invalid_grant` | 400 | `The provided grant has expired due to it being revoked, a fresh auth token is needed. The user might have changed or reset their password. The grant was issued on '{authTime}' and the TokensValidFrom date (before which tokens are not valid) for this user is '{validDate}'.` | A / D LOOKUP |
+| 500011 | `invalid_resource` | 400 | `The resource principal named {name} was not found in the tenant named {tenant}. This can happen if the application has not been installed by the administrator of the tenant or consented to by any user in the tenant. You might have sent your authentication request to the wrong tenant.` | O C13 / D LOOKUP |
+| 500112 | `invalid_client` | 400 | `The reply address '{actual}' does not match the reply address '{provided}' provided when requesting Authorization code.` | O C14 / D LOOKUP |
+| 500131 | `invalid_grant` | 400 | `Assertion audience does not match the Client app presenting the assertion. The audience in the assertion was '{tokenAudience}' and the expected audience is '{expectedAudience}' or one of the Application Uris of this application with App ID '{appId}'({appName}). The downstream client must request a token for the expected audience (the application that made the OBO request) and this application should use that token as the assertion.` | O C38, status A / D LOOKUP |
+| 500133 | `invalid_grant` | 400 | `Assertion is not within its valid time range. Ensure that the access token is not expired before using it for user assertion, or request a new token. Current time: {curTime}, expiry time of assertion {expTime}.` | O C39 / D LOOKUP |
+| 501051 | `invalid_client` | 400 | `Application '{appId}'({appName}) is not assigned to a role for the application '{resourceId}'({resourceName}).` | D EXPOSE, status A / D LOOKUP |
+| 501481 | `invalid_grant` | 400 | `The Code_Verifier does not match the code_challenge supplied in the authorization request.` | O C6 / D LOOKUP |
+| 54005 | `invalid_grant` | 400 | `OAuth2 Authorization code was already redeemed, please retry with a new valid code or use an existing refresh token.` | O C9 / D LOOKUP |
+| 65001 | `invalid_grant`, `consent_required` | 400 | `The user or administrator has not consented to use the application with ID '{identifier}'{namePhrase}. Send an interactive authorization request for this user and resource.` | O C10 / D LOOKUP |
+| 65004 URI | `consent_required` | redirect | `User declined to consent to access the app.` | O C28 / D LOOKUP |
+| 70000 | `invalid_grant` | 400 | `Provided grant is invalid or malformed.` | O C11 / D LOOKUP |
+| 70003 | `unsupported_grant_type` | 400 | `The app requested an unsupported grant type '{grant_type}'.` | O LV8 / O LV8 |
+| 70008 | `invalid_grant` | 400 | `The provided authorization code or refresh token has expired due to inactivity. Send a new interactive authorization request for this user and resource.` | O C12 / D LOOKUP |
+| 70011 | `invalid_scope` | 400 | `The provided request must include a 'scope' input parameter. The provided value for the input parameter 'scope' is not valid. The scope {scope} is not valid.{detailsPhrase}` | D CC / D LOOKUP |
+| 700016 URI | `unauthorized_client` | 400 | `Application with identifier '{appIdentifier}' was not found in the directory '{tid}'. This can happen if the application has not been installed by the administrator of the tenant or consented to by any user in the tenant. You may have sent your authentication request to the wrong tenant.` | O LV14 / O LV14 |
+| 700021 | `invalid_client` | 401 | `Client assertion application identifier doesn't match 'client_id' parameter. Review the documentation at https://learn.microsoft.com/entra/identity-platform/certificate-credentials .` | A / D LOOKUP |
+| 700023 | `invalid_client` | 401 | `Client assertion audience claim does not match Realm issuer. Review the documentation at https://learn.microsoft.com/entra/identity-platform/certificate-credentials .` | O C26, status A / D LOOKUP |
+| 700024 | `invalid_client` | 401 | `Client assertion is not within its valid time range. Current time: {curTime}, assertion valid from {validTime}, expiry time of assertion {expTime}. Review the documentation at https://learn.microsoft.com/entra/identity-platform/certificate-credentials .` | O C25 / D LOOKUP |
+| 700025 | `invalid_client` | 401 | `Client is public so neither 'client_assertion' nor 'client_secret' should be presented.` | O C16 / D LOOKUP |
+| 700026 | `invalid_client` | 401 | `Client application has no configured keys.` | O LV9 / O LV9 |
+| 700027 | `invalid_client` | 401 | `Client assertion failed signature validation.` | O C17 / D LOOKUP |
+| 700051 | `unsupported_response_type` | redirect | `response_type '{response_type}' is not enabled for the application.` | D AC, code A / D LOOKUP for `token`, other values A |
+| 700082 | `invalid_grant` | 400 | `The refresh token has expired due to inactivity. The token was issued on {issueDate} and was inactive for {time}.` | O C18 / D LOOKUP |
+| 90002 URI | `invalid_tenant` | 400 | `Tenant '{tenant}' not found. Check to make sure you have the correct tenant ID and are signing into the correct cloud. Check with your subscription administrator, this may happen if there are no active subscriptions for the tenant.` | O LV3 / O LV3 |
+| 90009 | `invalid_request` | 400 | `Application '{appId}'({appName}) is requesting a token for itself. This scenario is supported only if resource is specified using the GUID based App Identifier.` | A / D LOOKUP |
+| 90014 URI | `invalid_request` | 400 | `The required field '{name}' is missing from the credential. Ensure that you have all the necessary parameters for the login request.` | O LV16 / O LV16 |
+| 90023 | `invalid_request` | 400 | `Unsupported '{parameter}' value.` | A / O C53 for `prompt` |
+| 900144 URI | `invalid_request` | 400 | `The request body must contain the following parameter: '{parameter}'.` | O LV7 / O LV7 |
+| 900561 | page | 200 | `The endpoint only accepts POST, OPTIONS requests. Received a {method} request.` | O LV11 / O LV11 |
+| 1002012 | `invalid_scope` | 400 | `The provided value for scope {scope} is not valid. Client credential flows must have a scope value with /.default suffixed to the resource identifier (application ID URI).` | O C19 / D LOOKUP |
+| 240002 | `invalid_request` | 400 | `Input id_token cannot be used as 'urn:ietf:params:oauth:grant-type:jwt-bearer' grant.` | O C40 / D LOOKUP |
+| 5002723 | `invalid_client` | 401 | `Invalid JWT token. No certificate SHA-1 thumbprint, certificate SHA-256 thumbprint, nor keyId specified in token header.` | A / D LOOKUP |
+| 5002738 | `invalid_client` | 401 | `Invalid JWT token. '{algorithmFromJwtHeader}' is not a supported signature algorithm. Supported signing algorithms are: 'RS256,RS384,RS512,PS256,PS384,PS512'` | A / D LOOKUP, O C42 for the list |
+| 7000114 | `unauthorized_client` | 400 | `Application '{appIdentifier}' is not allowed to make application on-behalf-of calls.` | O C41, status A / D LOOKUP |
+| 7000215 | `invalid_client` | 401 | `Invalid client secret provided. Ensure the secret being sent in the request is the client secret value, not the client secret ID, for a secret added to app '{identifier}'.` | D AZID / D LOOKUP |
+| 7000216 URI | `invalid_client` | 401 | `'client_assertion', 'client_secret' or 'request' is required for the 'client_credentials' grant type.` | O LV15 / O LV15 |
+| 7000218 | `invalid_client` | 401 | `The request body must contain the following parameter: 'client_assertion' or 'client_secret'.` | O C21 / D LOOKUP |
+| 7000222 | `invalid_client` | 401 | `The provided client secret keys for app '{identifier}' are expired. Visit the Azure portal to create new keys for your app: https://aka.ms/NewClientSecret, or consider using certificate credentials for added security: https://aka.ms/certCreds.` | O C22 / D LOOKUP |
+| 9002313 URI | `invalid_grant` | 400 | `Invalid request. Request is malformed or invalid.` | O LV17 / O LV17 |
+| 9002326 | `invalid_request` | 400 | `Cross-origin token redemption is permitted only for the 'Single-Page Application' client-type. Request origin: '{origin}'.` | O C24 / D LOOKUP |
+
+### 11.1. Injected Outcomes
+
+The emulator never raises these codes itself. A fault for one of them uses these values. Section 11 of `docs/design/architecture.md` defines the fields of a fault and what a code in neither table needs.
+
+| Code | `error`, `suberror` | HTTP | Message, all D LOOKUP | Evidence for the rest |
+| --- | --- | --- | --- | --- |
+| 50076 | `invalid_grant`, `basic_action` | 400 | `Due to a configuration change made by your administrator, or because you moved to a new location, you must use multi-factor authentication to access '{resource}'.` | O C4 |
+| 50079 | `invalid_grant`, or `interaction_required` in OBO, and `basic_action` | 400 | `Due to a configuration change made by your administrator, or because you moved to a new location, you must enroll in multi-factor authentication to access '{identifier}'.` | O C5, C52, D OBO |
+| 50158 | `interaction_required`, `basic_action` | 400 | `External security challenge not satisfied. User will be redirected to another page or authentication provider to satisfy additional authentication challenges.` | O C51. The status is A. |
+| 50196 | `invalid_grant` | 400 | `The server terminated an operation because it encountered a client request loop. Please contact your app vendor.` | O C7, D BRK |
+| 53000 | `interaction_required`, `additional_action` | 400 | `Device is not in required device state: {state}. Conditional Access policy requires a compliant device, and the device is not compliant. The user must enroll their device with an approved MDM provider like Intune.` | O C50 |
+| 53003 | `invalid_grant`, `message_only` | 400 | `Access has been blocked by Conditional Access policies. The access policy does not allow token issuance.` | O C8 |
+
+- An example of `claims` in a fault is `{"access_token":{"capolids":{"essential":true,"values":["{guid}"]}}}` (O C52, D OBO). `{resource}` and `{identifier}` are the client ID of the requested resource, and `{state}` is `noncompliant` (A). For a code in neither table, the message is `Injected outcome.` unless the fault has a `message`.
+- An injected 429 has the `Retry-After` header with the value of `retryAfter`, 1 by default (D THROTTLE for the header, A for the default). The default is short because a client can cache the response for that period, as Section 11 of `docs/design/architecture.md` describes. In its body, `error` is `temporarily_unavailable` and `error_codes` is empty (A: no capture of the body exists).
+
+## 12. Phase Two Requests
+
+Entra ID acts on each of these, and phase one models none of them. Kerberos stays out of scope in phase two. Each returns the unmodelled response of Section 3.3 with this `error`.
+
+| Request | `error` | Evidence that Entra ID acts on it |
+| --- | --- | --- |
+| `grant_type` of `urn:ietf:params:oauth:grant-type:device_code`, `device_code`, or `password` | `unsupported_grant_type` | D DC, ROPC. The short name is A: MSAL.js has it as a constant. |
+| `response_type` with `id_token` or `token` | `unsupported_response_type` | D IMP |
+| `requested_token_type` for SAML, and `fmi_path` | `invalid_request` | D OBO, AGO |
+| Tenant segment `common`, `organizations`, or `consumers`, except in Section 4.3 | `invalid_request` | D OIDC |
+| `/{tenant}/oauth2/v2.0/devicecode`, `/{tenant}/v2.0/adminconsent`, `/{tenant}/adminconsent` | `invalid_request` | D DC, ADM, CC |
+| v1.0 endpoints: `/{tenant}/oauth2/authorize`, `/oauth2/token`, `/.well-known/openid-configuration`, and `/discovery/keys` | `invalid_request` | D V1 for the first two, A for the others |
+| `/{tenant}/saml2`, `/{tenant}/kerberos`, `{base}/v1.0`, and `{base}/beta` (Microsoft Graph) | `invalid_request` | O LV1 for `kerberos`, A for the others |
+
+An unknown `grant_type` gives 70003 instead (O LV8). When implicit flows arrive, a token from the authorize endpoint carries `hasgroups` in place of a long `groups` claim (D FED). A federated credential as client assertion gives 700021, because none can be registered. A `spa` redirect URI gives the unmodelled response with `invalid_request`, as Section 5.2 says. The control API rejects the configuration of features that have no request of their own: front-channel logout, federated credentials, claims mapping, guests, directory roles, distribution lists, and `knownClientApplications`.
+
+## 13. Resolved Conflicts
+
+| Conflict | Decision | Reason |
+| --- | --- | --- |
+| Unknown tenant: `invalid_request` (LITELLM) or `invalid_tenant` (LV3). `tenant_discovery_endpoint`: v1.0 URL (MSAL Java page) or v2.0 URL (LV6). | `invalid_tenant`, and the v2.0 URL | Our captures rank first |
+| Client ID: 700016 (C15, LV14) or 700026 (LV9) | 700016 without an application, 700026 for one without keys | Both were captured, and the text of 700026 speaks of an application |
+| No credential: 7000218 (C21) or 7000216 (LV15). Absent parameter: 900144 (LV7) or 90014 (LV16). | 7000216 for client credentials only. 90014 for `scope` only. | Each was captured for its own case |
+| Message of 50058 and 90023: LOOKUP, or LV19 and C53 | The captured text | Captures rank above documentation |
+| Separator in `error_description`: `\r\n` or a space | A space | Our captures, and others since 2024 |
+| Refresh scope: a subset of the original (AC) or any resource (RT) | Any resource with a grant | The example in AC agrees with RT |
+| Absent `redirect_uri`: an error (AC) or a random choice (OIDC) | The first registered URI | OIDC describes what the service does, and a fixed choice keeps tests stable |
+| Multi-factor `error`: `invalid_grant` (C4) or `interaction_required` (OBO) | Section 11.1 | Captures rank above documentation, and a fault can override it |
+| OIDC scopes in the returned `scope`: present (C33) or absent (C31) | Present for Graph only | Each capture agrees for its own resource |
+| 70008: refresh tokens only (ERR) or codes too (C12) | Codes. An inactive refresh token gives 700082. | Both were captured |
+| Silent sign-in: `login_required`, `interaction_required`, or `user_authentication_required` | The first without a session, otherwise the second | AC defines both for the code flow |
+| Cancelled sign-in: `error_description` (AC) or `error_subcode` (C28). PKCE mismatch: 50148 (ERR) or 501481 (C6). | `error_subcode=cancel`, and 501481 | Captures rank above documentation |
+| `response_type` not enabled: `unsupported_response` or `unsupported_response_type` (both OIDC) | `unsupported_response_type` | AC and RFC 6749 use it too |
+| Assertion algorithm: PS256 with `x5t#S256` (CERT) or RS256 with `x5t` (CC) | Both, in any combination | Client libraries use each |
+| Issuer URL as `aud` of a client assertion: accepted in 2019 (C56) or refused in 2026 (C43) | Refused with 700023 | The newer capture |
+| Overage host: `graph.windows.net` or `graph.microsoft.com` (both ATREF) | `graph.windows.net` | Every capture |
+| Groups in app-only tokens: none (OPTC) or some (C44) | None | C44 shows both within seconds |
+| `idtyp` in app-only tokens: by default or on request (both OPT) | On request | A maintainer confirms it for custom APIs (C47) |
+| OBO with a wrong audience: 500131 (C38) or 50013 (agent flow page) | 500131 | Captured, and LOOKUP agrees |
+| ID token as OBO assertion: always refused (v1.0 page) or only for implicit flow (OBO) | Always refused with 240002 | C40, from 2026 |
+| `.default` in OBO: required (SC) or optional (OBO) | Optional | The page of the flow requests named scopes |
+| `ext_expires_in`: 0 (sample in OBO) or a normal lifetime | Equal to `expires_in` | MSAL Python assumes this when the field is absent |
+| 1.0 `aud`: only URIs (AT) or also the client ID (ATREF) | Both, as requested | ATREF defines the claim |
+
+## 14. Open Questions
+
+A capture from a test tenant decides each of these. Until then, the emulator behaves as the cited section says.
+
+| Section | Question |
+| --- | --- |
+| 5.2 | Does `127.0.0.1` need the exact port, as one report says? Are scheme and host compared with case? |
+| 5.3, 5.4 | Is an unregistered redirect URI of a known application reported before the sign-in page? What does an unknown application give after the sign-in? Which errors redirect? Which parameters does a successful redirect carry, and in what order? |
+| 6.2, 6.6 | In what order do the checks of step 4 run, and those after step 5? Which missing parameters give 90014 in place of 900144? When is a code malformed, and when unknown? |
+| 6.3 | What clock skew applies to assertions, does a repeated `jti` fail, which other `aud` values work, and is `ES256` accepted with an EC certificate? |
+| 6.4 | What do the bodies of the code, refresh, and OBO grants contain, and what is `ext_expires_in` today? Does `scope` echo a resource named by its GUID as requested? What does it hold when a client requests the full form `https://graph.microsoft.com/User.Read`? MSAL Go compares the full string. |
+| 6.5, 6.6 | Does a token always carry every granted scope? What does `{own client ID}/.default` return? Does code reuse revoke issued tokens? Does a rotated refresh token get a new 90 days? |
+| 7 | Does OBO keep `sid`, `amr`, and `auth_time`, does it cap `exp`, and how many hops work? Does it drop an OIDC scope without a grant, always issue `oid`, and answer 90009 to the caller's own Application ID URI? |
+| 8, 9 | What does UserInfo return for a bad token? Does logout echo `state`? |
+| 10.2 | Is `expires_in` one second below the lifetime? A sample shows `3599` with a span of 3,900 s (D IMDS). |
+| 10.4, 10.5 | Do 2.0 ID tokens hold `sid` and `login_hint` by default? Is `sub` in a delegated access token pairwise for the resource? |
+| 10.7 | What are the values of `xms_sub_fct`, `xms_idrel`, and `xms_tnt_fct` where the page is silent? |
+| 11.1 | What does a 429 response contain, and what decides between `invalid_grant` and `interaction_required`? |
+
+## 15. Security Considerations
+
+Section 17 of `docs/design/architecture.md` holds the threat model. These points belong to the protocol:
+
+- The core validates `redirect_uri` before any redirect, so the emulator does not redirect to unregistered addresses. `state` and every other request value in `form_post` and on an error page is HTML-escaped.
+- An error text contains no secret. Section 3.3 limits the values that an unmodelled response repeats. `none` and the HMAC algorithms are rejected in assertions, because accepting them would hide a defect in the client under test.
+
+## 16. References
+
+All pages were read on 2026-12-24, and the date after an address is that of the page or post. The captures of this project were made on 2026-12-24 with `curl` against `https://login.microsoftonline.com`, without a sign-in and with invented identifiers.
+
+- Discovery: LV1 for `common` gave 200 and the document of Section 4.1 with real hosts. LV2 for a tenant named by its domain gave the same with the GUID in every URL. LV3 for an unknown GUID gave 400, `invalid_tenant`, 90002. Key set: LV4 for a tenant gave 200 and six keys. Instance discovery: LV5 for an unknown host gave 400, `invalid_instance`, 50049. LV6 for `login.microsoftonline.com` with `api-version=1.1` gave 200 and five entries.
+- Token endpoint, POST: LV7 with an empty body and LV10 with a JSON body gave 400, `invalid_request`, 900144. LV8 with `grant_type=nonsense` gave 400, `unsupported_grant_type`, 70003. LV9 with client ID `00000000-0000-0000-0000-000000000001` and an invented secret gave 401, `invalid_client`, 700026. The next four used a random client ID that is not registered. For client credentials, LV14 with an invented secret gave 400, `unauthorized_client`, 700016, LV15 without a credential gave 401, `invalid_client`, 7000216, and LV16 without `scope` gave 400, `invalid_request`, 90014. LV17 with a malformed code gave 400, `invalid_grant`, 9002313. Other methods: LV11, a GET, gave 200 and an HTML page with 900561 and `"iHttpErrorCode":400`. LV13, an OPTIONS, gave 200, no body, and the headers of Section 6.1.
+- Authorize endpoint: LV12, a GET with the client ID of LV9 and `response_type=code`, gave 200 and the HTML sign-in page. LV18 with a random, unregistered client ID gave the same. LV19, the request of LV18 with `prompt=none`, gave 200 and an HTML error page with 50058 and `"iHttpErrorCode":400`.
+- Below `https://learn.microsoft.com/en-us/entra/identity-platform/`, all of 2026-12-05: AC `v2-oauth2-auth-code-flow`, ADM `v2-admin-consent`, DC `v2-oauth2-device-code`, IMP `v2-oauth2-implicit-grant-flow`, ROPC `v2-oauth-ropc`, CC `v2-oauth2-client-creds-grant-flow`, CERT `certificate-credentials`, CLM `claims-challenge`, CTL `configurable-token-lifetimes`, ERR `reference-error-codes`, EXPOSE `scenario-protected-web-api-expose-scopes`, IDREF `id-token-claims-reference`, IDT `id-tokens`, KEY `signing-key-rollover`, MAPJ `jwt-claims-customization`, OBO `v2-oauth2-on-behalf-of-flow`, OIDC `v2-protocols-oidc`, OPT `optional-claims-reference`, OPTC `optional-claims`, SC `scopes-oidc`, UI `userinfo`, VERIFY `scenario-protected-web-api-verification-scope-app-roles`. Of other dates: AT `access-tokens` (2026-12-17), ATREF `access-token-claims-reference` (2026-12-18), BRK `reference-breaking-changes` (2026-12-07), RT `refresh-tokens` (2026-12-10), URI `reply-url` (2026-12-18).
+- Below `https://learn.microsoft.com/en-us/`: AGC `entra/agent-id/agent-token-claims` (2026-12-08), AGO `entra/agent-id/agent-on-behalf-of-oauth-flow` (2026-11-17), API `graph/api/resources/apiapplication?view=graph-rest-1.0` (2026-09-29), FED `entra/identity/hybrid/connect/how-to-connect-fed-group-claims` (2026-02-26), HA `entra/msal/dotnet/advanced/high-availability` (2026-11-02), JLOGOUT `entra/msal/javascript/browser/logout` (2026-10-23), THROTTLE `entra/msal/dotnet/advanced/client-and-server-throttling` (2026-11-02), IMDS `entra/identity/managed-identities-azure-resources/how-to-use-vm-token` (2026-06-15), LOC `entra/external-id/customers/how-to-customize-languages-customers` (2026-12-08), PYREF `python/api/msal/msal.application.publicclientapplication?view=msal-py-latest` (2026-03-06), SID `entra/identity/authentication/how-to-authentication-track-linkable-identifiers` (2026-12-16), V1 `previous-versions/azure/active-directory/azuread-dev/v1-protocols-oauth-code` (2023-10-23).
+- Elsewhere: AZID <https://raw.githubusercontent.com/Azure/azure-sdk-for-go/main/sdk/azidentity/TROUBLESHOOTING.md> (branch `main`), LOOKUP `https://login.microsoftonline.com/error?code={code}` (undated, one page for each code), MSB <https://www.microsoft.com/en-us/security/blog/?p=145415> (2026-03-02).
+- Below `https://github.com/`, as the next item: C1 `dotnet/aspnetcore/issues/33241` (2021-06-03), C2 `openriti-platform/openriti/issues/5321` (2026-11-05), C3 `AzureAD/microsoft-authentication-library-for-dotnet/issues/2535` (2021-04-08), C5 `microsoft/vscode/issues/192806` (2023-09-11), C6 `erlef/oidcc/issues/401` (2024-11-14), C7 `Azure/azure-storage-azcopy/issues/2047` (2023-02-02), C8 `Azure-Samples/azure-search-openai-demo-purviewdatasecurity/issues/14` (2025-06-25), C9 `MISP/MISP/issues/10113` (2024-12-18), C12 `Azure/azure-sdk-for-net/issues/19201` (2021-03-04), C13 `hashicorp/vault-helm/issues/801` (2022-10-20), C14 `AzureAD/microsoft-identity-web/issues/3114` (2024-10-28), C15 `alan-turing-institute/data-safe-haven/issues/2263` (2024-10-25), C16 `Softeria/ms-365-mcp-server/issues/664` (2026-09-03), C17 `Azure/ARO-HCP/pull/1585` (2025-04-02), C18 `Azure/azure-cli/issues/20071` (2021-10-27), C19 `simonrob/email-oauth2-proxy/issues/82` (2022-10-24), C21 `AzureAD/microsoft-authentication-library-for-go/issues/503` (2024-09-16), C23 `gaoDean/oauthRefreshToken/issues/1` (2023-02-03), C24 `umijs/umi-request/issues/299` (2022-06-10), C25 `Azure/go-autorest/pull/719` (2023-02-26), C27 `microsoft/kiota-authentication-phpleague-php/pull/123` (2026-10-06), C28 `AzureAD/microsoft-identity-web/issues/125` (2020-04-23), C29 `Versent/saml2aws/issues/350` (2020-02-12), C30 `AzureAD/microsoft-authentication-library-for-js/issues/5388` (date not recorded).
+- C31 `AzureAD/microsoft-authentication-library-for-python/issues/222` (2020-07), C32 `wazuh/wazuh/issues/26956` (2024-11-21), C33 `secureworks/PhishInSuits` (2020-10-27), C34 `oauth2-proxy/oauth2-proxy/issues/2095` (2023-04-25), C35 `Azure/azure-cli/issues/26721` (2023-06-21), C36 `JoshuaRowePhantom/Phantom.Workspaces/issues/1426` (2026-09-04), C37 `microsoft/vscode-azure-account/issues/699` (2023-01-21), C39 `AzureAD/microsoft-authentication-library-for-js/issues/5330` (2022-10-24), C40 `LibreChat-AI/LibreChat/issues/16903` (2026-10-08), C41 `AzureAD/microsoft-authentication-library-for-dotnet/issues/2130` (2020-10-22), C42 `AzureAD/microsoft-identity-web/issues/3467` (2025-09), C43 `daniel-ac-martin/react-foundry/issues/511` (2026-11), C46 `Azure/azure-cli/issues/13188` (2020-04), C47 `AzureAD/microsoft-identity-web/issues/3882` (2026-07-06), C48 `camunda/camunda-security-library/issues/859` (2026-11-20), C49 `goharbor/harbor/issues/21120` (2024-10-31), C50 `microsoft/AzureTRE/issues/816` (2021-09-05), C51 `microsoft/managed-apps/issues/31` (2026-09-23), C52 `juunas11/aspnetcore2aadauth/issues/6` (2018-03-16), C54 `AzureAD/azure-activedirectory-identitymodel-extensions-for-dotnet/issues/1334` (2020-02-19), C55 `Azure/azure-cli/issues/29222` (2024-06-21), C56 `AzureAD/microsoft-authentication-library-for-dotnet/issues/891` (2019).
+- Below `https://learn.microsoft.com/en-us/answers/`: C4 `a/2053756` (2025-05-22), C10 `questions/1279350/error-invalid-grant-error-description-aadsts65001` (2023-05-07), C11 `questions/5514938/aadsts70000-error-with-token-generation-in-bubble` (2025-08-05), C22 `questions/765589/using-terraform-unable-to-authenticate-my-app-via` (2022-03), C26 `questions/1388776/how-to-get-access-token-using-certificate-based-au` (2024-01-03), C38 `questions/1355086/authentication-error-while-calling-azure-apis-in-s` (2023-08-07), C44 `questions/1319094/azure-ad-oidc-jwt-access-token-from-client-credent` (2023-06-26), C45 `questions/1377508/oauth-tokens-endpoint-issues-expired-token` (2023-09-28), C53 `questions/1921274/microsoft-entra-external-id-customers-how-to-trigg` (2024-08-21).
+- LITELLM: An example log line in a pull request, 2026-12-16, <https://github.com/BerriAI/litellm/pull/59093>. NONCE: A gist by watahani, undated, <https://gist.github.com/watahani/6ddd7f1cbd8197c30e4adad9d09a6c12>. TEN: Tenable, "TRA-2026-51", 2026, <https://www.tenable.com/security/research/tra-2026-51>. MSAL Python, JavaScript, Go, and .NET, default branches, <https://github.com/AzureAD>. RFC 6749, <https://www.rfc-editor.org/info/rfc6749>, and RFC 7636, <https://www.rfc-editor.org/info/rfc7636>. OpenID Connect Core 1.0, <https://openid.net/specs/openid-connect-core-1_0.html>, and RP-Initiated Logout 1.0, <https://openid.net/specs/openid-connect-rpinitiated-1_0.html>.
