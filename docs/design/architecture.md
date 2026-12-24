@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Status | Draft |
+| Status | Approved |
 | Date | 2026-12-24 |
 | Applies to | The crates `fakedoor-core`, `fakedoor-server`, and `fakedoor-cli`, and the contract tests |
 
@@ -29,7 +29,7 @@ This document specifies the structure of the emulator: the crates, the state of 
 
 ## 3. Goals
 
-The owner made these decisions on 2026-12-24. Everything else in this document is a proposal until the owner approves it.
+The owner made these decisions on 2026-12-24 and approved the rest of the design on the same day.
 
 - The emulator is written in Rust, under AGPL-3.0-or-later, and is published on github.com.
 - It matches the real service as closely as possible, except for delays that slow CI.

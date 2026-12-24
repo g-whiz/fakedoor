@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Status | Draft |
+| Status | Approved |
 | Date | 2026-12-24 |
 | Applies to | The emulated endpoints of phase one, and every token and error that they return |
 

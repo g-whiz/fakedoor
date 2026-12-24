@@ -31,7 +31,7 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "S
 
 ## Project Status
 
-As of 2026-12-24, only the workspace, the tooling, the standards, and draft design documents exist. The owner has not approved the design. No crate emulates anything yet: there are no tenants, grants, tokens, signing keys, or routes.
+As of 2026-12-24, only the workspace, the tooling, the standards, and the design documents exist. The owner approved the design on 2026-12-24. No crate emulates anything yet: there are no tenants, grants, tokens, signing keys, or routes.
 
 An agent MUST NOT assume that a planned crate feature, recipe, file, or tool exists, because code built on something absent cannot work. The change that alters what exists updates this section and its date.
 

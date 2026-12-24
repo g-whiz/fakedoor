@@ -2,7 +2,7 @@
 
 | Field | Value |
 | --- | --- |
-| Status | Draft |
+| Status | Approved |
 | Date | 2026-12-24 |
 | Applies to | The order in which the emulator is built |
 
