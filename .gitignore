@@ -1,0 +1,14 @@
+# Cargo and rustfmt
+target
+**/*.rs.bk
+
+# Editors
+.idea/
+
+# Agent sessions
+.worktrees/
+.code-review/
+.claude/settings.local.json
+
+# Tool versions of one machine
+mise.local.toml

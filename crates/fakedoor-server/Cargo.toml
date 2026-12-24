@@ -1,0 +1,15 @@
+[package]
+name = "fakedoor-server"
+description = "HTTP server of fakedoor, an unofficial Microsoft Entra ID emulator for CI."
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+fakedoor-core.workspace = true
+
+[lints]
+workspace = true
