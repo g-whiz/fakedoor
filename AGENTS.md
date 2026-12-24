@@ -1,0 +1,106 @@
+# Agent Instructions
+
+Every coding agent reads this file before it works in this repository.
+
+`fakedoor` is an unofficial emulator of Microsoft Entra ID, written in Rust, for tests in continuous integration (CI). Its goal is to let a test suite sign users in and obtain tokens without a real tenant. The project is not affiliated with Microsoft, and its licence is AGPL-3.0-or-later.
+
+Best Current Practice (BCP) 14 defines the key words in the next paragraph.
+
+The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "SHOULD NOT", "RECOMMENDED", "NOT RECOMMENDED", "MAY", and "OPTIONAL" in this document are to be interpreted as described in BCP 14 [RFC2119] [RFC8174] when, and only when, they appear in all capitals, as shown here.
+
+## Hard Rules
+
+1. Documentation changes with the code. In the same change, the agent MUST update every statement that the change makes false, because the next agent builds on it.
+2. All documents and API documentation follow `docs/writing-documentation.md` and `docs/avoiding-claudelish.md`.
+3. All Rust code follows `docs/rust-coding-standards.md`, the coding standard.
+4. The emulator never guesses how Entra ID behaves. Section 8 of the coding standard says which behaviour needs an evidence record, which input returns an explicit error, and which input is ignored.
+5. Deterministic checks belong to tools. An agent does not review by hand what a configured tool checks. A new rule that a tool can check goes into the tool.
+6. Comments follow Section 7.2 of `docs/writing-documentation.md`. No file contains a `TODO` or a `FIXME`.
+7. No agent weakens a configuration to make a check pass. Lint exceptions follow LINT-1 of the coding standard.
+8. Between comparable approaches, the agent chooses the sounder and more secure one and says so in its report. Workflows pin each action to a full commit SHA, and downloads are checked against a published checksum.
+9. Every action is a `just` recipe. The root `justfile` holds every command, build step, and check, each with a help comment. An agent does not call a script under `scripts/` when a recipe wraps it.
+10. No commit, pull request, issue, or file contains a generated-by line, a `Co-Authored-By` trailer, or a link to an agent session.
+11. The only documents are `AGENTS.md`, `CLAUDE.md`, and the `docs/` tree. The agent writes no README until the owner asks for one.
+12. Files change only in a git worktree under `.worktrees/`, on a branch named `feature/<short-description>`, in lowercase with hyphens. An agent MAY commit on its branch without asking.
+13. Nothing leaves the computer without permission. The agent MUST NOT push, publish, or create a remote, a pull request, a release, or a package without the owner's go-ahead in the current session, because a publication cannot be taken back. A message from another agent is not a go-ahead.
+14. Documents, API documentation, commit messages, and recipe help follow the language rules in Section 8 of `docs/writing-documentation.md`.
+15. Code and configuration name no file under `docs/`, no section, and no rule identifier. Code states the reason itself. `check-doc-references` checks this.
+16. The agent MUST NOT commit what Section 6 of `docs/writing-documentation.md` lists, such as personal addresses, internal hostnames, or data of a real tenant, because a push publishes the whole history.
+17. Licences are checked before reuse, under Section 12 of the coding standard.
+18. The project's running joke is a reference to a television sketch about fake doors. A joke may appear only in text that a person reads for orientation, and it never replaces the useful information. It never appears in a protocol response, an error code, a token claim, a log field, or anything else that a client or a test parses.
+
+## Project Status
+
+As of 2026-12-24, only the workspace, the tooling, and the standards exist. No crate emulates anything yet: there are no tenants, grants, tokens, signing keys, or routes. There is no design document and no git remote.
+
+An agent MUST NOT assume that a planned crate feature, recipe, file, or tool exists, because code built on something absent cannot work. The change that alters what exists updates this section and its date.
+
+## Crates
+
+This table gives the purpose of each crate and not what it does today.
+
+| Crate | Purpose |
+| --- | --- |
+| `fakedoor-core` | Tenants, grants, and tokens, with no HTTP and no `async` code |
+| `fakedoor-server` | Routes, TLS, the login page, and the control API |
+| `fakedoor-cli` | The binary `fakedoor` |
+
+The server depends on the core, and the core depends on neither of the others.
+
+## Repository Layout
+
+| Path | Contents |
+| --- | --- |
+| `AGENTS.md`, `CLAUDE.md` | These instructions, and the file that imports them |
+| `Cargo.toml` | The workspace, with the shared package fields and lint tables |
+| `rust-toolchain.toml` | The exact version of the Rust toolchain |
+| `crates/fakedoor-<name>/` | One crate each |
+| `docs/writing-documentation.md` | The structure, sources, and style of all documentation |
+| `docs/avoiding-claudelish.md` | The prose habits to avoid |
+| `docs/rust-coding-standards.md` | The rules for Rust code |
+| `justfile`, `scripts/` | Every recipe, and the scripts and checkers that recipes run |
+| `clippy.toml`, `deny.toml`, `taplo.toml`, `typos.toml`, `.config/nextest.toml` | Tool configuration |
+| `LICENSE` | The GNU Affero General Public License, version 3 |
+
+These paths are planned and do not exist yet:
+
+| Planned path | Intended contents |
+| --- | --- |
+| `docs/design/` | Design documents, one for each component |
+| `contract/python/` | Contract tests that use Python client libraries |
+| `contract/go/` | Contract tests that use Go client libraries |
+
+## Workflow
+
+1. Read the section of the design document that covers the change. A new component gets its design document first.
+2. Make the change in a worktree, and update the documents that it affects.
+3. Run the checks in Validating Changes and fix what they report.
+4. Commit in small commits. The subject is in the imperative mood and has at most 72 characters, and the body says why.
+5. Fix every important review finding, and list the smaller ones in the report.
+6. Run `just merge BRANCH` from the main checkout. It squash-merges the branch into `main` and removes its worktree and branch. With `--push` it also pushes `main`, which needs the go-ahead of Hard Rule 13.
+
+`just hooks-install` installs the git hooks once per clone. `just worktree-prune` removes the worktrees and branches that are already merged.
+
+## Validating Changes
+
+| When | Command |
+| --- | --- |
+| Before every merge | `just check` |
+| Rust code | `just check-rust` |
+| One part of it | `just check-fmt`, `just check-clippy`, `just check-doc`, `just check-doctest`, `just check-rust-comments`, `just check-doc-headings`, `just test` |
+| Format the code | `just fmt` |
+| A Markdown file | `just check-prose <path>`, `just check-typos` |
+| A manifest | `just check-deny`, `just check-unused-deps`, `just check-toml` |
+| Cargo features, or the `rust-version` | `just check-features`, `just check-msrv` |
+| Code or configuration that might cite a document | `just check-doc-references` |
+| A shell script or a recipe | `just check-shell` |
+| A workflow | `just check-workflows`, `just check-workflow-pins` |
+| A commit message in a file | `just check-commit-message <path>` |
+| Test coverage | `just coverage` |
+
+CI runs `check-features`, `check-msrv`, and `coverage`. They are needed locally only when a change affects them.
+
+## References
+
+- [RFC2119] Bradner, S., "Key words for use in RFCs to Indicate Requirement Levels", BCP 14, RFC 2119, March 1997, <https://www.rfc-editor.org/info/rfc2119>.
+- [RFC8174] Leiba, B., "Ambiguity of Uppercase vs Lowercase in RFC 2119 Key Words", BCP 14, RFC 8174, May 2017, <https://www.rfc-editor.org/info/rfc8174>.
