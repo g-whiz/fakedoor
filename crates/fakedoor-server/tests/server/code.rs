@@ -10,8 +10,8 @@ use crate::support::{
 use crate::token::{names, token_parts, validate_token};
 
 pub(crate) const ADA: &str = "a0000000-0000-4000-8000-000000000001";
-const PUBLIC: &str = "22222222-2222-4222-8222-222222222222";
-const PUBLIC_REDIRECT: &str = "http://localhost/callback";
+pub(crate) const PUBLIC: &str = "22222222-2222-4222-8222-222222222222";
+pub(crate) const PUBLIC_REDIRECT: &str = "http://localhost/callback";
 const VERIFIER: &str = "dBjftJeZ4CVP-mB92K27uhbUJU1p1r_wW1gFWFOEjXk";
 const CHALLENGE: &str = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
 
@@ -36,13 +36,23 @@ pub(crate) fn seed_with_public_client() -> Value {
 
 /// Redeems a code as the web client, with `changes` to the parameters.
 pub(crate) async fn redeem(server: &TestServer, code: &str, changes: &[(&str, &str)]) -> Answer {
-    let mut parameters = vec![
+    let grant = [
         ("grant_type", "authorization_code"),
-        ("client_id", CLIENT),
-        ("client_secret", SECRET),
         ("code", code),
         ("redirect_uri", REDIRECT),
     ];
+    exchange(server, &grant, changes).await
+}
+
+/// Sends the parameters of a grant as the web client, with `changes` to them.
+/// The value `-` removes a parameter.
+pub(crate) async fn exchange(
+    server: &TestServer,
+    grant: &[(&str, &str)],
+    changes: &[(&str, &str)],
+) -> Answer {
+    let mut parameters = vec![("client_id", CLIENT), ("client_secret", SECRET)];
+    parameters.extend(grant);
     for &(name, value) in changes {
         parameters.retain(|(known, _)| *known != name);
         if value != "-" {
@@ -76,7 +86,7 @@ pub(crate) fn claims(answer: &Answer, token: &str) -> Value {
     serde_json::from_slice(&decoded).expect("the claims are JSON")
 }
 
-fn assert_refused(answer: &Answer, error: &str, code: u32) {
+pub(crate) fn assert_refused(answer: &Answer, error: &str, code: u32) {
     let body = answer.json();
     assert_eq!(body["error"], error, "{code}: {body}");
     assert_eq!(body["error_codes"], json!([code]), "{body}");
@@ -108,6 +118,7 @@ async fn code_yields_tokens_that_validate_from_the_discovery_document() {
             "expires_in",
             "ext_expires_in",
             "id_token",
+            "refresh_token",
             "scope",
             "token_type"
         ]

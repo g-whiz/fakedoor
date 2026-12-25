@@ -273,9 +273,9 @@ async fn invalid_setting_of_a_client_is_refused_with_the_name_of_its_field() {
             "autoApproveUser: ",
         ),
         (
-            json!({"groupMembershipClaims": "All"}),
+            json!({"groupMembershipClaims": "DirectoryRole"}),
             400,
-            "groupMembershipClaims: unknown field",
+            "groupMembershipClaims: expected one of",
         ),
         (id_claims, 400, "optionalClaims.idToken[0].name: "),
         (

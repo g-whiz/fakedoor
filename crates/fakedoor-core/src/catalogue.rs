@@ -345,6 +345,20 @@ pub(crate) const INVALID_GRANT: Entry = Entry::new(
     "Provided grant is invalid or malformed.",
 );
 
+pub(crate) const GRANT_REVOKED: Entry = Entry::new(
+    50173,
+    "invalid_grant",
+    400,
+    "The provided grant has expired due to it being revoked, a fresh auth token is needed. The user might have changed or reset their password. The grant was issued on '{auth_time}' and the TokensValidFrom date (before which tokens are not valid) for this user is '{valid_date}'.",
+);
+
+pub(crate) const REFRESH_TOKEN_EXPIRED: Entry = Entry::new(
+    700_082,
+    "invalid_grant",
+    400,
+    "The refresh token has expired due to inactivity. The token was issued on {issue_date} and was inactive for 90.00:00:00.",
+);
+
 pub(crate) const GRANT_EXPIRED: Entry = Entry::new(
     70008,
     "invalid_grant",
@@ -394,10 +408,10 @@ pub(crate) const NOT_SIGNED_IN: Known = Known::elsewhere(
     "A silent sign-in request was sent but no user is signed in. The cookies used to represent the user's session were not sent in the request to Azure AD. This can happen if the user is using Internet Explorer or Edge, and the web app sending the silent sign-in request is in different IE security zone than the Azure AD endpoint (login.microsoftonline.com).",
 );
 
-pub(crate) const USER_NOT_ASSIGNED: Known = Known::elsewhere(
+pub(crate) const USER_NOT_ASSIGNED: Entry = Entry::new(
     50105,
-    Some("interaction_required"),
-    false,
+    "interaction_required",
+    400,
     "Your administrator has configured the application {client_name} ('{client}') to block users unless they are specifically granted ('assigned') access to the application. The signed in user '{user}' is blocked because they are not a direct member of a group with access, nor had access directly assigned by an administrator. Please contact your administrator to assign access to this application.",
 );
 
@@ -430,7 +444,8 @@ pub(crate) const RESPONSE_TYPE_NOT_ENABLED: Known = Known::elsewhere(
 );
 
 /// The errors with a JSON response.
-const JSON_ERRORS: [Entry; 51] = [
+const JSON_ERRORS: [Entry; 52] = [
+    USER_NOT_ASSIGNED,
     MALFORMED_ASSERTION,
     UNKNOWN_INSTANCE,
     RESOURCE_NOT_FOUND,
@@ -465,12 +480,7 @@ const JSON_ERRORS: [Entry; 51] = [
         "Assertion failed signature validation. Possibly because the token issuer doesn't match the API version within its valid time range, it's expired or malformed, or the refresh token in the assertion is not a primary refresh token.",
     ),
     USER_DISABLED,
-    Entry::new(
-        50173,
-        "invalid_grant",
-        400,
-        "The provided grant has expired due to it being revoked, a fresh auth token is needed. The user might have changed or reset their password. The grant was issued on '{auth_time}' and the TokensValidFrom date (before which tokens are not valid) for this user is '{valid_date}'.",
-    ),
+    GRANT_REVOKED,
     WRONG_REPLY_ADDRESS,
     Entry::new(
         500_131,
@@ -490,12 +500,7 @@ const JSON_ERRORS: [Entry; 51] = [
     INVALID_GRANT,
     GRANT_EXPIRED,
     CREDENTIAL_OF_PUBLIC_CLIENT,
-    Entry::new(
-        700_082,
-        "invalid_grant",
-        400,
-        "The refresh token has expired due to inactivity. The token was issued on {issue_date} and was inactive for 90.00:00:00.",
-    ),
+    REFRESH_TOKEN_EXPIRED,
     TOKEN_FOR_ITSELF,
     Entry::new(
         240_002,
@@ -558,10 +563,9 @@ pub(crate) const TOKEN_METHOD: Known = Known::elsewhere(
 
 /// The errors that are recorded only as a page or a redirect, so that no HTTP
 /// status for JSON is known.
-const ELSEWHERE: [Known; 8] = [
+const ELSEWHERE: [Known; 7] = [
     UNREGISTERED_REPLY_ADDRESS,
     NOT_SIGNED_IN,
-    USER_NOT_ASSIGNED,
     INVALID_CHALLENGE_METHOD,
     INVALID_CHALLENGE_SIZE,
     CONSENT_DECLINED,

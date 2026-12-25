@@ -1,24 +1,20 @@
-//! Sign-ins that a browser keeps in a cookie, and the authorization codes that
-//! come from them.
+//! Sign-ins that a browser keeps in a cookie, and what a client is allowed to
+//! get for them.
 
-use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 use std::net::IpAddr;
 use std::num::NonZeroUsize;
+use std::sync::Arc;
 
+use crate::capped::Capped;
 use crate::entropy::Generator;
-use crate::error::{Aadsts, Failure};
 use crate::id::{ClientId, Guid, ObjectId, TenantId};
 use crate::redirect_uri::Platform;
+use crate::scope::ScopeRequest;
 use crate::time::UnixTime;
 
 /// How long a session lasts after its last use.
 const SESSION_SECONDS: u64 = 24 * 60 * 60;
-
-const CODE_SECONDS: u64 = 60;
-
-/// The number of base64url characters of a code, which encode 32 random bytes.
-const CODE_LENGTH: usize = 43;
 
 /// The secret by which a browser proves its session with one tenant.
 #[derive(Clone, PartialEq, Eq)]
@@ -89,8 +85,30 @@ impl fmt::Debug for Browser {
     }
 }
 
-/// What a tenant remembers about one sign-in of a user, and copies into each
-/// code.
+/// How often the sessions of a user were revoked, and when that last happened.
+///
+/// The number tells a sign-in from before a revocation from one after it, also
+/// within the same second.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) struct Revocations {
+    count: u32,
+    latest: Option<UnixTime>,
+}
+
+impl Revocations {
+    pub(crate) fn add(&mut self, now: UnixTime) {
+        self.count = self.count.wrapping_add(1);
+        self.latest = Some(now);
+    }
+
+    /// The time of the last revocation, if one came after `earlier`.
+    pub(crate) fn since(self, earlier: Self) -> Option<UnixTime> {
+        self.latest.filter(|_| self != earlier)
+    }
+}
+
+/// What a tenant remembers about one sign-in of a user, and shows in each
+/// token.
 #[derive(Clone)]
 pub(crate) struct SignIn {
     pub(crate) user: ObjectId,
@@ -101,13 +119,13 @@ pub(crate) struct SignIn {
     pub(crate) address: Option<IpAddr>,
     /// The authentication methods of the user at that time.
     pub(crate) methods: Vec<String>,
+    /// The revocations of the user at that time.
+    pub(crate) revocations: Revocations,
 }
 
 struct Session {
     sign_in: SignIn,
     expiry: UnixTime,
-    /// The place of the session in [`SignIns::uses`].
-    use_number: u64,
 }
 
 /// The transformation that makes a code challenge from its verifier.
@@ -123,79 +141,38 @@ pub(crate) struct Challenge {
     pub(crate) value: String,
 }
 
-/// What a client gets for a code.
-pub(crate) struct Authorization {
+/// What a user lets a client get, by a code and then by each refresh token
+/// that descends from it.
+pub(crate) struct UserGrant {
     pub(crate) sign_in: SignIn,
     pub(crate) client: ClientId,
-    pub(crate) redirect_uri: String,
+    /// The platform of the redirect URI.
     pub(crate) platform: Platform,
-    /// The parameter `scope` of the authorize request.
-    pub(crate) scope: String,
-    pub(crate) challenge: Option<Challenge>,
-    pub(crate) nonce: Option<String>,
+    /// The scopes of the authorize request.
+    pub(crate) scopes: ScopeRequest,
     /// Whether the ID token has to state the time of the sign-in.
     pub(crate) wants_auth_time: bool,
+}
+
+/// What a client gets for a code.
+pub(crate) struct Authorization {
+    pub(crate) grant: Arc<UserGrant>,
+    pub(crate) redirect_uri: String,
+    pub(crate) challenge: Option<Challenge>,
+    pub(crate) nonce: Option<String>,
     /// Whether the request declared the client capability `cp1`.
     pub(crate) has_capability: bool,
 }
 
-pub(crate) struct Code {
-    authorization: Authorization,
-    expiry: UnixTime,
-    is_redeemed: bool,
-}
-
-impl Code {
-    /// What the code stands for, also if it is no longer valid.
-    pub(crate) const fn origin(&self) -> &Authorization {
-        &self.authorization
-    }
-
-    /// What a client gets for the code at `now`, or why it gets nothing.
-    pub(crate) fn authorization(&self, now: UnixTime) -> Result<&Authorization, Aadsts> {
-        if self.is_redeemed {
-            return Err(Aadsts::CodeAlreadyRedeemed);
-        }
-        if self.expiry <= now {
-            return Err(Aadsts::GrantExpired);
-        }
-        Ok(&self.authorization)
-    }
-}
-
-/// The sessions and codes of one tenant.
-pub(crate) struct SignIns {
-    /// The number of sessions, and the number of unexpired codes.
-    limit: NonZeroUsize,
-    /// Each session under its secret.
-    sessions: HashMap<String, Session>,
-    /// The secret of each session, least recently used first.
-    uses: BTreeMap<u64, String>,
-    next_use: u64,
-    codes: HashMap<String, Code>,
-}
-
-/// Whether `text` has the form of a code that the emulator issues.
-pub(crate) fn is_code(text: &str) -> bool {
-    text.len() == CODE_LENGTH
-        && text
-            .bytes()
-            .all(|byte| byte.is_ascii_alphanumeric() || matches!(byte, b'-' | b'_'))
-}
+/// The sessions of one tenant, least recently used first.
+pub(crate) struct SignIns(Capped<Session>);
 
 impl SignIns {
     pub(crate) fn new(limit: NonZeroUsize) -> Self {
-        Self {
-            limit,
-            sessions: HashMap::new(),
-            uses: BTreeMap::new(),
-            next_use: 0,
-            codes: HashMap::new(),
-        }
+        Self(Capped::new(limit))
     }
 
-    /// Starts a session in place of the current one of the browser. At the
-    /// limit, the least recently used session ends.
+    /// Starts a session in place of the current one of the browser.
     pub(crate) fn start(
         &mut self,
         tenant: TenantId,
@@ -203,38 +180,14 @@ impl SignIns {
         sign_in: SignIn,
         generator: &mut Generator,
     ) -> SessionToken {
-        if let Some(replaced) = browser.session(tenant) {
-            self.end(replaced);
-        }
-        if self.sessions.len() >= self.limit.get()
-            && let Some((_, oldest)) = self.uses.pop_first()
-        {
-            self.sessions.remove(&oldest);
-        }
+        self.end(tenant, browser);
         let secret = generator.text::<32>();
-        let session = Session {
-            expiry: sign_in.time.saturating_add(SESSION_SECONDS),
-            use_number: self.record_use(secret.clone()),
-            sign_in,
-        };
-        self.sessions.insert(secret.clone(), session);
+        let expiry = sign_in.time.saturating_add(SESSION_SECONDS);
+        self.0.insert(secret.clone(), Session { sign_in, expiry });
         SessionToken {
             tenant: tenant.0,
             secret,
         }
-    }
-
-    fn end(&mut self, secret: &str) {
-        if let Some(session) = self.sessions.remove(secret) {
-            self.uses.remove(&session.use_number);
-        }
-    }
-
-    fn record_use(&mut self, secret: String) -> u64 {
-        let number = self.next_use;
-        self.next_use = number.saturating_add(1);
-        self.uses.insert(number, secret);
-        number
     }
 
     /// The sign-in of the session that the browser has.
@@ -244,7 +197,7 @@ impl SignIns {
         browser: &Browser,
         now: UnixTime,
     ) -> Option<&SignIn> {
-        self.sessions
+        self.0
             .get(browser.session(tenant)?)
             .filter(|session| session.expiry > now)
             .map(|session| &session.sign_in)
@@ -252,69 +205,45 @@ impl SignIns {
 
     /// Lets the session of the browser last for its full time from now on.
     pub(crate) fn extend(&mut self, tenant: TenantId, browser: &Browser, now: UnixTime) {
-        let Some(secret) = browser.session(tenant) else {
-            return;
-        };
-        let use_number = self.record_use(secret.to_owned());
-        let earlier = self.sessions.get_mut(secret).map(|session| {
+        let session = browser
+            .session(tenant)
+            .and_then(|secret| self.0.renew(secret));
+        if let Some(session) = session {
             session.expiry = now.saturating_add(SESSION_SECONDS);
-            std::mem::replace(&mut session.use_number, use_number)
-        });
-        self.uses.remove(&earlier.unwrap_or(use_number));
-    }
-
-    /// Issues a code, unless the tenant holds the limit of unexpired ones.
-    ///
-    /// Expired codes stay until then, so that a client learns why one fails.
-    pub(crate) fn issue_code(
-        &mut self,
-        authorization: Authorization,
-        now: UnixTime,
-        generator: &mut Generator,
-    ) -> Result<String, Failure> {
-        let limit = self.limit.get();
-        if self.codes.len() >= limit {
-            self.codes.retain(|_, code| code.expiry > now);
-        }
-        if self.codes.len() >= limit {
-            return Err(Failure::LimitReached {
-                limit: format!("{limit} unexpired codes"),
-            });
-        }
-        let text = generator.text::<32>();
-        self.codes.insert(
-            text.clone(),
-            Code {
-                authorization,
-                expiry: now.saturating_add(CODE_SECONDS),
-                is_redeemed: false,
-            },
-        );
-        Ok(text)
-    }
-
-    pub(crate) fn code(&self, text: &str) -> Option<&Code> {
-        self.codes.get(text)
-    }
-
-    pub(crate) fn redeem(&mut self, text: &str) {
-        if let Some(code) = self.codes.get_mut(text) {
-            code.is_redeemed = true;
         }
     }
 
-    /// Ends every session of `user`, and forgets every code for the user.
+    /// Ends the session of the browser.
+    pub(crate) fn end(&mut self, tenant: TenantId, browser: &Browser) {
+        if let Some(secret) = browser.session(tenant) {
+            self.0.remove(secret);
+        }
+    }
+
+    /// Ends every session of `user`.
     pub(crate) fn forget_user(&mut self, user: ObjectId) {
-        let order = &mut self.uses;
-        self.sessions.retain(|_, session| {
-            let stays = session.sign_in.user != user;
-            if !stays {
-                order.remove(&session.use_number);
-            }
-            stays
-        });
-        self.codes
-            .retain(|_, code| code.authorization.sign_in.user != user);
+        self.0.retain(|session| session.sign_in.user != user);
+    }
+}
+
+#[cfg(test)]
+impl UserGrant {
+    /// A grant of the user with this number.
+    pub(crate) fn example(user: u128) -> Self {
+        Self {
+            sign_in: SignIn {
+                user: ObjectId(Guid::from_u128(user)),
+                session_id: Guid::from_u128(2),
+                time: UnixTime::from_seconds(0).expect("the time is valid"),
+                address: None,
+                methods: Vec::new(),
+                revocations: Revocations::default(),
+            },
+            client: ClientId(Guid::from_u128(4)),
+            platform: Platform::Web,
+            scopes: ScopeRequest::default(),
+            wants_auth_time: false,
+        }
     }
 }
 
@@ -322,11 +251,9 @@ impl SignIns {
 mod tests {
     use std::num::NonZeroUsize;
 
-    use super::{Authorization, Browser, SessionToken, SignIn, SignIns, is_code};
+    use super::{Browser, Revocations, SessionToken, SignIn, SignIns};
     use crate::entropy::Generator;
-    use crate::error::{Aadsts, Failure};
-    use crate::id::{ClientId, Guid, ObjectId, TenantId};
-    use crate::redirect_uri::Platform;
+    use crate::id::{Guid, ObjectId, TenantId};
     use crate::time::UnixTime;
 
     fn at(seconds: u64) -> UnixTime {
@@ -340,6 +267,7 @@ mod tests {
             time: at(seconds),
             address: None,
             methods: Vec::new(),
+            revocations: Revocations::default(),
         }
     }
 
@@ -355,7 +283,7 @@ mod tests {
     }
 
     #[test]
-    fn full_store_drops_the_least_recently_used_session() {
+    fn session_goes_with_its_replacement_its_user_or_as_the_least_recently_used() {
         let tenant = TenantId(Guid::from_u128(3));
         let mut generator = Generator::from_seed(1);
         let mut sign_ins = SignIns::new(const { NonZeroUsize::new(2).unwrap() });
@@ -383,45 +311,5 @@ mod tests {
         assert!(is_known(&sign_ins, &replacement));
         start(&mut sign_ins, &none, 3);
         assert!(!is_known(&sign_ins, &replacement));
-        assert_eq!((sign_ins.sessions.len(), sign_ins.uses.len()), (2, 2));
-    }
-
-    fn authorization(seconds: u64) -> Authorization {
-        Authorization {
-            sign_in: sign_in(seconds),
-            client: ClientId(Guid::from_u128(4)),
-            redirect_uri: String::new(),
-            platform: Platform::Web,
-            scope: String::new(),
-            challenge: None,
-            nonce: None,
-            wants_auth_time: false,
-            has_capability: false,
-        }
-    }
-
-    #[test]
-    fn code_is_valid_for_less_than_a_minute() {
-        let mut sign_ins = SignIns::new(NonZeroUsize::MIN);
-        let text = sign_ins
-            .issue_code(authorization(0), at(0), &mut Generator::from_seed(1))
-            .expect("there is room");
-        let code = sign_ins.code(&text).expect("the code is stored");
-        assert!(code.authorization(at(59)).is_ok());
-        assert_eq!(code.authorization(at(60)).err(), Some(Aadsts::GrantExpired));
-    }
-
-    #[test]
-    fn full_store_drops_expired_codes_and_refuses_more_otherwise() {
-        let mut generator = Generator::from_seed(1);
-        let mut sign_ins = SignIns::new(const { NonZeroUsize::new(2).unwrap() });
-        let mut issue =
-            |seconds| sign_ins.issue_code(authorization(seconds), at(seconds), &mut generator);
-        for _ in 0..2 {
-            assert!(issue(0).is_ok_and(|code| is_code(&code)));
-        }
-        let limit = "2 unexpired codes".to_owned();
-        assert_eq!(issue(59), Err(Failure::LimitReached { limit }));
-        assert!(issue(60).is_ok());
     }
 }

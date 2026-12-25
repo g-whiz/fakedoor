@@ -196,6 +196,13 @@ async fn injected_error_has_the_recorded_values_unless_the_fault_replaces_them()
             ),
         ),
         (
+            json!({"aadsts": 50105, "message": "A."}),
+            400,
+            format!(
+                r#"{{"error":"interaction_required","error_description":"AADSTS50105: A. {ids}","error_codes":[50105],{fields}}}"#
+            ),
+        ),
+        (
             json!({"aadsts": 54005}),
             400,
             format!(
@@ -488,12 +495,28 @@ async fn fault_that_cannot_have_an_effect_is_refused() {
             "outcome.claims: expected none",
         ),
         (
+            json!({"match": {"endpoint": "logout"}, "outcome": {"aadsts": 50076, "status": 400}}),
+            "outcome.status: expected none",
+        ),
+        (
+            json!({"match": {"endpoint": "logout", "appId": CLIENT}, "outcome": {"status": 500}}),
+            "match.appId: expected none",
+        ),
+        (
+            json!({"match": {"endpoint": "logout", "resource": API}, "outcome": {"status": 500}}),
+            "match.resource: expected none",
+        ),
+        (
+            json!({"match": {"endpoint": "logout", "grantType": "x"}, "outcome": {"status": 500}}),
+            "match.grantType: expected none",
+        ),
+        (
             json!({"match": {"endpoint": "userinfo"}, "outcome": {"aadsts": 50076}}),
             "outcome.aadsts: expected none",
         ),
         (
-            json!({"match": {"endpoint": "logout"}, "outcome": {"status": 500}}),
-            "match.endpoint: expected one of `discovery`, `keys`, `token`, `authorize`, `userinfo`",
+            json!({"match": {"endpoint": "devicecode"}, "outcome": {"status": 500}}),
+            "match.endpoint: expected one of `discovery`, `keys`, `token`, `authorize`, `userinfo`, `logout`",
         ),
     ] {
         let answer = server

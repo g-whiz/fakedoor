@@ -160,6 +160,10 @@ The full contract run in M5 covers the rows not marked "Early", ordered by how m
 | 14 | Body and headers of a 429 response | M1 | Tests of client retries |
 | 15 | The outcome of a sign-in with `offline_access` as the only scope | M2 | Clients that ask for a refresh token alone |
 | 16 | Values of `xms_idrel` and the facet claims beyond the documented ones | M3 | Agent identity tokens |
+| 17 | A code yields an ID token when only the token request names `openid`, as MSAL Go does if the application leaves it out of the authorize URL | M2 | Sign-in with MSAL Go, which finds no account without an ID token |
+| 18 | Revoking the sessions of a user ends the browser session and gives AADSTS50173 for an outstanding code, and an ID token from a refresh has no `nonce` | M2 | Tests of revocation, and applications that check `nonce` after a refresh |
+| 19 | A refresh gives AADSTS50105 after the user loses the assignment that the client requires, and a code that is not yet redeemed does not | M2 | Tests that remove the access of a user |
+| 20 | A refresh returns an ID token when its own `scope` leaves out `openid` | M2 | Applications that read an ID token after a refresh for another API |
 
 `docs/design/protocol.md` and `docs/design/provisioning.md` hold the evidence record of each behaviour.
 

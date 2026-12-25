@@ -29,7 +29,9 @@ pub struct Form {
 pub enum FormBody {
     /// A body with the content type `application/x-www-form-urlencoded`.
     Form(Form),
-    /// No body, or one with another content type.
+    /// No body.
+    Empty,
+    /// A body with another content type.
     Other,
     /// A body that exceeds the limit of the server.
     TooLarge,
@@ -46,16 +48,19 @@ impl FormBody {
     pub(crate) fn form<'a>(&'a self, empty: &'a Form) -> &'a Form {
         match self {
             Self::Form(form) => form,
-            Self::Other | Self::TooLarge | Self::TimedOut | Self::NoMemory | Self::Interrupted => {
-                empty
-            }
+            Self::Empty
+            | Self::Other
+            | Self::TooLarge
+            | Self::TimedOut
+            | Self::NoMemory
+            | Self::Interrupted => empty,
         }
     }
 
     /// Fails if the server could not read the body.
     pub(crate) fn check_received(&self) -> Result<(), Failure> {
         match self {
-            Self::Form(_) | Self::Other => Ok(()),
+            Self::Form(_) | Self::Empty | Self::Other => Ok(()),
             Self::TooLarge => Err(Failure::BodyTooLarge),
             Self::TimedOut => Err(Failure::BodyTimedOut),
             Self::NoMemory => Err(Failure::NoMemoryForBody),
@@ -116,6 +121,12 @@ impl Form {
             .iter()
             .find(|(candidate, value)| candidate == name && !value.is_empty())
             .map(|(_, value)| value.as_str())
+    }
+
+    /// The first value of the parameter `name`, where a value of only spaces
+    /// counts as absent too.
+    pub(crate) fn get_text(&self, name: &str) -> Option<&str> {
+        self.get(name).filter(|value| !value.trim().is_empty())
     }
 
     /// Whether the parameter `name` was sent without a value.

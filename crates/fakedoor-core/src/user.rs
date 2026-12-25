@@ -9,6 +9,7 @@ use crate::control::{ControlError, Property};
 use crate::entropy::Generator;
 use crate::id::{Guid, ObjectId};
 use crate::model::refuse_change;
+use crate::session::Revocations;
 
 /// How a user signs in unless the configuration says otherwise.
 const PASSWORD: &str = "pwd";
@@ -81,6 +82,7 @@ pub(crate) struct User {
     /// The authentication methods that a token reports.
     pub(crate) amr: Vec<String>,
     pub(crate) profile: Profile,
+    pub(crate) revocations: Revocations,
 }
 
 #[derive(Serialize)]
@@ -135,6 +137,7 @@ impl User {
             business_phones: Vec::new(),
             amr: vec![PASSWORD.to_owned()],
             profile: Profile::default(),
+            revocations: Revocations::default(),
         };
         user.apply(spec)?;
         Ok(user)

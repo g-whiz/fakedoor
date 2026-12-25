@@ -135,6 +135,15 @@ impl fmt::Debug for FormPost {
     }
 }
 
+/// The page that ends a logout.
+#[derive(Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct SignedOutPage {
+    /// Whether the browser still has a session, because `logout_hint` is not
+    /// the claim `login_hint` of its user.
+    pub keeps_session: bool,
+}
+
 /// A page that tells a person what failed.
 #[derive(Debug, PartialEq, Eq)]
 #[non_exhaustive]

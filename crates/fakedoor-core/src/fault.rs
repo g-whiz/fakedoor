@@ -29,6 +29,7 @@ pub(crate) enum Endpoint {
     /// The authorize endpoint, and the forms of the pages that it shows.
     Authorize,
     Userinfo,
+    Logout,
 }
 
 #[derive(Debug, Deserialize)]
@@ -304,6 +305,20 @@ impl Fault {
                 "expected the resource alone, because `/.default` belongs to the scope",
             ));
         }
+        if criteria.endpoint == Some(Endpoint::Logout) {
+            for (field, is_set) in [
+                ("match.appId", criteria.app_id.is_some()),
+                ("match.resource", criteria.resource.is_some()),
+                ("match.grantType", criteria.grant_type.is_some()),
+            ] {
+                if is_set {
+                    return Err(ControlError::invalid(
+                        field,
+                        "expected none, because a logout names no client, no resource, and no grant type",
+                    ));
+                }
+            }
+        }
         let count = spec.count.unwrap_or(1);
         if count == 0 {
             return Err(ControlError::invalid("count", "expected at least 1"));
@@ -419,7 +434,7 @@ impl OutcomeSpec {
                 "expected none, because the errors of `userinfo` have no such code",
             ));
         }
-        let is_browser_error = endpoint == Some(Endpoint::Authorize);
+        let is_browser_error = matches!(endpoint, Some(Endpoint::Authorize | Endpoint::Logout));
         if is_browser_error {
             for (field, is_set) in [
                 ("status", self.status.is_some()),
@@ -428,7 +443,7 @@ impl OutcomeSpec {
                 if is_set {
                     return Err(ControlError::invalid(
                         field,
-                        "expected none, because the authorize endpoint shows a page or redirects",
+                        "expected none, because this endpoint shows a page or redirects",
                     ));
                 }
             }

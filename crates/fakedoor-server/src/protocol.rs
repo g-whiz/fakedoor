@@ -12,12 +12,12 @@ use axum::http::header::{
     X_CONTENT_TYPE_OPTIONS, X_DNS_PREFETCH_CONTROL, X_FRAME_OPTIONS, X_XSS_PROTECTION,
 };
 use axum::http::request::Parts;
-use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, any, get, post};
 use fakedoor_core::{
     AppliedFault, BasicCredentials, BearerToken, Body, Browser, Form, FormBody, Guid, Operation,
-    Presentation, Reply, Request, SessionToken,
+    Reply, Request, SessionToken,
 };
 use percent_encoding::percent_decode_str;
 use tokio::time::sleep;
@@ -35,28 +35,25 @@ const HTML: &str = "text/html; charset=utf-8";
 const SERVER_NAME: &str = concat!(env!("CARGO_PKG_VERSION"), " - fakedoor");
 
 /// The endpoints that Entra ID has and the emulator does not.
-const UNMODELLED_PATHS: [(&str, Presentation); 18] = [
-    ("/{tenant}/oauth2/v2.0/logout", Presentation::Page),
-    ("/{tenant}/oauth2/v2.0/devicecode", Presentation::Json),
-    ("/{tenant}/v2.0/adminconsent", Presentation::Json),
-    ("/{tenant}/adminconsent", Presentation::Json),
-    ("/{tenant}/oauth2/authorize", Presentation::Json),
-    ("/{tenant}/oauth2/token", Presentation::Json),
-    (
-        "/{tenant}/.well-known/openid-configuration",
-        Presentation::Json,
-    ),
-    ("/{tenant}/discovery/keys", Presentation::Json),
-    ("/{tenant}/saml2", Presentation::Json),
-    ("/{tenant}/saml2/", Presentation::Json),
-    ("/{tenant}/saml2/{*rest}", Presentation::Json),
-    ("/{tenant}/kerberos", Presentation::Json),
-    ("/v1.0", Presentation::Json),
-    ("/v1.0/", Presentation::Json),
-    ("/v1.0/{*rest}", Presentation::Json),
-    ("/beta", Presentation::Json),
-    ("/beta/", Presentation::Json),
-    ("/beta/{*rest}", Presentation::Json),
+const UNMODELLED_PATHS: [&str; 18] = [
+    "/{tenant}/oauth2/v2.0/devicecode",
+    "/{tenant}/v2.0/adminconsent",
+    "/{tenant}/adminconsent",
+    "/{tenant}/oauth2/authorize",
+    "/{tenant}/oauth2/token",
+    "/{tenant}/.well-known/openid-configuration",
+    "/{tenant}/discovery/keys",
+    "/{tenant}/saml2",
+    "/{tenant}/saml2/",
+    "/{tenant}/saml2/{*rest}",
+    "/{tenant}/kerberos",
+    "/{tenant}/users/{id}/getMemberObjects",
+    "/v1.0",
+    "/v1.0/",
+    "/v1.0/{*rest}",
+    "/beta",
+    "/beta/",
+    "/beta/{*rest}",
 ];
 
 /// The groups of endpoints, which differ in their response headers.
@@ -88,10 +85,17 @@ pub(crate) fn router() -> Router<Arc<App>> {
         )
         .route(
             "/{tenant}/oauth2/v2.0/authorize",
-            get(authorize)
-                .head(authorize_method)
-                .post(authorize_form)
-                .fallback(authorize_method),
+            browser_endpoint(Endpoint::Authorize, |body, browser| Operation::Authorize {
+                body,
+                browser,
+            }),
+        )
+        .route(
+            "/{tenant}/oauth2/v2.0/logout",
+            browser_endpoint(Endpoint::Other, |body, browser| Operation::Logout {
+                body,
+                browser,
+            }),
         )
         .route(
             "/oidc/userinfo",
@@ -102,11 +106,11 @@ pub(crate) fn router() -> Router<Arc<App>> {
         )
         .route("/{tenant}/login", post(login).fallback(login_method))
         .fallback(unknown_path);
-    for (path, presentation) in UNMODELLED_PATHS {
+    for path in UNMODELLED_PATHS {
         let handler = async move |State(app): State<Arc<App>>, request: HttpRequest| {
             let (parts, _) = request.into_parts();
             let reply = with_request(&parts, None, |request| {
-                app.emulator.unmodelled_path(request, presentation)
+                app.emulator.unmodelled_path(request)
             });
             respond(&app, reply, Endpoint::Other)
         };
@@ -159,6 +163,23 @@ fn metadata(operation: fn() -> Operation) -> MethodRouter<Arc<App>> {
         .fallback(metadata_method)
 }
 
+/// An endpoint that a browser opens with GET, or with a form by POST.
+fn browser_endpoint(
+    endpoint: Endpoint,
+    operation: fn(Option<FormBody>, Browser) -> Operation,
+) -> MethodRouter<Arc<App>> {
+    let handler = async move |State(app): State<Arc<App>>, request: HttpRequest| {
+        let (parts, _) = request.into_parts();
+        let body = (parts.method == Method::POST).then(|| form_body(&parts));
+        let operation = operation(body, browser(&parts.headers));
+        answer(app, parts, operation, endpoint).await
+    };
+    let refusal = async move |State(app): State<Arc<App>>, request: HttpRequest| {
+        refuse_method(&app, request, endpoint, "GET, POST")
+    };
+    get(handler).head(refusal).post(handler).fallback(refusal)
+}
+
 async fn metadata_preflight(State(app): State<Arc<App>>, request: HttpRequest) -> Response {
     let (parts, _) = request.into_parts();
     let reply = with_request(&parts, None, |request| app.emulator.preflight(request));
@@ -167,10 +188,6 @@ async fn metadata_preflight(State(app): State<Arc<App>>, request: HttpRequest) -
 
 async fn metadata_method(State(app): State<Arc<App>>, request: HttpRequest) -> Response {
     refuse_method(&app, request, Endpoint::Metadata, "GET, OPTIONS")
-}
-
-async fn authorize_method(State(app): State<Arc<App>>, request: HttpRequest) -> Response {
-    refuse_method(&app, request, Endpoint::Authorize, "GET, POST")
 }
 
 async fn user_info_method(State(app): State<Arc<App>>, request: HttpRequest) -> Response {
@@ -198,24 +215,6 @@ fn refuse_method(
         .headers_mut()
         .insert(ALLOW, HeaderValue::from_static(allowed));
     response
-}
-
-async fn authorize(State(app): State<Arc<App>>, request: HttpRequest) -> Response {
-    let (parts, _) = request.into_parts();
-    let operation = Operation::Authorize {
-        body: None,
-        browser: browser(&parts.headers),
-    };
-    answer(app, parts, operation, Endpoint::Authorize).await
-}
-
-async fn authorize_form(State(app): State<Arc<App>>, request: HttpRequest) -> Response {
-    let (parts, _) = request.into_parts();
-    let operation = Operation::Authorize {
-        body: Some(form_body(&parts)),
-        browser: browser(&parts.headers),
-    };
-    answer(app, parts, operation, Endpoint::Authorize).await
 }
 
 async fn user_info(State(app): State<Arc<App>>, request: HttpRequest) -> Response {
@@ -286,8 +285,9 @@ fn browser(headers: &HeaderMap) -> Browser {
 fn form_body(parts: &Parts) -> FormBody {
     let is_form = has_media_type(&parts.headers, FORM_MEDIA_TYPE);
     match received_body(&parts.extensions) {
-        Ok(bytes) if is_form => FormBody::Form(Form::parse(&bytes)),
-        Ok(_) => FormBody::Other,
+        Ok(body) if is_form => FormBody::Form(Form::parse(&body.kept)),
+        Ok(body) if body.has_content => FormBody::Other,
+        Ok(_) => FormBody::Empty,
         Err(BodyError::TooLarge) => FormBody::TooLarge,
         Err(BodyError::TimedOut) => FormBody::TimedOut,
         Err(BodyError::NoMemory) => FormBody::NoMemory,
@@ -415,6 +415,7 @@ impl Rendered {
                 ..html(page::consent(&shown))
             },
             Body::FormPost(shown) => html(page::form_post(&shown)),
+            Body::SignedOutPage(shown) => html(page::signed_out(&shown)),
             Body::ErrorPage(shown) => html(page::error(&shown)),
             Body::Redirect(address) => Self {
                 location: Some(address),

@@ -9,8 +9,9 @@ use super::Tenant;
 use crate::control::{ControlError, ControlErrorCode, List, Object, Property};
 use crate::error::Aadsts;
 use crate::group::{Group, GroupSpec, MemberSpec, MemberView};
-use crate::id::{Guid, ObjectId};
-use crate::model::Application;
+use crate::id::{Guid, ObjectId, RoleId};
+use crate::model::{Application, ServicePrincipal};
+use crate::time::UnixTime;
 use crate::user::{LONGEST_PRINCIPAL_NAME, User, UserSpec, UserView, name_key};
 
 /// Each membership is stored twice, so their number needs a limit of its own.
@@ -137,6 +138,21 @@ impl Tenant {
         Ok(())
     }
 
+    /// Ends every session of a user, and what came from it until `now`.
+    pub(crate) fn revoke_sessions(
+        &mut self,
+        id: ObjectId,
+        now: UnixTime,
+    ) -> Result<(), ControlError> {
+        let user = self
+            .users
+            .get_mut(&id)
+            .ok_or_else(|| ControlError::not_found("user"))?;
+        user.revocations.add(now);
+        self.sign_ins.forget_user(id);
+        Ok(())
+    }
+
     /// Moves a user to the deleted objects. What refers to the user stays, and
     /// works again after a restore.
     pub(crate) fn delete_user(&mut self, id: ObjectId) -> Result<(), ControlError> {
@@ -173,6 +189,8 @@ impl Tenant {
         self.remove_references(id);
         self.leave_groups(id);
         self.sign_ins.forget_user(id);
+        self.codes.forget_user(id);
+        self.refresh_tokens.forget_user(id);
         for user in self
             .users
             .values_mut()
@@ -410,11 +428,41 @@ impl Tenant {
         application: &Application,
         principal: ObjectId,
     ) -> bool {
-        let roles = || application.app_roles.iter().map(|role| role.id);
-        self.with_direct_groups(member).any(|holder| {
-            roles()
-                .chain([crate::id::RoleId::DEFAULT])
-                .any(|role| self.assigned.contains(&(holder, principal, role)))
-        })
+        self.with_direct_groups(member)
+            .any(|holder| self.has_any_role(holder, application, principal))
+    }
+
+    /// Fails if `client` admits only assigned users and `user` is not assigned
+    /// to it.
+    pub(crate) fn check_user_assignment(
+        &self,
+        user: &User,
+        client: &Application,
+        principal: &ServicePrincipal,
+    ) -> Result<(), Aadsts> {
+        if principal.app_role_assignment_required
+            && !self.is_assigned(user.id, client, principal.id)
+        {
+            return Err(Aadsts::UserNotAssigned {
+                client: client.app_id,
+                client_name: client.display_name.clone(),
+                user: user.principal_name.clone(),
+            });
+        }
+        Ok(())
+    }
+
+    /// Whether the user or group `holder` itself has any app role of
+    /// `application`.
+    pub(super) fn has_any_role(
+        &self,
+        holder: ObjectId,
+        application: &Application,
+        principal: ObjectId,
+    ) -> bool {
+        let roles = application.app_roles.iter().map(|role| role.id);
+        roles
+            .chain([RoleId::DEFAULT])
+            .any(|role| self.assigned.contains(&(holder, principal, role)))
     }
 }

@@ -805,7 +805,7 @@ async fn request_of_the_largest_size_can_be_continued_and_a_larger_one_is_refuse
     let authorize = format!("/{TENANT}/oauth2/v2.0/authorize");
     let headers = [("content-type", FORM)];
     let usual = encode_form(&request(&[]));
-    let body = format!("{usual}&nonce={}", "(".repeat(65_000 - usual.len()));
+    let body = format!("{usual}&ui_locales={}", "(".repeat(65_000 - usual.len()));
     let login = browser
         .send(Method::POST, &authorize, &headers, &body)
         .await;
@@ -814,7 +814,7 @@ async fn request_of_the_largest_size_can_be_continued_and_a_larger_one_is_refuse
 
     let login = format!("/{TENANT}/login");
     for (path, size) in [(authorize, 66_000), (login, 264_000)] {
-        let body = format!("nonce={}", "x".repeat(size));
+        let body = format!("ui_locales={}", "x".repeat(size));
         let answer = browser.send(Method::POST, &path, &headers, &body).await;
         assert_eq!(answer.status, StatusCode::PAYLOAD_TOO_LARGE, "{path}");
         assert!(answer.text.contains("its body exceeds the limit"));
@@ -874,4 +874,16 @@ async fn authorize_reads_a_form_post_and_has_no_other_method() {
         assert_eq!(answer.status, StatusCode::METHOD_NOT_ALLOWED);
         assert_eq!(answer.header("allow"), Some(allowed));
     }
+}
+
+#[tokio::test]
+async fn nonce_beyond_its_limit_is_refused_on_a_page() {
+    let server = TestServer::seeded(&seed()).await;
+    let mut browser = Browser::new(&server);
+    let longest = "n".repeat(2048);
+    code(&browser.sign_in(&[("nonce", &longest)], "Ada").await);
+    let answer = browser.open(&[("nonce", &format!("{longest}n"))]).await;
+    assert_eq!(answer.status, StatusCode::BAD_REQUEST);
+    let reason = "fakedoor refused the request, because `nonce` is longer than 2048 bytes.";
+    assert!(answer.text.contains(reason), "{}", answer.text);
 }

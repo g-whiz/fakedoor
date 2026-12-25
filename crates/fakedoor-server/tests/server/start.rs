@@ -475,14 +475,17 @@ async fn client_that_waits_or_never_reads_keeps_its_place_only_for_the_idle_time
     let server = TestServer::start(config).await;
 
     let start = Instant::now();
-    let idle = server
+    let mut idle = server
         .client
         .send_raw(b"GET /_fakedoor/v1/health HTTP/1.1\r\nHost: x\r\n\r\n");
+    let mut status = [0; 13];
+    idle.read_exact(&mut status).expect("the server answers");
+    assert_eq!(&status, b"HTTP/1.1 200 ");
     let next = server.client.get("/_fakedoor/v1/health").await;
     assert_eq!(next.status, StatusCode::OK);
     assert!(start.elapsed() >= idle_timeout, "the limit is not applied");
     let answers = read_to_the_end(idle);
-    assert_eq!(answers.matches("HTTP/1.1 200 ").count(), 1, "{answers}");
+    assert!(!answers.contains("HTTP/1.1 200 "), "{answers}");
 
     let connection = server.client.send_raw(b"");
     let silent = tokio::task::spawn_blocking(|| send_without_reading(connection));

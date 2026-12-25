@@ -54,6 +54,7 @@ pub(crate) struct ApplicationSpec {
     required_resource_access: Property<Vec<Object<RequiredResourceAccessSpec>>>,
     api: Property<Object<ApiSpec>>,
     app_roles: Property<Vec<Object<AppRoleSpec>>>,
+    group_membership_claims: Property<GroupMembershipClaims>,
     optional_claims: Property<Object<OptionalClaimsSpec>>,
     access_token_lifetime_seconds: Property<u32>,
     auto_approve_user: Property<String>,
@@ -172,6 +173,19 @@ pub(crate) enum TokenVersion {
     V2,
 }
 
+/// The groups that the tokens for an application show.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
+pub(crate) enum GroupMembershipClaims {
+    #[default]
+    None,
+    SecurityGroup,
+    /// The groups that are assigned to the application.
+    ApplicationGroup,
+    /// The same as [`GroupMembershipClaims::SecurityGroup`], because every
+    /// group of a tenant is a security group.
+    All,
+}
+
 #[derive(Clone, Debug)]
 struct PasswordCredential {
     key_id: Guid,
@@ -222,6 +236,7 @@ pub(crate) struct Application {
     pre_authorized_applications: Vec<PreAuthorizedApplication>,
     pub(crate) app_roles: Vec<AppRole>,
     assignable_roles: HashSet<(RoleId, MemberType)>,
+    pub(crate) group_membership_claims: GroupMembershipClaims,
     optional_access_token_claims: Vec<OptionalClaim<AccessTokenClaim>>,
     optional_id_token_claims: Vec<OptionalClaim<IdTokenClaim>>,
     pub(crate) token_lifetime_seconds: Option<u32>,
@@ -257,6 +272,7 @@ impl Application {
             pre_authorized_applications: Vec::new(),
             app_roles: Vec::new(),
             assignable_roles: HashSet::new(),
+            group_membership_claims: GroupMembershipClaims::default(),
             optional_access_token_claims: Vec::new(),
             optional_id_token_claims: Vec::new(),
             token_lifetime_seconds: None,
@@ -356,6 +372,8 @@ impl Application {
                 self.set_app_roles(roles)?;
             }
         }
+        spec.group_membership_claims
+            .apply_to(&mut self.group_membership_claims);
         match spec.optional_claims {
             Property::Absent => {}
             Property::Null => {
@@ -592,6 +610,7 @@ impl Application {
                 pre_authorized_applications: &self.pre_authorized_applications,
             },
             app_roles: &self.app_roles,
+            group_membership_claims: self.group_membership_claims,
             optional_claims: OptionalClaimsView {
                 access_token: &self.optional_access_token_claims,
                 id_token: &self.optional_id_token_claims,
@@ -848,6 +867,7 @@ pub(crate) struct ApplicationView<'a> {
     required_resource_access: &'a [RequiredResourceAccess],
     api: ApiView<'a>,
     app_roles: &'a [AppRole],
+    group_membership_claims: GroupMembershipClaims,
     optional_claims: OptionalClaimsView<'a>,
     access_token_lifetime_seconds: Option<u32>,
     auto_approve_user: Option<ObjectId>,

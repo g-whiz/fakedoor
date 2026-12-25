@@ -8,6 +8,7 @@ use crate::model::{
     AppRoleAssignmentSpec, Application, ApplicationSpec, Secrets, ServicePrincipalSpec,
 };
 use crate::permission::PermissionGrantSpec;
+use crate::time::UnixTime;
 use crate::user::UserSpec;
 
 /// A kind of directory object that the control API manages in a tenant.
@@ -213,6 +214,29 @@ impl Emulator {
         })
     }
 
+    /// Ends the browser sessions of a user, with the codes and the refresh
+    /// tokens that came from them. `json` is empty or an object without fields.
+    ///
+    /// Returns `{"value": true}`. `now` is real time.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if `json` is anything else, or if the tenant or the user
+    /// does not exist.
+    pub fn revoke_sessions(
+        &self,
+        tenant: &str,
+        id: &str,
+        json: &[u8],
+        now: UnixTime,
+    ) -> Result<ControlBody, ControlError> {
+        parse_nothing(json)?;
+        self.with_tenant(tenant, |tenant| {
+            tenant.revoke_sessions(object_id(id)?, tenant.now(now))?;
+            Ok(ControlBody::new(&serde_json::json!({"value": true})))
+        })
+    }
+
     /// Returns a deleted user, whose name another user can have taken.
     ///
     /// # Errors
@@ -238,9 +262,7 @@ impl Emulator {
         id: &str,
         json: &[u8],
     ) -> Result<ControlBody, ControlError> {
-        if !json.is_empty() {
-            let _nothing: Nothing = parse(json)?;
-        }
+        parse_nothing(json)?;
         self.with_tenant(tenant, |tenant| {
             let user = tenant.restore_user(object_id(id)?)?;
             Ok(ControlBody::new(&user.view()))
@@ -310,6 +332,14 @@ impl Emulator {
 #[derive(serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Nothing {}
+
+/// Accepts an empty body or an object without fields.
+fn parse_nothing(json: &[u8]) -> Result<(), ControlError> {
+    if !json.is_empty() {
+        let _nothing: Nothing = parse(json)?;
+    }
+    Ok(())
+}
 
 fn client_id(text: &str) -> Result<ClientId, ControlError> {
     Guid::parse(text)

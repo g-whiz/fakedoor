@@ -53,6 +53,10 @@ pub(crate) fn router() -> Router<Arc<App>> {
             post(restore_user),
         )
         .route(
+            "/tenants/{tenant}/users/{id}/revokeSignInSessions",
+            post(revoke_sessions),
+        )
+        .route(
             "/tenants/{tenant}/groups/{id}/members",
             get(list_members).post(add_member),
         )
@@ -229,6 +233,17 @@ async fn restore_user(
     })
 }
 
+async fn revoke_sessions(
+    State(app): State<Arc<App>>,
+    Path((tenant, id)): Path<(String, String)>,
+    request: HttpRequest,
+) -> Response {
+    with_json(&app, &request, StatusCode::OK, |json| {
+        app.emulator
+            .revoke_sessions(&tenant, &id, json, real_time())
+    })
+}
+
 async fn list_members(
     State(app): State<Arc<App>>,
     Path((tenant, group)): Path<(String, String)>,
@@ -289,7 +304,7 @@ fn with_json(
         );
     }
     match received_body(request.extensions()) {
-        Ok(body) => respond(success, run(&body)),
+        Ok(body) => respond(success, run(&body.kept)),
         Err(BodyError::TooLarge) => json(
             StatusCode::PAYLOAD_TOO_LARGE,
             error_json(

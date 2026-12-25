@@ -10,6 +10,7 @@ use crate::keys::SigningKey;
 use crate::model::{AccessTokenClaim, Application, IdTokenClaim, TokenVersion};
 use crate::session::SignIn;
 use crate::tenant::Tenant;
+use crate::tenant::memberships::GroupClaims;
 use crate::time::UnixTime;
 use crate::user::User;
 
@@ -57,6 +58,11 @@ impl Randomness {
             lifetime: generator.number(&RANDOM_LIFETIME_SECONDS),
             nonce: generator.text::<32>(),
         }
+    }
+
+    /// The values for an access token and for an ID token.
+    pub(crate) fn draw_two(generator: &mut Generator) -> [Self; 2] {
+        [Self::draw(generator), Self::draw(generator)]
     }
 }
 
@@ -136,6 +142,8 @@ struct AccessTokenClaims {
     family_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     given_name: Option<String>,
+    #[serde(flatten)]
+    groups: Option<GroupClaims>,
     #[serde(skip_serializing_if = "Option::is_none")]
     idp: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -208,6 +216,7 @@ impl Grant<'_> {
             email: None,
             family_name: None,
             given_name: None,
+            groups: None,
             idp: None,
             idtyp: None,
             ipaddr: None,
@@ -235,6 +244,7 @@ impl Grant<'_> {
             }
             Subject::User { delegator, scopes } => {
                 self.describe_user(&mut claims, *delegator, version);
+                claims.groups = tenant.group_claims(delegator.user.id, self.resource);
                 claims.scp = Some(scopes.clone());
                 claims.sub = tenant.subject(delegator.user.id, self.resource.app_id);
             }
@@ -315,6 +325,8 @@ pub(crate) struct IdToken {
     family_name: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     given_name: Option<String>,
+    #[serde(flatten)]
+    groups: Option<GroupClaims>,
     #[serde(skip_serializing_if = "Option::is_none")]
     ipaddr: Option<IpAddr>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -381,6 +393,7 @@ impl Identification<'_> {
                 .given_name
                 .clone()
                 .filter(|_| wants(IdTokenClaim::GivenName)),
+            groups: tenant.group_claims(user.id, self.client),
             ipaddr: sign_in.address.filter(|_| wants(IdTokenClaim::Ipaddr)),
             login_hint: wants(IdTokenClaim::LoginHint).then(|| user.login_hint()),
             name: user.profile.display_name.clone().filter(|_| has_profile),

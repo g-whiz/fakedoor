@@ -8,6 +8,7 @@ use crate::control::{ControlError, ControlErrorCode, Object, Property};
 
 const MOST_URIS: usize = 256;
 const LONGEST_URI: usize = 256;
+const LONGEST_PORT: usize = 5;
 
 /// The characters that Entra ID supports in no redirect URI.
 const UNSUPPORTED: [char; 8] = ['!', '$', '\'', '(', ')', ',', ';', '*'];
@@ -156,7 +157,13 @@ impl RedirectUris {
     }
 
     /// The platform of the first registered URI that `requested` matches.
+    ///
+    /// A text that is longer than every match is compared with none, because
+    /// it could have the size of a request body.
     pub(crate) fn platform(&self, requested: &str) -> Option<Platform> {
+        if requested.len() > LONGEST_URI + 1 + LONGEST_PORT {
+            return None;
+        }
         self.all()
             .find(|(registered, _)| matches(registered, requested))
             .map(|(_, platform)| platform)
@@ -174,6 +181,7 @@ fn matches(registered: &str, requested: &str) -> bool {
     };
     registered.host == "localhost"
         && requested.host == "localhost"
+        && requested.port.is_none_or(|port| port.len() <= LONGEST_PORT)
         && requested.has_valid_port()
         && registered.scheme == requested.scheme
         && registered.rest == requested.rest
@@ -235,7 +243,7 @@ pub(crate) fn with_path(uri: &str) -> String {
 mod tests {
     use proptest::prelude::*;
 
-    use super::{Platform, matches, validate, with_path};
+    use super::{Platform, PlatformView, RedirectUris, matches, validate, with_path};
 
     #[test]
     fn only_the_port_of_localhost_is_ignored() {
@@ -256,6 +264,8 @@ mod tests {
                 false,
             ),
             ("http://localhost/a", "http://localhost:70000/a", false),
+            ("http://localhost/a", "http://localhost:05000/a", true),
+            ("http://localhost/a", "http://localhost:005000/a", false),
             ("http://127.0.0.1/a", "http://127.0.0.1:5000/a", false),
             ("https://app.example/a", "https://app.example:444/a", false),
             ("https://app.example/a", "https://APP.example/a", false),
@@ -265,11 +275,27 @@ mod tests {
     }
 
     #[test]
+    fn port_can_make_an_address_longer_than_every_registered_one() {
+        let path = "a".repeat(238);
+        let uris = PlatformView {
+            redirect_uris: vec![format!("https://localhost/{path}")],
+        };
+        assert!(uris.redirect_uris.iter().all(|uri| uri.len() == 256));
+        let uris = RedirectUris {
+            web: uris,
+            ..RedirectUris::default()
+        };
+        let requested = format!("https://localhost:65535/{path}");
+        assert_eq!(uris.platform(&requested), Some(Platform::Web));
+    }
+
+    #[test]
     fn registration_accepts_https_the_loopback_host_and_schemes_of_public_clients() {
         use Platform::{PublicClient, Spa, Web};
         for (uri, platform, accepted) in [
             ("https://app.example", Web, true),
             ("https://app.example:8443/callback?x=1", Spa, true),
+            ("https://app.example:000443/callback", Web, true),
             ("http://localhost:3000/callback", Web, true),
             ("http://127.0.0.1/callback", PublicClient, true),
             ("msal6666://auth", PublicClient, true),

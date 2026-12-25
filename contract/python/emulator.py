@@ -19,6 +19,7 @@ from cryptography.hazmat.primitives.asymmetric import rsa
 LOGIN_HOST = "login.microsoftonline.com"
 CLIENT = "11111111-2222-3333-4444-555555555555"
 API = "66666666-7777-8888-9999-aaaaaaaaaaaa"
+GRAPH = "00000003-0000-0000-c000-000000000000"
 SCOPE = "api://orders/.default"
 REDIRECT_URI = "https://app.example/callback"
 USER = "ada@alpha.test"

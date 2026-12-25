@@ -16,7 +16,13 @@ mod directory;
 #[cfg(test)]
 mod fault;
 #[cfg(test)]
+mod groups;
+#[cfg(test)]
+mod logout;
+#[cfg(test)]
 mod metadata;
+#[cfg(test)]
+mod refresh;
 #[cfg(test)]
 mod request_log;
 #[cfg(test)]

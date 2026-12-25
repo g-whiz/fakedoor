@@ -8,6 +8,7 @@ use crate::emulator::Emulator;
 use crate::fault::{AppliedFault, Endpoint, Traits};
 use crate::form::{Form, FormBody};
 use crate::id::Guid;
+use crate::logout;
 use crate::reply::{Reply, Request};
 use crate::session::Browser;
 use crate::token;
@@ -25,6 +26,13 @@ pub enum Operation {
     InstanceDiscovery,
     /// `GET` or `POST /{tenant}/oauth2/v2.0/authorize`.
     Authorize {
+        /// The body of a POST, whose parameters replace those of the query.
+        body: Option<FormBody>,
+        /// The headers of the browser.
+        browser: Browser,
+    },
+    /// `GET` or `POST /{tenant}/oauth2/v2.0/logout`.
+    Logout {
         /// The body of a POST, whose parameters replace those of the query.
         body: Option<FormBody>,
         /// The headers of the browser.
@@ -73,6 +81,7 @@ impl Emulator {
             | Operation::KeySet
             | Operation::InstanceDiscovery
             | Operation::Authorize { .. }
+            | Operation::Logout { .. }
             | Operation::Login { .. }
             | Operation::Token { .. } => Cow::Borrowed(request.tenant),
         };
@@ -83,11 +92,10 @@ impl Emulator {
                 Operation::KeySet => metadata(Endpoint::Keys),
                 Operation::InstanceDiscovery => return None,
                 Operation::Authorize { body, browser } => {
-                    let form = body
-                        .as_ref()
-                        .map_or(&request.query, |body| body.form(&empty));
+                    let form = request.form(body.as_ref(), &empty);
                     authorize::traits(tenant, form, None, browser, now)
                 }
+                Operation::Logout { browser, .. } => logout::traits(tenant, browser, now),
                 Operation::Login { body, browser } => {
                     let form = body.form(&empty);
                     let login = LoginForm::read(form);
@@ -109,6 +117,7 @@ impl Emulator {
             Operation::Authorize { body, browser } => {
                 self.authorize(request, body.as_ref(), browser)
             }
+            Operation::Logout { body, browser } => self.logout(request, body.as_ref(), browser),
             Operation::Login { body, browser } => self.login(request, body, browser),
             Operation::Token {
                 body,

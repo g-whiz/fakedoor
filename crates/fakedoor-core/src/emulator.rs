@@ -12,7 +12,7 @@ use std::time::Duration;
 use crate::base_url::BaseUrl;
 use crate::control::{ControlBody, ControlError, ControlErrorCode, List, Object, parse};
 use crate::entropy::{Entropy, Generator};
-use crate::error::{Aadsts, Failure, Ids, Presentation};
+use crate::error::{Aadsts, Failure, Ids};
 use crate::fault::{AppliedFault, FaultSpec, Traits};
 use crate::id::{Guid, TenantId};
 use crate::keys::KeyRing;
@@ -80,7 +80,7 @@ impl Limits {
         self
     }
 
-    /// Sets the number of unexpired codes and the number of sessions in a
+    /// Sets the number of codes, of sessions, and of refresh tokens in a
     /// tenant, 10,000 each by default.
     #[must_use]
     pub const fn with_sign_ins_per_tenant(mut self, sign_ins: NonZeroUsize) -> Self {
@@ -115,7 +115,7 @@ impl Limits {
         self.log_entries_per_tenant
     }
 
-    /// The number of unexpired codes and the number of sessions in a tenant.
+    /// The number of codes, of sessions, and of refresh tokens in a tenant.
     #[must_use]
     pub const fn sign_ins_per_tenant(self) -> NonZeroUsize {
         self.sign_ins_per_tenant
@@ -381,14 +381,10 @@ impl Emulator {
     /// Answers a request to an endpoint that Entra ID has and the emulator
     /// does not, with an error that names the path.
     #[must_use]
-    pub fn unmodelled_path(&self, request: &Request<'_>, presentation: Presentation) -> Reply {
-        let failure = Failure::unmodelled("invalid_request", path_feature(request));
+    pub fn unmodelled_path(&self, request: &Request<'_>) -> Reply {
         self.fail(
             request,
-            match presentation {
-                Presentation::Json => failure,
-                Presentation::Page => failure.on_page(),
-            },
+            Failure::unmodelled("invalid_request", path_feature(request)),
         )
     }
 

@@ -45,6 +45,15 @@ pub(crate) struct Wanted {
     pub(crate) client_waits: bool,
 }
 
+/// What the server received of a body.
+#[derive(Clone, Default)]
+pub(crate) struct Received {
+    /// The body, or nothing if no handler uses it.
+    pub(crate) kept: Bytes,
+    /// Whether the client sent any byte of a body.
+    pub(crate) has_content: bool,
+}
+
 /// The share of the memory for bodies that a request holds until its answer.
 pub(crate) type MemoryPermit = OwnedSemaphorePermit;
 
@@ -65,12 +74,12 @@ impl BodyReader {
         }
     }
 
-    /// Reads a body, which is empty in the result if no handler uses it.
+    /// Reads a body, and keeps it if a handler uses it.
     pub(crate) async fn read(
         &self,
         mut body: Body,
         wanted: Wanted,
-    ) -> (Result<Bytes, BodyError>, Option<MemoryPermit>) {
+    ) -> (Result<Received, BodyError>, Option<MemoryPermit>) {
         let announced = body.size_hint();
         let size = |bytes: u64| usize::try_from(bytes).unwrap_or(usize::MAX);
         if size(announced.lower()) > wanted.limit {
@@ -84,14 +93,23 @@ impl BodyReader {
             .map_or(wanted.limit, |bytes| size(bytes).min(wanted.limit));
         let read = async {
             if wanted.is_used {
-                self.keep(&mut body, largest).await
+                let (kept, permit) = self.keep(&mut body, largest).await?;
+                let received = Received {
+                    has_content: !kept.is_empty(),
+                    kept: Bytes::from(kept),
+                };
+                Ok((received, permit))
             } else {
-                let end = receive(&mut body, wanted.limit, |_| Ok(())).await;
-                end.map(|()| (Vec::new(), None))
+                let length = receive(&mut body, wanted.limit, |_| Ok(())).await?;
+                let received = Received {
+                    kept: Bytes::new(),
+                    has_content: length > 0,
+                };
+                Ok((received, None))
             }
         };
         match timeout(self.time, read).await {
-            Ok(Ok((kept, permit))) => (Ok(Bytes::from(kept)), permit),
+            Ok(Ok((received, permit))) => (Ok(received), permit),
             Ok(Err(error)) => {
                 if matches!(error, BodyError::TooLarge | BodyError::NoMemory) {
                     discard(&mut body).await;
@@ -148,12 +166,13 @@ impl BodyReader {
     }
 }
 
-/// Receives a body of at most `limit` bytes, and hands each part to `take`.
+/// Receives a body of at most `limit` bytes, hands each part to `take`, and
+/// returns the length.
 async fn receive(
     body: &mut Body,
     limit: usize,
     mut take: impl FnMut(&[u8]) -> Result<(), BodyError>,
-) -> Result<(), BodyError> {
+) -> Result<usize, BodyError> {
     let mut left = limit;
     while let Some(frame) = body.frame().await {
         let Ok(frame) = frame else {
@@ -165,7 +184,7 @@ async fn receive(
         left = left.checked_sub(data.len()).ok_or(BodyError::TooLarge)?;
         take(&data)?;
     }
-    Ok(())
+    Ok(limit.saturating_sub(left))
 }
 
 /// Reads on after the server refused a body, within limits.
@@ -196,14 +215,18 @@ mod tests {
                 client_waits: false,
             };
             let (body, permit) = reader.read(Body::from(vec![b'a'; length]), wanted).await;
-            (body.map(|body| body.len()), permit)
+            let sizes = body.map(|body| (body.kept.len(), body.has_content));
+            (sizes, permit)
         };
         let (first, permit) = read(2 * SMALL_BYTES, true).await;
-        assert!(first.is_ok_and(|length| length == 2 * SMALL_BYTES));
+        assert!(first.is_ok_and(|(length, _)| length == 2 * SMALL_BYTES));
         let (second, _) = read(2 * SMALL_BYTES, true).await;
         assert!(matches!(second, Err(BodyError::NoMemory)));
-        assert!(matches!(read(SMALL_BYTES, true).await.0, Ok(SMALL_BYTES)));
-        assert!(matches!(read(2 * SMALL_BYTES, false).await.0, Ok(0)));
+        let small = read(SMALL_BYTES, true).await.0;
+        assert!(matches!(small, Ok((SMALL_BYTES, true))));
+        let unused = read(2 * SMALL_BYTES, false).await.0;
+        assert!(matches!(unused, Ok((0, true))));
+        assert!(matches!(read(0, false).await.0, Ok((0, false))));
         drop(permit);
         assert!(read(2 * SMALL_BYTES, true).await.0.is_ok());
     }
@@ -219,7 +242,7 @@ mod tests {
                 client_waits: false,
             };
             let (body, _) = reader.read(Body::from(vec![b'a'; largest]), wanted).await;
-            assert!(body.is_ok_and(|body| body.len() == largest));
+            assert!(body.is_ok_and(|body| body.kept.len() == largest));
         }
     }
 }

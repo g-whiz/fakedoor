@@ -195,17 +195,7 @@ func TestEmulatorOnlyAutoApproveSignsInWithoutAPageOnceTheScopesAreGranted(t *te
 		t.Errorf("without a grant, the client gets %v", answer)
 	}
 
-	var principals struct{ Value []struct{ AppID, ID string } }
-	control(t, http.MethodGet, path+"/servicePrincipals", nil, &principals)
-	ids := map[string]string{}
-	for _, principal := range principals.Value {
-		ids[principal.AppID] = principal.ID
-	}
-	for resource, scope := range map[string]string{apiID: "read", graphID: "openid profile"} {
-		control(t, http.MethodPost, path+"/oauth2PermissionGrants", object{
-			"clientId": ids[clientID], "resourceId": ids[resource], "consentType": "AllPrincipals", "scope": scope,
-		}, nil)
-	}
+	own.grant(t, map[string]string{apiID: "read", graphID: "openid profile"})
 	browser.open(t, address)
 	code := browser.parameters(t).Get("code")
 	result, err := client.AcquireTokenByAuthCode(context.Background(), code, redirectURI, []string{readScope}, confidential.WithChallenge(verifier))

@@ -16,7 +16,7 @@ const OFFLINE_ACCESS: &str = "offline_access";
 const UNSUPPORTED: [&str; 2] = ["address", "phone"];
 
 /// The scopes of a request, checked against the APIs of the tenant.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub(crate) struct ScopeRequest {
     /// The resources in the order in which the request names them.
     pub(crate) resources: Vec<RequestedResource>,
@@ -24,16 +24,24 @@ pub(crate) struct ScopeRequest {
 }
 
 /// The scopes of one resource.
+#[derive(Clone)]
 pub(crate) struct RequestedResource {
     pub(crate) app_id: ClientId,
     /// The client ID or the Application ID URI, as the request first wrote it.
     pub(crate) identifier: String,
-    /// The names of the scopes, without the resource.
-    pub(crate) names: Vec<String>,
-    /// The scopes with the resource, as the request wrote them.
-    pub(crate) as_sent: Vec<String>,
-    /// The scope that ends with `.default`, as the request wrote it.
-    pub(crate) default: Option<String>,
+    /// The scopes with a name.
+    pub(crate) scopes: Vec<RequestedScope>,
+    /// The spellings of the scope that ends with `.default`.
+    pub(crate) defaults: Vec<String>,
+}
+
+/// One scope, which a request can write with each identifier of its resource.
+#[derive(Clone)]
+pub(crate) struct RequestedScope {
+    /// The name without the resource.
+    pub(crate) name: String,
+    /// The different texts with the resource, in the order of the request.
+    pub(crate) spellings: Vec<String>,
 }
 
 /// Scopes of one resource that need the consent of a user.
@@ -96,6 +104,27 @@ fn oidc_scope(name: &str) -> Option<&'static str> {
     OIDC_SCOPES.into_iter().find(|known| *known == name)
 }
 
+impl RequestedResource {
+    /// Adds the scope `name`, which the request writes as `spelling`.
+    fn add(&mut self, name: &str, spelling: &str) {
+        let known = self.scopes.iter().position(|scope| scope.name == name);
+        let spellings = if name == DEFAULT {
+            &mut self.defaults
+        } else if let Some(scope) = known.and_then(|index| self.scopes.get_mut(index)) {
+            &mut scope.spellings
+        } else {
+            let scope = RequestedScope {
+                name: name.to_owned(),
+                spellings: Vec::new(),
+            };
+            &mut self.scopes.push_mut(scope).spellings
+        };
+        if !spellings.iter().any(|known| known == spelling) {
+            spellings.push(spelling.to_owned());
+        }
+    }
+}
+
 impl ScopeRequest {
     /// Reads the scopes that `client` asks for in `text`.
     pub(crate) fn parse(
@@ -110,11 +139,11 @@ impl ScopeRequest {
         let has_default = request
             .resources
             .iter()
-            .any(|resource| resource.default.is_some());
+            .any(|resource| !resource.defaults.is_empty());
         let has_name = request
             .resources
             .iter()
-            .any(|resource| !resource.names.is_empty());
+            .any(|resource| !resource.scopes.is_empty());
         if has_default && has_name {
             return Err(invalid(text));
         }
@@ -179,25 +208,31 @@ impl ScopeRequest {
             self.resources.push(RequestedResource {
                 app_id: resource.app_id,
                 identifier: identifier.to_owned(),
-                names: Vec::new(),
-                as_sent: Vec::new(),
-                default: None,
+                scopes: Vec::new(),
+                defaults: Vec::new(),
             });
             self.resources.len().saturating_sub(1)
         });
         if let Some(entry) = self.resources.get_mut(index) {
-            if is_default {
-                entry.default.get_or_insert_with(|| scope.to_owned());
-            } else {
-                if !entry.names.iter().any(|known| known == name) {
-                    entry.names.push(name.to_owned());
-                }
-                if !entry.as_sent.iter().any(|known| known == scope) {
-                    entry.as_sent.push(scope.to_owned());
-                }
-            }
+            entry.add(name, scope);
         }
         Ok(())
+    }
+
+    /// Leaves only the first spelling of each scope, so that registered names
+    /// alone decide how much memory the scopes take.
+    pub(crate) fn with_first_spellings(mut self) -> Self {
+        for resource in &mut self.resources {
+            let scopes = resource.scopes.iter_mut();
+            for spellings in scopes
+                .map(|scope| &mut scope.spellings)
+                .chain([&mut resource.defaults])
+            {
+                spellings.truncate(1);
+                spellings.shrink_to_fit();
+            }
+        }
+        self
     }
 
     /// The scopes that the user has to consent to.
@@ -226,10 +261,10 @@ impl ScopeRequest {
             }
         };
         for resource in &self.resources {
-            for name in &resource.names {
-                want(resource.app_id, name);
+            for scope in &resource.scopes {
+                want(resource.app_id, &scope.name);
             }
-            if resource.default.is_none() {
+            if resource.defaults.is_empty() {
                 continue;
             }
             let granted = tenant.granted_scopes(actors, resource.app_id);

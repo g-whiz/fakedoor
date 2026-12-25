@@ -35,6 +35,22 @@ pub(crate) struct ReturnAddress {
     pub(crate) state: Option<String>,
 }
 
+/// Encodes `parameters` as a query string.
+fn encoded(parameters: &[(&str, &str)]) -> String {
+    let pairs: Vec<_> = parameters
+        .iter()
+        .map(|(name, value)| format!("{name}={}", encode(value)))
+        .collect();
+    pairs.join("&")
+}
+
+/// Adds `parameters` to the query of a registered redirect URI.
+pub(crate) fn with_query(uri: &str, parameters: &[(&str, &str)]) -> String {
+    let address = with_path(uri);
+    let separator = if address.contains('?') { '&' } else { '?' };
+    format!("{address}{separator}{}", encoded(parameters))
+}
+
 impl ReturnAddress {
     pub(crate) const fn status(&self) -> u16 {
         match self.mode {
@@ -52,21 +68,12 @@ impl ReturnAddress {
             .chain(state)
             .chain(last.iter().copied())
             .collect();
-        let encoded = || {
-            let pairs: Vec<_> = parameters
-                .iter()
-                .map(|(name, value)| format!("{name}={}", encode(value)))
-                .collect();
-            pairs.join("&")
-        };
         match self.mode {
             ResponseMode::Query => {
-                let address = with_path(&self.uri);
-                let separator = if address.contains('?') { '&' } else { '?' };
-                Body::Redirect(format!("{address}{separator}{}#", encoded()))
+                Body::Redirect(format!("{}#", with_query(&self.uri, &parameters)))
             }
             ResponseMode::Fragment => {
-                Body::Redirect(format!("{}#{}", with_path(&self.uri), encoded()))
+                Body::Redirect(format!("{}#{}", with_path(&self.uri), encoded(&parameters)))
             }
             ResponseMode::FormPost => Body::FormPost(FormPost {
                 address: self.uri.clone(),

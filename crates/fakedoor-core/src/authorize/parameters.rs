@@ -41,6 +41,9 @@ pub(super) const PARAMETERS: [&str; 24] = [
 /// The length that RFC 7636 allows for a code challenge.
 const CHALLENGE_LENGTH: std::ops::RangeInclusive<usize> = 43..=128;
 
+/// A code keeps this value until newer codes displace it.
+const LONGEST_NONCE_BYTES: usize = 2 * 1024;
+
 /// The value of `prompt`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Prompt {
@@ -82,6 +85,7 @@ pub(super) struct KnownClient {
 pub(super) struct Details {
     pub(super) max_age: Option<u64>,
     pub(super) challenge: Option<Challenge>,
+    pub(super) nonce: Option<String>,
     pub(super) has_capability: bool,
     pub(super) scopes: ScopeRequest,
 }
@@ -188,15 +192,21 @@ impl Details {
             Some(_) => return Err(unsupported("max_age").into()),
         };
         let challenge = read_challenge(form)?;
+        let nonce = form.get("nonce");
+        if nonce.is_some_and(|nonce| nonce.len() > LONGEST_NONCE_BYTES) {
+            return Err(Failure::LimitReached {
+                reason: format!("`nonce` is longer than {LONGEST_NONCE_BYTES} bytes"),
+            });
+        }
         let has_capability = asks_for_client_capability(form, tenant)?;
         let scope = form
-            .get("scope")
-            .filter(|scope| !scope.trim().is_empty())
+            .get_text("scope")
             .ok_or(Aadsts::ParameterMissing { parameter: "scope" })?;
         let (client, _) = tenant.client(identifier)?;
         Ok(Self {
             max_age,
             challenge,
+            nonce: nonce.map(str::to_owned),
             has_capability,
             scopes: ScopeRequest::parse(tenant, client, scope)?,
         })

@@ -9,9 +9,9 @@ use serde::Serialize;
 use crate::control::json_text;
 use crate::error::{Failure, Ids};
 use crate::fault::AppliedFault;
-use crate::form::Form;
+use crate::form::{Form, FormBody};
 use crate::id::Guid;
-use crate::page::{ConsentPage, ErrorPage, FormPost, LoginPage};
+use crate::page::{ConsentPage, ErrorPage, FormPost, LoginPage, SignedOutPage};
 use crate::session::SessionToken;
 use crate::time::UnixTime;
 
@@ -41,6 +41,14 @@ pub struct Request<'a> {
     pub fault: Option<&'a AppliedFault>,
 }
 
+impl Request<'_> {
+    /// The parameters of a request that can send them in `body`, or `empty`.
+    /// With a body, the query has no effect.
+    pub(crate) fn form<'a>(&'a self, body: Option<&'a FormBody>, empty: &'a Form) -> &'a Form {
+        body.map_or(&self.query, |body| body.form(empty))
+    }
+}
+
 /// The body of a [`Reply`].
 #[derive(PartialEq, Eq)]
 #[expect(
@@ -59,6 +67,8 @@ pub enum Body {
     ConsentPage(ConsentPage),
     /// A page that sends a response to a client.
     FormPost(FormPost),
+    /// The page that ends a logout.
+    SignedOutPage(SignedOutPage),
     /// A page that shows an error.
     ErrorPage(ErrorPage),
     /// No body, and an address for the header `Location`.
@@ -82,6 +92,7 @@ impl Outcome for Body {
             | Self::LoginPage(_)
             | Self::ConsentPage(_)
             | Self::FormPost(_)
+            | Self::SignedOutPage(_)
             | Self::ErrorPage(_) => 200,
         }
     }
@@ -102,6 +113,7 @@ impl fmt::Debug for Body {
             Self::LoginPage(_) => "LoginPage(..)",
             Self::ConsentPage(_) => "ConsentPage(..)",
             Self::FormPost(_) => "FormPost(..)",
+            Self::SignedOutPage(_) => "SignedOutPage(..)",
             Self::ErrorPage(_) => "ErrorPage(..)",
             Self::Redirect(_) => "Redirect(..)",
         })

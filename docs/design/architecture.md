@@ -90,7 +90,7 @@ Each object belongs to one tenant, and its identifier is unique only within that
 | Grant | `id` | `clientId`, `resourceId`, `consentType`, `principalId`, `scope` |
 | Agent identity | `appId` | `id`, and `blueprintAppId` for its parent application |
 | Session | Secret value of a cookie | Session ID (`sid`), user, time and address of the sign-in, the `amr` of the user at that time |
-| Authorization code | Opaque value | User, client, redirect URI, scopes, challenge and method of Proof Key for Code Exchange (PKCE), `nonce`, a copy of the session, used state |
+| Authorization code | Opaque value | User, client, redirect URI, scopes, challenge and method of Proof Key for Code Exchange (PKCE), `nonce`, a copy of the session, whether it is used |
 | Refresh token | Opaque value | User, client, original scopes, time of issue, session |
 | Signing key | Key ID (`kid`) | Active, previous, or withdrawn |
 | Provisioning job | `appId` of its application | Configuration, links, run reports, and watermark, as `docs/design/provisioning.md` defines them |
@@ -230,6 +230,8 @@ In mode B on a container network, the emulator itself listens on port 443, under
 
 An application that calls `graph.microsoft.com` directly still reaches the real Microsoft Graph in mode B, because only the login host is aliased.
 
+A client that follows the overage claims of a token contacts `graph.windows.net` in both modes. Section 10.6 of `docs/design/protocol.md` describes these claims, whose address is the one that Entra ID sends. A test network can alias this host too, with a supplied certificate that names it. The emulator then answers with the unmodelled response.
+
 ### 7.4. Client Configuration
 
 In mode A, the authority is `{base}/{tid}` and each library needs one more setting. In mode B, only the last column applies.
@@ -269,7 +271,7 @@ Paths are relative to `/_fakedoor/v1`, and `{t}` stands for `/tenants/{tid}`.
 | Users | `{t}/users`, `{t}/users/{id}` | POST, GET, PATCH, and DELETE for a soft delete |
 | Deleted users | `{t}/directory/deletedItems/{id}` | GET, and DELETE for a permanent delete |
 | Restore a user | `{t}/directory/deletedItems/{id}/restore` | POST, with an empty body or `{}` |
-| Session revocation | `{t}/users/{id}/revokeSignInSessions` | POST |
+| Session revocation | `{t}/users/{id}/revokeSignInSessions` | POST, with an empty body or `{}`. It returns `{"value": true}` (assumed: the shape of an action of Microsoft Graph, without a source). |
 | Groups | `{t}/groups`, `{t}/groups/{id}` | POST, GET, PATCH, and DELETE, which is permanent |
 | Members | `{t}/groups/{id}/members`, `{t}/groups/{id}/members/{memberId}` | POST and GET, and DELETE for one member |
 | Applications | `{t}/applications`, `{t}/applications/{appId}` | POST, GET, PATCH, DELETE |
@@ -357,9 +359,9 @@ A fault belongs to one tenant. It matches on any combination of `endpoint`, `gra
 
 Without `match`, it matches every request to an endpoint that a fault can name. A new MSAL client asks for discovery first, so a fault that is meant for its token request needs `"endpoint": "token"`.
 
-`endpoint` is `discovery`, `keys`, `token`, `authorize`, or `userinfo`, and later milestones add the endpoints that they build. The forms of the login page and of the consent page belong to `authorize`. A preflight request, a wrong method, and an endpoint that is not emulated use up no fault.
+`endpoint` is `discovery`, `keys`, `token`, `authorize`, `userinfo`, or `logout`, and later milestones add the endpoints that they build. The forms of the login page and of the consent page belong to `authorize`. A preflight request, a wrong method, and an endpoint that is not emulated use up no fault.
 
-`userId` is the `id` of the user whose session, code, refresh token, or assertion the request uses. For the form of the login page, it is the chosen user, and without a session, it is the one in `autoApproveUser`. `resource` is the client ID or an Application ID URI of the requested resource. A fault that names either one does not match a request without it.
+`userId` is the `id` of the user whose session, code, refresh token, or assertion the request uses. For the form of the login page, it is the chosen user, and without a session, it is the one in `autoApproveUser`. `resource` is the client ID or an Application ID URI of the requested resource. A fault that names either one does not match a request without it. A logout names no client, no resource, and no grant type, so a fault for `logout` with `appId`, `resource`, or `grantType` is an error.
 
 | Outcome | Effect |
 | --- | --- |
@@ -370,7 +372,7 @@ Without `match`, it matches every request to an endpoint that a fault can name. 
 
 Section 11 of `docs/design/protocol.md` records the `error` value and HTTP status of each AADSTS code. For a code without a record of one of them, the control API rejects a fault that lacks it.
 
-At the authorize endpoint, `aadsts` redirects to the client if the redirect URI is registered, and otherwise shows a page, so a fault that names this endpoint accepts neither `status` nor `claims`. A fault with `status` always shows a page.
+At the authorize endpoint, `aadsts` redirects to the client if the redirect URI is registered, and otherwise shows a page, so a fault with `aadsts` that names this endpoint accepts neither `status` nor `claims`. The logout endpoint shows every error on a page, and the same holds for a fault that names it. A fault with `status` alone is accepted for both, and always shows a page.
 
 The errors of UserInfo have no AADSTS code, so a fault that names it cannot have `aadsts`, and a fault with `aadsts` passes over a request to it.
 
@@ -421,7 +423,9 @@ These defaults are proposed and have not been measured. The rows for request bod
 | Domains of a tenant | 1,000 | The control API returns an error |
 | Names and scopes in a log entry | 20 recognized names, 20 others, and 10 scopes | The rest is counted in `omittedParameters` and `omittedScopes` |
 | Text in a log entry | 256 bytes for each path, scope, or other value | The text is cut and ends in `...` |
-| Unexpired codes, and unexpired refresh tokens, in a tenant | 10,000 each | The request fails with HTTP 400. Consent also fails like this at the limit of directory objects. |
+| Codes, and refresh tokens, in a tenant | 10,000 each | The one that was issued first is forgotten, and a client that sends it gets AADSTS70000 |
+| Directory objects in a tenant, when a consent adds one | 10,000 | The request fails with HTTP 400 |
+| `nonce` | 2 KiB | The authorize request fails with HTTP 400 |
 | Sessions in a tenant | 10,000 | The least recently used session ends, and its browser gets the login page |
 | Request log entries in a tenant | 1,000 | The oldest entry is dropped, and a counter records it |
 | Lines that wait for the process log | 1,024 | The line is lost |
@@ -441,9 +445,11 @@ A body takes memory only as its bytes arrive, so a client that announces a large
 
 After a body exceeds its limit or finds no memory, the server still reads and discards up to 64 MiB of it for up to 5 s, so that a client that writes its whole request first gets the answer. A client that still writes after that can find the connection closed without an answer. A client that sent `Expect: 100-continue` with a length above the limit gets the answer at once.
 
-Expired codes and refresh tokens are removed before a limit is applied. A session costs nobody a failure at its limit, because an application that starts each sign-in without a cookie would otherwise block its tenant for a day (a design choice). One startup setting covers codes, sessions, and refresh tokens, each up to that number.
+One startup setting covers codes, sessions, and refresh tokens, each up to that number. None of them makes a request fail at its limit, because an application that drops its cookies or its tokens would otherwise block its tenant for up to 90 days (a design choice).
 
-Up to 10,000 codes with their parameters can therefore stay in memory, and nearly all of a request body can be in one of them. A limit response states that it comes from the emulator and carries no AADSTS code.
+A code that is used or has expired counts too. It stays until newer codes displace it, so that a client still learns the reason.
+
+A limit response states that it comes from the emulator and carries no AADSTS code.
 
 ## 14. Contract Tests
 
@@ -492,9 +498,10 @@ The emulator assumes that everyone who can reach it is trusted. It defends its h
 | A web page sends requests to the control API. | The control API requires the JSON content type and sends no cross-origin headers. | A local program is not stopped. |
 | A page of another site answers the login page or the consent page. | The emulator refuses the form if `Sec-Fetch-Site` is present and is not `same-origin`, or if only `Origin` is present and names another origin. No page can remove these headers. Other sites cannot show either page in a frame (`X-Frame-Options: DENY`). | A client that sends neither header is accepted, because it is no browser. |
 | A session is stolen or guessed. | The cookie holds 32 random bytes, which no token, log, or page shows. It is `Secure` and `HttpOnly`, and its name has the prefix `__Host-`. `SameSite` is `None`, because a client can open the authorize endpoint in a frame or by a form post from its own site. | Any site can start a silent sign-in, as with Entra ID, but the response goes only to a registered redirect URI. |
+| A page of another site ends a session through the logout endpoint. | None, because an application on another site signs its users out in this way. | A test that opens such a page signs in again. |
 | A request injects a script or an open redirect. | Every text on a page is escaped. Before the redirect URI is known to be registered, an error shows a page. | None known |
 | A real secret arrives by mistake. | SECRET-1 and SECRET-2 of the coding standard, and Section 12. | The secret was still sent over the network, so its owner should replace it. A secret that contains `&` and is sent without escapes falls apart into two parameters. If an equals sign and more text follow the `&`, the log records the text between them as a name. The log also records the scopes as they were sent. |
-| A test reaches the real service, as Section 7.3 describes. | Tests use invented secrets and tenants. | The emulator cannot log or stop requests that it never sees. |
+| A test reaches the real service at `login.microsoftonline.com`, `graph.microsoft.com`, or `graph.windows.net`, as Section 7.3 describes. | Tests use invented secrets and tenants. | The emulator cannot log or stop requests that it never sees. |
 | Outbound provisioning is pointed at an internal address. | Only the control API and the seed file set targets. | The emulator can call any address that its host can reach. |
 | The generated CA stays trusted on a developer's computer. | The CA key is never written, as Section 7.1 says. The name of the CA tells a person who finds it where it came from. | A supplied CA is the user's responsibility. |
 | Oversized or malformed input. | Section 13, and errors in place of panics. | A flood of requests slows the emulator, because signing uses CPU time. A client that opens every connection and keeps them busy keeps others out. A client that sends more than 32 MiB in unfinished bodies can make other bodies above 64 KiB fail with HTTP 503 until its own time out after 30 s. |

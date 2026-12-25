@@ -1,8 +1,8 @@
-//! The HTML pages of the sign-in, which work without a script, and the error
-//! page.
+//! The HTML pages of the sign-in, which work without a script, the page that
+//! ends a logout, and the error page.
 
 use fakedoor_core::{
-    Account, Action, ConsentPage, ErrorPage, FormPost, Guid, LoginPage, Permission,
+    Account, Action, ConsentPage, ErrorPage, FormPost, Guid, LoginPage, Permission, SignedOutPage,
 };
 
 fn escape_html(text: &str) -> String {
@@ -20,14 +20,21 @@ fn escape_html(text: &str) -> String {
     escaped
 }
 
+/// The document around `main`, which is HTML.
+fn document(title: &str, main: &str) -> String {
+    format!(
+        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>fakedoor: {title}</title>\n</head>\n<body>\n<main>\n<h1>{title}</h1>\n{main}</main>\n</body>\n</html>\n"
+    )
+}
+
 /// A page with a form that sends its answer to the login endpoint. `content`
 /// is HTML, and `hidden` holds the names and values of hidden fields.
 fn form_page(title: &str, tenant: Guid, hidden: &[(&str, &str)], content: &str) -> String {
     let mut fields = String::new();
     push_hidden_fields(&mut fields, hidden.iter().copied());
-    format!(
-        "<!DOCTYPE html>\n<html lang=\"en\">\n<head>\n<meta charset=\"utf-8\">\n<meta name=\"viewport\" content=\"width=device-width, initial-scale=1\">\n<title>fakedoor: {title}</title>\n</head>\n<body>\n<main>\n<h1>{title}</h1>\n<form method=\"post\" action=\"/{tenant}/login\">\n{fields}{content}</form>\n</main>\n</body>\n</html>\n"
-    )
+    let form =
+        format!("<form method=\"post\" action=\"/{tenant}/login\">\n{fields}{content}</form>\n");
+    document(title, &form)
 }
 
 fn push_hidden_fields<'a>(html: &mut String, fields: impl Iterator<Item = (&'a str, &'a str)>) {
@@ -149,6 +156,18 @@ pub(crate) fn form_post(page: &FormPost) -> String {
     );
     html.push_str("<noscript>\n<p>Scripts are off, so continue with the button.</p>\n<button type=\"submit\">Continue</button>\n</noscript>\n</form>\n<script>document.forms[0].submit();</script>\n</body>\n</html>\n");
     html
+}
+
+pub(crate) fn signed_out(page: &SignedOutPage) -> String {
+    let (title, text) = if page.keeps_session {
+        (
+            "Still signed in",
+            "The session stays, because the parameter <code>logout_hint</code> is not the claim <code>login_hint</code> of the user who is signed in.",
+        )
+    } else {
+        ("Signed out", "You can close this page.")
+    };
+    document(title, &format!("<p>{text}</p>\n"))
 }
 
 pub(crate) fn error(page: &ErrorPage) -> String {

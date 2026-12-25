@@ -451,11 +451,6 @@ async fn features_that_are_not_emulated_never_result_in_a_token() {
             "grant_type 'password'".to_owned(),
         ),
         (
-            "grant_type=refresh_token".to_owned(),
-            "unsupported_grant_type",
-            "grant_type 'refresh_token'".to_owned(),
-        ),
-        (
             format!("{valid}&fmi_path=private-value"),
             "invalid_request",
             "fmi_path".to_owned(),

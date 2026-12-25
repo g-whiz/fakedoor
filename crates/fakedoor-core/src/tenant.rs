@@ -1,6 +1,7 @@
 //! The state of one tenant and the changes that the control API makes to it.
 
 mod consent;
+pub(crate) mod memberships;
 mod people;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
@@ -12,6 +13,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::base_url::is_dns_name;
+use crate::codes::Codes;
 use crate::control::{ControlError, ControlErrorCode, List, Object, Property};
 use crate::emulator::Limits;
 use crate::entropy::{Entropy, Generator};
@@ -27,6 +29,7 @@ use crate::model::{
 use crate::permission::{
     MICROSOFT_GRAPH, Parties, PermissionGrant, PermissionGrantSpec, PermissionGrantView,
 };
+use crate::refresh_tokens::RefreshTokens;
 use crate::reply::Request;
 use crate::session::SignIns;
 use crate::time::UnixTime;
@@ -169,6 +172,8 @@ pub(crate) struct Tenant {
     /// The values of `claims` that faults returned, oldest first.
     returned_claims: VecDeque<Value>,
     pub(crate) sign_ins: SignIns,
+    pub(crate) codes: Codes,
+    pub(crate) refresh_tokens: RefreshTokens,
     /// The secret from which every pairwise subject derives.
     subject_secret: String,
     pub(crate) log: RequestLog,
@@ -217,6 +222,8 @@ impl Tenant {
             faults: Faults::new(limits.injected_delay()),
             returned_claims: VecDeque::new(),
             sign_ins: SignIns::new(limits.sign_ins_per_tenant()),
+            codes: Codes::new(limits.sign_ins_per_tenant()),
+            refresh_tokens: RefreshTokens::new(limits.sign_ins_per_tenant()),
             subject_secret,
             log: RequestLog::new(limits.log_entries_per_tenant()),
         };
@@ -506,6 +513,14 @@ impl Tenant {
             .collect()
     }
 
+    /// Whether any application has registered a redirect URI that `address`
+    /// matches.
+    pub(crate) fn has_redirect_uri(&self, address: &str) -> bool {
+        self.applications
+            .values()
+            .any(|application| application.redirect_uris.platform(address).is_some())
+    }
+
     pub(crate) fn applications(&self) -> List<ApplicationView<'_>> {
         List {
             value: self
@@ -628,6 +643,8 @@ impl Tenant {
         self.object_ids.remove(&application.id);
         self.unindex_identifier_uris(&application);
         self.remove_service_principal(app_id);
+        self.codes.forget_client(app_id);
+        self.refresh_tokens.forget_client(app_id);
         Ok(())
     }
 

@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use aws_lc_rs::rand;
 use axum::Router;
-use axum::body::{Body, Bytes};
+use axum::body::Body;
 use axum::extract::{Request as HttpRequest, State};
 use axum::http::header::{CONNECTION, CONTENT_TYPE, EXPECT};
 use axum::http::{Extensions, HeaderMap, HeaderValue, Method, StatusCode};
@@ -24,7 +24,7 @@ use tokio::sync::watch;
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
 
-use crate::body::{BodyError, BodyReader, Wanted};
+use crate::body::{BodyError, BodyReader, Received, Wanted};
 use crate::config::Config;
 use crate::connection::Connections;
 use crate::error::StartError;
@@ -82,12 +82,15 @@ pub(crate) fn draw_entropy() -> Result<Entropy, StartError> {
 
 /// The body of a request, which [`receive_body`] reads before any handler runs.
 #[derive(Clone)]
-struct ReceivedBody(Result<Bytes, BodyError>);
+struct ReceivedBody(Result<Received, BodyError>);
 
 /// The body of the request that has `extensions`.
-pub(crate) fn received_body(extensions: &Extensions) -> Result<Bytes, BodyError> {
+pub(crate) fn received_body(extensions: &Extensions) -> Result<Received, BodyError> {
     let received = extensions.get::<ReceivedBody>();
-    received.map_or_else(|| Ok(Bytes::new()), |ReceivedBody(body)| body.clone())
+    received.map_or_else(
+        || Ok(Received::default()),
+        |ReceivedBody(body)| body.clone(),
+    )
 }
 
 /// Whether the header `Content-Type` names `media_type`, with any parameters.

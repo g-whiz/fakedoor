@@ -207,6 +207,7 @@ async fn endpoints_that_are_not_emulated_name_their_path() {
         "/v1.0/users".to_owned(),
         "/beta/".to_owned(),
         format!("/{TENANT}/saml2/x"),
+        format!("/{TENANT}/users/{TENANT}/getMemberObjects"),
     ] {
         let answer = server.client.get(&path).await;
         assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{path}");

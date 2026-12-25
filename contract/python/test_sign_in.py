@@ -4,7 +4,7 @@ import pytest
 import requests
 
 from browser import Browser
-from emulator import API, CLIENT, REDIRECT_URI, USER
+from emulator import API, CLIENT, GRAPH, REDIRECT_URI, USER
 from test_tokens import validated
 
 SCOPES = ["api://orders/read"]
@@ -55,12 +55,11 @@ def test_auto_approve_signs_in_without_a_page_once_the_scopes_are_granted(tenant
     assert refused["error_description"].startswith("AADSTS65001: ")
 
     tenant.grant(API, "read")
-    tenant.grant("00000003-0000-0000-c000-000000000000", "openid profile offline_access")
+    tenant.grant(GRAPH, "openid profile offline_access")
     flow = flow_for(client)
     result = client.acquire_token_by_auth_code_flow(flow, Browser().open(flow["auth_uri"]).response_to(REDIRECT_URI))
     assert validated(tenant.registration, result)["scp"] == "read"
     assert result["id_token_claims"]["preferred_username"] == USER
-    assert "refresh_token" not in result
 
 
 @pytest.mark.emulator_only

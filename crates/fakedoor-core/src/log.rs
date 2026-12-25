@@ -6,7 +6,7 @@ use serde::Serialize;
 
 use crate::error::{Failure, Ids};
 use crate::fault::AppliedFault;
-use crate::form::{Form, LoggableName};
+use crate::form::{Form, FormBody, LoggableName};
 use crate::id::Guid;
 use crate::reply::{Outcome, Request};
 use crate::time::UnixTime;
@@ -43,6 +43,24 @@ pub(crate) struct Parameters {
 }
 
 impl Parameters {
+    /// Notes the names in the query of a request that can send its parameters
+    /// in `body`, and then those in the body.
+    pub(crate) fn of_query_and_body(
+        request: &Request<'_>,
+        body: Option<&FormBody>,
+        known: &[&str],
+    ) -> Self {
+        let mut parameters = Self::default();
+        match body {
+            None => parameters.add_names(&request.query, known),
+            Some(body) => {
+                parameters.add_names(&request.query, &[]);
+                parameters.add_names(body.form(&Form::default()), known);
+            }
+        }
+        parameters
+    }
+
     /// Adds the names in `form`, of which the endpoint recognizes those in
     /// `known`.
     pub(crate) fn add_names(&mut self, form: &Form, known: &[&str]) {

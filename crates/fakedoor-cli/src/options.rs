@@ -76,7 +76,7 @@ pub(crate) struct Options {
     #[arg(long, value_name = "COUNT", default_value_t = Limits::default().log_entries_per_tenant())]
     max_log_entries: usize,
 
-    /// Largest number of unexpired codes, and of sessions, in a tenant
+    /// Largest number of codes, of sessions, and of refresh tokens in a tenant
     #[arg(long, value_name = "COUNT", default_value_t = Limits::default().sign_ins_per_tenant())]
     max_sign_ins: NonZeroUsize,
 

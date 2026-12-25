@@ -4,6 +4,7 @@
 mod parameters;
 
 use std::net::IpAddr;
+use std::sync::Arc;
 
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
@@ -19,7 +20,7 @@ use crate::model::Application;
 use crate::page::{Account, Action, ConsentPage, LoginPage, Permission};
 use crate::reply::{Body, Reply, Request};
 use crate::scope::{Actors, Extent, Needed, first_resource};
-use crate::session::{Authorization, Browser, SessionToken, SignIn};
+use crate::session::{Authorization, Browser, SessionToken, SignIn, UserGrant};
 use crate::tenant::Tenant;
 use crate::time::UnixTime;
 use crate::token::client_info;
@@ -117,12 +118,8 @@ impl Emulator {
         browser: &Browser,
     ) -> Reply {
         let empty = Form::default();
-        let form = body.map_or(&request.query, |body| body.form(&empty));
-        let mut parameters = Parameters::default();
-        if body.is_some() {
-            parameters.add_names(&request.query, &[]);
-        }
-        parameters.add_names(form, &PARAMETERS);
+        let form = request.form(body, &empty);
+        let parameters = Parameters::of_query_and_body(request, body, &PARAMETERS);
         self.visit(request, body, parameters, (form, Ok(Step::Open)), browser)
     }
 
@@ -275,7 +272,7 @@ impl Visit<'_> {
         if let Some(page) = self.obtain_consent(tenant, &client, &details, &sign_in)? {
             return Ok(page);
         }
-        self.issue_code(tenant, &client, details, sign_in)
+        Ok(self.issue_code(tenant, &client, details, sign_in))
     }
 
     /// Reports an error that waits for the sign-in, on a page in every case.
@@ -321,13 +318,14 @@ impl Visit<'_> {
         let Some(user) = chosen.and_then(|id| tenant.user(id).ok()) else {
             return Arrival::NeedsPage;
         };
-        let (user, methods) = (user.id, user.amr.clone());
+        let (user, methods, revocations) = (user.id, user.amr.clone(), user.revocations);
         let sign_in = SignIn {
             user,
             session_id: tenant.generator.guid(),
             time: self.now,
             address: self.address,
             methods,
+            revocations,
         };
         self.session = Some(tenant.sign_ins.start(
             tenant.id,
@@ -426,7 +424,7 @@ impl Visit<'_> {
             return match tenant.consent(actors, &missing) {
                 Ok(()) => Ok(None),
                 Err(_) => Err(Failure::LimitReached {
-                    limit: "directory objects".to_owned(),
+                    reason: "the tenant holds the limit of directory objects".to_owned(),
                 }),
             };
         }
@@ -502,46 +500,39 @@ impl Visit<'_> {
         client: &KnownClient,
         details: Details,
         sign_in: SignIn,
-    ) -> Result<Body, Failure> {
+    ) -> Body {
         let session_state = tenant.session_state(sign_in.session_id, client.id);
         let client_info = (self.form.get("client_info") == Some("1"))
             .then(|| client_info(tenant, sign_in.user.0));
-        let text = |name| self.form.get(name).map(str::to_owned);
-        let code = tenant.sign_ins.issue_code(
+        let code = tenant.codes.issue(
             Authorization {
-                sign_in,
-                client: client.id,
+                grant: Arc::new(UserGrant {
+                    sign_in,
+                    client: client.id,
+                    platform: client.platform,
+                    scopes: details.scopes.with_first_spellings(),
+                    wants_auth_time: details.max_age.is_some(),
+                }),
                 redirect_uri: client.address.uri.clone(),
-                platform: client.platform,
-                scope: text("scope").unwrap_or_default(),
                 challenge: details.challenge,
-                nonce: text("nonce"),
-                wants_auth_time: details.max_age.is_some(),
+                nonce: details.nonce,
                 has_capability: details.has_capability,
             },
             self.now,
             &mut tenant.generator,
-        )?;
+        );
         let mut first = vec![("code", code.as_str())];
         first.extend(client_info.as_deref().map(|info| ("client_info", info)));
-        Ok(client
+        client
             .address
-            .respond(&first, &[("session_state", &session_state.to_string())]))
+            .respond(&first, &[("session_state", &session_state.to_string())])
     }
 }
 
 fn check_user(tenant: &Tenant, identifier: &str, sign_in: &SignIn) -> Result<(), Aadsts> {
     let user = tenant.enabled_user(sign_in.user)?;
     let (client, principal) = tenant.client(identifier)?;
-    if principal.app_role_assignment_required && !tenant.is_assigned(user.id, client, principal.id)
-    {
-        return Err(Aadsts::UserNotAssigned {
-            client: client.app_id,
-            client_name: client.display_name.clone(),
-            user: user.principal_name.clone(),
-        });
-    }
-    Ok(())
+    tenant.check_user_assignment(user, client, principal)
 }
 
 /// Whether a sign-in at `time` is recent enough at `now` for the parameter

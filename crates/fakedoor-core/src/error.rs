@@ -119,6 +119,13 @@ pub(crate) enum Aadsts {
     },
     InvalidGrant,
     GrantExpired,
+    GrantRevoked {
+        signed_in: UnixTime,
+        revoked: UnixTime,
+    },
+    RefreshTokenExpired {
+        issued: UnixTime,
+    },
     CredentialOfPublicClient,
     TokenForItself {
         client: ClientId,
@@ -168,16 +175,14 @@ impl Aadsts {
                 client,
                 client_name,
                 user,
-            } => {
-                return (
-                    catalogue::USER_NOT_ASSIGNED,
-                    vec![
-                        ("client", client.to_string()),
-                        ("client_name", client_name.clone()),
-                        ("user", user.clone()),
-                    ],
-                );
-            }
+            } => (
+                catalogue::USER_NOT_ASSIGNED,
+                vec![
+                    ("client", client.to_string()),
+                    ("client_name", client_name.clone()),
+                    ("user", user.clone()),
+                ],
+            ),
             Self::InvalidChallengeMethod => return (catalogue::INVALID_CHALLENGE_METHOD, vec![]),
             Self::InvalidChallengeSize => return (catalogue::INVALID_CHALLENGE_SIZE, vec![]),
             Self::ConsentDeclined => return (catalogue::CONSENT_DECLINED, vec![]),
@@ -210,6 +215,17 @@ impl Aadsts {
             ),
             Self::InvalidGrant => (catalogue::INVALID_GRANT, vec![]),
             Self::GrantExpired => (catalogue::GRANT_EXPIRED, vec![]),
+            Self::GrantRevoked { signed_in, revoked } => (
+                catalogue::GRANT_REVOKED,
+                vec![
+                    ("auth_time", signed_in.to_rfc3339()),
+                    ("valid_date", revoked.to_rfc3339()),
+                ],
+            ),
+            Self::RefreshTokenExpired { issued } => (
+                catalogue::REFRESH_TOKEN_EXPIRED,
+                vec![("issue_date", issued.to_rfc3339())],
+            ),
             Self::CredentialOfPublicClient => (catalogue::CREDENTIAL_OF_PUBLIC_CLIENT, vec![]),
             Self::TokenForItself {
                 client,
@@ -341,16 +357,6 @@ pub(crate) struct InjectedError {
     pub(crate) claims: Option<String>,
 }
 
-/// Whether an error is JSON or a page for a person.
-#[non_exhaustive]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Presentation {
-    /// A JSON object, for a program.
-    Json,
-    /// An HTML page, for a browser.
-    Page,
-}
-
 /// Why a request to an emulated endpoint failed.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Failure {
@@ -364,10 +370,10 @@ pub(crate) enum Failure {
         error: &'static str,
         feature: String,
     },
-    /// The emulator holds as many objects of a kind as it can.
+    /// The request goes beyond a limit of the emulator.
     LimitReached {
-        /// The number and the kind, such as `10000 sessions`.
-        limit: String,
+        /// The limit and what exceeds it, as a part of a sentence.
+        reason: String,
     },
     /// Another site sent the form of the login page.
     CrossSiteForm,
@@ -570,9 +576,7 @@ impl Failure {
                 (*error).to_owned(),
                 format!("fakedoor does not emulate {feature}."),
             ),
-            Self::LimitReached { limit } => {
-                refused(&format!("the tenant holds the limit of {limit}"))
-            }
+            Self::LimitReached { reason } => refused(reason),
             Self::CrossSiteForm => refused("another site sent the form"),
             Self::InvalidAccessToken => (
                 "InvalidAuthenticationToken".to_owned(),
