@@ -116,6 +116,22 @@ async fn rotation_leaves_the_keys_of_another_tenant_alone() {
 }
 
 #[tokio::test]
+async fn advance_leaves_the_clock_of_another_tenant_alone() {
+    let server = TestServer::seeded(&seed()).await;
+    let client = &server.client;
+    client
+        .control(Method::POST, "/tenants", &json!({"id": OTHER_TENANT}))
+        .await;
+    let ten_years = json!({"seconds": 10 * 365 * 24 * 60 * 60});
+    let advanced = client.change(Method::POST, "/clock/advance", &ten_years);
+    let advanced = advanced.await.text_field("now");
+    let other = client.read_in(OTHER_TENANT, "/clock").await;
+    assert_eq!(other.json()["offsetSeconds"], 0);
+    let other = other.text_field("now");
+    assert!(other < advanced, "{other} is not before {advanced}");
+}
+
+#[tokio::test]
 async fn code_refresh_token_and_session_outlive_the_key_of_their_sign_in() {
     let server = TestServer::seeded(&seed_with_public_client()).await;
     let client = &server.client;

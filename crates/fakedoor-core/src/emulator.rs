@@ -19,6 +19,7 @@ use crate::fault::{AppliedFault, FaultSpec, Traits};
 use crate::id::{Guid, TenantId};
 use crate::keys::KeyRing;
 use crate::log::{Entry, Parameters};
+use crate::page::StartPage;
 use crate::reply::{Body, Outcome, Reply, Request};
 use crate::tenant::{
     ClockAdvance, RESERVED_SEGMENTS, SeedSpec, Tenant, TenantPatch, TenantSpec, domain_conflict,
@@ -372,16 +373,28 @@ impl Emulator {
         tenant.take_fault(request, &traits)
     }
 
-    fn fail(&self, request: &Request<'_>, failure: Failure) -> Reply {
+    /// Answers a request that has no parameters of its own.
+    fn settle(&self, request: &Request<'_>, outcome: Result<Body, Failure>) -> Reply {
         let mut parameters = Parameters::default();
         parameters.add_names(&request.query, &["client-request-id"]);
-        self.exchange::<Body>(
+        self.exchange(
             request,
             parameters,
             request.query.get("client-request-id"),
-            |_, _| Err(failure),
+            |_, _| outcome,
         )
         .into_reply(|body| body)
+    }
+
+    fn fail(&self, request: &Request<'_>, failure: Failure) -> Reply {
+        self.settle(request, Err(failure))
+    }
+
+    /// Answers a request to the base URL itself with the start page.
+    #[must_use]
+    pub fn start_page(&self, request: &Request<'_>) -> Reply {
+        let base_url = self.base_url.to_string();
+        self.settle(request, Ok(Body::StartPage(StartPage { base_url })))
     }
 
     /// Answers a request to an endpoint that Entra ID has and the emulator

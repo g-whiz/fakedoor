@@ -104,6 +104,7 @@ pub(crate) fn router() -> Router<Arc<App>> {
                 .post(user_info)
                 .fallback(user_info_method),
         )
+        .route("/", get(start_page).fallback(start_method))
         .route("/{tenant}/login", post(login).fallback(login_method))
         .fallback(unknown_path);
     for path in UNMODELLED_PATHS {
@@ -307,6 +308,16 @@ fn form_body(parts: &Parts) -> FormBody {
     }
 }
 
+async fn start_page(State(app): State<Arc<App>>, request: HttpRequest) -> Response {
+    let (parts, _) = request.into_parts();
+    let reply = with_request(&parts, None, |request| app.emulator.start_page(request));
+    respond(&app, reply, Endpoint::Other)
+}
+
+async fn start_method(State(app): State<Arc<App>>, request: HttpRequest) -> Response {
+    refuse_method(&app, request, Endpoint::Other, "GET, HEAD")
+}
+
 async fn unknown_path(State(app): State<Arc<App>>, request: HttpRequest) -> Response {
     let (parts, _) = request.into_parts();
     let reply = with_request(&parts, None, |request| app.emulator.unknown_path(request));
@@ -429,6 +440,7 @@ impl Rendered {
             },
             Body::FormPost(shown) => html(page::form_post(&shown)),
             Body::SignedOutPage(shown) => html(page::signed_out(&shown)),
+            Body::StartPage(shown) => html(page::start(&shown)),
             Body::ErrorPage(shown) => Self {
                 is_error_page: true,
                 ..html(page::error(&shown))

@@ -98,6 +98,14 @@ impl Answer {
         serde_json::from_str(&self.text).unwrap_or_else(|_| panic!("no JSON: {}", self.text))
     }
 
+    /// One text in the JSON object of the body.
+    pub(crate) fn text_field(&self, name: &str) -> String {
+        let body = self.json();
+        let text = body[name].as_str();
+        text.unwrap_or_else(|| panic!("no {name}: {body}"))
+            .to_owned()
+    }
+
     pub(crate) fn header(&self, name: &str) -> Option<&str> {
         self.headers
             .get(name)
@@ -207,15 +215,31 @@ impl Client {
 
     /// Reads the control API of the tenant of the seed at `path`.
     pub(crate) async fn read(&self, path: &str) -> Value {
-        let path = format!("/_fakedoor/v1/tenants/{TENANT}{path}");
+        self.read_in(TENANT, path).await.json()
+    }
+
+    /// Reads the control API of `tenant` at `path`.
+    pub(crate) async fn read_in(&self, tenant: &str, path: &str) -> Answer {
+        let path = format!("/_fakedoor/v1/tenants/{tenant}{path}");
         let answer = self.get(&path).await;
         assert_eq!(answer.status, StatusCode::OK, "{path}: {}", answer.text);
-        answer.json()
+        answer
     }
 
     /// Changes the tenant of the seed at `path` of the control API.
     pub(crate) async fn change(&self, method: Method, path: &str, body: &Value) -> Answer {
-        let path = format!("/tenants/{TENANT}{path}");
+        self.change_in(TENANT, method, path, body).await
+    }
+
+    /// Changes `tenant` at `path` of the control API.
+    pub(crate) async fn change_in(
+        &self,
+        tenant: &str,
+        method: Method,
+        path: &str,
+        body: &Value,
+    ) -> Answer {
+        let path = format!("/tenants/{tenant}{path}");
         let answer = self.control(method, &path, body).await;
         assert!(answer.status.is_success(), "{path}: {}", answer.text);
         answer
@@ -309,6 +333,14 @@ impl TestServer {
 
     pub(crate) async fn seeded(seed: &Value) -> Self {
         Self::start(Config::default().with_seed(seed.to_string().into_bytes())).await
+    }
+
+    /// Starts a server with `seed` at another base URL than the default one.
+    pub(crate) async fn seeded_at(seed: &Value, base_url: &str) -> Self {
+        let config = Config::default()
+            .with_seed(seed.to_string().into_bytes())
+            .with_base_url(base_url.parse().expect("the URL is valid"));
+        Self::start(config).await
     }
 
     /// Stops the server and returns what it wrote to the process log.

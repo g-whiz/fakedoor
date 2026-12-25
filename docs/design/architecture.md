@@ -614,6 +614,19 @@ Raw answers and the addresses that the owner pastes during the checks go only to
 
 Hard Rule 18 of `AGENTS.md` restricts the running joke. It may appear only in the name of the generated CA, the help text of the command line, the start page at `{base}/`, and the footer of the login page.
 
+### 15.1. Start Page
+
+The content of the start page is a proposal. `{base}/` answers GET and HEAD with the same page in both host modes, so a person who opens the login host in mode B by mistake learns what answers there. Any other method gets 405, as at the other endpoints.
+
+- It says that it is not Microsoft Entra ID but `fakedoor`, an unofficial emulator for tests.
+- It says that the signing keys are public and that the emulator must never protect anything real.
+- It shows the version, the base URL, and the form of the discovery address, in which `{tenant}` stands for the ID or a domain of a tenant.
+- It links to the health endpoint and to the list of tenants in the control API. It shows no tenant itself.
+
+The page is plain HTML without a script, a form, or an external resource, and has the headers of the logout page. It repeats nothing from the request. The links are relative, so they also work under another name than that of the base URL.
+
+A request to the start page names no tenant, so only the process log records it. No fault applies to it.
+
 ## 16. Open Questions
 
 | Question | What decides it |

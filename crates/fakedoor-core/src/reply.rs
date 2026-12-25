@@ -11,7 +11,7 @@ use crate::error::{Failure, Ids};
 use crate::fault::AppliedFault;
 use crate::form::{Form, FormBody};
 use crate::id::Guid;
-use crate::page::{ConsentPage, ErrorPage, FormPost, LoginPage, SignedOutPage};
+use crate::page::{ConsentPage, ErrorPage, FormPost, LoginPage, SignedOutPage, StartPage};
 use crate::session::SessionToken;
 use crate::time::UnixTime;
 
@@ -69,6 +69,8 @@ pub enum Body {
     FormPost(FormPost),
     /// The page that ends a logout.
     SignedOutPage(SignedOutPage),
+    /// The page at the base URL.
+    StartPage(StartPage),
     /// A page that shows an error.
     ErrorPage(ErrorPage),
     /// No body, and an address for the header `Location`.
@@ -93,6 +95,7 @@ impl Outcome for Body {
             | Self::ConsentPage(_)
             | Self::FormPost(_)
             | Self::SignedOutPage(_)
+            | Self::StartPage(_)
             | Self::ErrorPage(_) => 200,
         }
     }
@@ -114,6 +117,7 @@ impl fmt::Debug for Body {
             Self::ConsentPage(_) => "ConsentPage(..)",
             Self::FormPost(_) => "FormPost(..)",
             Self::SignedOutPage(_) => "SignedOutPage(..)",
+            Self::StartPage(_) => "StartPage(..)",
             Self::ErrorPage(_) => "ErrorPage(..)",
             Self::Redirect(_) => "Redirect(..)",
         })

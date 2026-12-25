@@ -36,6 +36,7 @@ As of 2026-12-25, the owner has approved the design, and milestones M1 to M4 in 
 | Area | What exists |
 | --- | --- |
 | Server | HTTPS with a generated or a supplied certificate, the seed file, graceful shutdown, and the limits on sizes, counts, and waiting times |
+| Start page | A page at the base URL that says what the emulator is, with links to its health and its tenants |
 | Metadata | Discovery, the key set with the two published keys of the tenant, and instance discovery |
 | Authorize endpoint | The authorization code flow with Proof Key for Code Exchange (PKCE), the login page with a consent page, auto-approve, sessions, and every response mode |
 | Token endpoint | Client credentials, authorization codes, and refresh tokens with rotation and resource switching, for public clients and for clients with a secret, in the body or in HTTP Basic, or with a signed assertion. On-Behalf-Of for clients with a credential, with the tenant properties `oboCopySid` and `oboCapExpiry`. Access tokens of version 1.0 and 2.0, and ID tokens, both with the groups of the user or the overage claims. |
@@ -48,7 +49,7 @@ As of 2026-12-25, the owner has approved the design, and milestones M1 to M4 in 
 | Observations of a tenant | Commands that set up a test tenant, compare it with the emulator, write a report without private values, and remove what they created |
 | Everything else that the design lists | The unmodelled response at the protocol endpoints, and an unknown path or field in the control API and the seed file |
 
-The start page at the base URL does not exist yet and belongs to M5. The contract tests cannot run against a real tenant yet, although each test that uses the emulator itself is marked. The observations of a tenant have run only against the emulator and stand-ins.
+The contract tests cannot run against a real tenant yet, although each test that uses the emulator itself is marked. The observations of a tenant have run only against the emulator and stand-ins.
 
 An agent MUST NOT assume that a planned crate feature, recipe, file, or tool exists, because code built on something absent cannot work. The change that alters what exists updates this section and its date.
 

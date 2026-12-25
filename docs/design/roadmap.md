@@ -192,7 +192,7 @@ A free tenant leaves the rest open. A Conditional Access policy for row 13, and 
 | Question | What decides it |
 | --- | --- |
 | Who provides the test tenant? It has to allow assigning groups for provisioning. | The owner |
-| What does the start page say, beyond the name of the emulator and its public signing keys? | The owner, before M5 |
+| Is the content of the start page in Section 15.1 of `docs/design/architecture.md` right? | The owner, before the first release |
 
 ## 9. Security Considerations
 

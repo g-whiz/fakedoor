@@ -1,8 +1,9 @@
-//! The HTML pages of the sign-in, which work without a script, the page that
-//! ends a logout, and the error page.
+//! The start page, the pages of the sign-in, which work without a script, the
+//! page that ends a logout, and the error page.
 
 use fakedoor_core::{
     Account, Action, ConsentPage, ErrorPage, FormPost, Guid, LoginPage, Permission, SignedOutPage,
+    StartPage,
 };
 
 fn escape_html(text: &str) -> String {
@@ -156,6 +157,19 @@ pub(crate) fn form_post(page: &FormPost) -> String {
     );
     html.push_str("<noscript>\n<p>Scripts are off, so continue with the button.</p>\n<button type=\"submit\">Continue</button>\n</noscript>\n</form>\n<script>document.forms[0].submit();</script>\n</body>\n</html>\n");
     html
+}
+
+/// The page at the base URL. Its links are relative, so they also work for a
+/// person who reaches the emulator under another name.
+pub(crate) fn start(page: &StartPage) -> String {
+    let base_url = escape_html(&page.base_url);
+    let version = env!("CARGO_PKG_VERSION");
+    let warning = "<p><strong>This is not Microsoft Entra ID.</strong> It is fakedoor, an unofficial emulator of Microsoft Entra ID for tests. The project is not affiliated with Microsoft.</p>\n<p><strong>Never use it to protect anything real.</strong> Its signing keys are public, so anyone can make a token that looks valid.</p>\n";
+    let facts = format!(
+        "<dl>\n<dt>Version</dt>\n<dd>{version}</dd>\n<dt>Base URL</dt>\n<dd><code>{base_url}</code></dd>\n<dt>Discovery document of a tenant</dt>\n<dd><code>{base_url}/{{tenant}}/v2.0/.well-known/openid-configuration</code>, where <code>{{tenant}}</code> is the ID or a domain of the tenant</dd>\n</dl>\n"
+    );
+    let links = "<ul>\n<li><a href=\"/_fakedoor/v1/health\">Health</a></li>\n<li><a href=\"/_fakedoor/v1/tenants\">Tenants</a></li>\n</ul>\n";
+    document("Emulator for tests", &[warning, &facts, links].concat())
 }
 
 pub(crate) fn signed_out(page: &SignedOutPage) -> String {

@@ -27,6 +27,10 @@ pub(crate) fn request<'a>(changes: &[(&'a str, &'a str)]) -> Vec<(&'a str, &'a s
     parameters
 }
 
+/// The headers of a form that a page of the emulator sends.
+pub(crate) const FORM_HEADERS: [(&str, &str); 2] =
+    [("content-type", FORM), ("sec-fetch-site", "same-origin")];
+
 #[derive(Clone)]
 pub(crate) struct Browser {
     client: Client,
@@ -54,8 +58,7 @@ impl Browser {
             headers.push(("cookie", cookie));
         }
         let answer = self.client.send(method, path, &headers, body).await;
-        if let Some(set) = answer.header("set-cookie") {
-            let (pair, _) = set.split_once(';').expect("the cookie has attributes");
+        if let Some(pair) = new_cookie(&answer) {
             self.cookie = Some(format!("other=1; {pair}"));
         }
         answer
@@ -77,8 +80,7 @@ impl Browser {
         button: &str,
     ) -> Answer {
         let (path, body) = filled(page, account, button);
-        let headers = [("content-type", FORM), ("sec-fetch-site", "same-origin")];
-        self.send(Method::POST, &path, &headers, &body).await
+        self.send(Method::POST, &path, &FORM_HEADERS, &body).await
     }
 
     /// Signs in as `account` and accepts every permission.
@@ -91,6 +93,14 @@ impl Browser {
             next
         }
     }
+}
+
+/// The name and the value of the cookie that `answer` sets, as a browser sends
+/// them back.
+pub(crate) fn new_cookie(answer: &Answer) -> Option<&str> {
+    let set = answer.header("set-cookie")?;
+    let (pair, _) = set.split_once(';').expect("the cookie has attributes");
+    Some(pair)
 }
 
 /// The action and the body of the form on `page`.

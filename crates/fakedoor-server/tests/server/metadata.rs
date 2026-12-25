@@ -257,10 +257,7 @@ async fn only_a_host_other_than_localhost_makes_browsers_keep_to_https() {
         ("https://entra.test:8443", always),
         ("https://notlocalhost:8443", always),
     ] {
-        let config = Config::default()
-            .with_seed(seed().to_string().into_bytes())
-            .with_base_url(base_url.parse().expect("the URL is valid"));
-        let server = TestServer::start(config).await;
+        let server = TestServer::seeded_at(&seed(), base_url).await;
         let path = format!("/{TENANT}/discovery/v2.0/keys");
         let answer = server.client.get(&path).await;
         let header = answer.header("strict-transport-security");

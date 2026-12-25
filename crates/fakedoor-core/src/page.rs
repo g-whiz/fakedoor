@@ -1,7 +1,8 @@
-//! What the pages of the sign-in show, without their markup.
+//! What the start page, the pages of the sign-in, the page that ends a logout,
+//! and the error page show, without their markup.
 //!
-//! A page sends the fields `request`, `session`, `user`, and `action` to the
-//! login endpoint of its tenant.
+//! Only the login page and the consent page send the fields `request`,
+//! `session`, `user`, and `action`, to the login endpoint of their tenant.
 
 use std::fmt;
 
@@ -133,6 +134,14 @@ impl fmt::Debug for FormPost {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str("FormPost(..)")
     }
+}
+
+/// The page at the base URL, which tells a person what answers there.
+#[derive(Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct StartPage {
+    /// The public address of the emulator.
+    pub base_url: String,
 }
 
 /// The page that ends a logout.

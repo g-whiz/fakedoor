@@ -69,6 +69,7 @@ pub use id::Guid;
 pub use operation::Operation;
 pub use page::{
     Account, Action, ConsentPage, ErrorPage, FormPost, LoginPage, Permission, SignedOutPage,
+    StartPage,
 };
 pub use provisioning::{
     NoRequestOutstanding, PlannedRequest, ProvisioningRun, Step, TargetOutcome, TransportFailure,

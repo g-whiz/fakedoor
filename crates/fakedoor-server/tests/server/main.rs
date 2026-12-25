@@ -24,6 +24,8 @@ mod fault;
 #[cfg(test)]
 mod groups;
 #[cfg(test)]
+mod isolation;
+#[cfg(test)]
 mod logout;
 #[cfg(test)]
 mod metadata;
@@ -53,6 +55,8 @@ mod scim_target;
 mod signing_keys;
 #[cfg(test)]
 mod start;
+#[cfg(test)]
+mod start_page;
 #[cfg(test)]
 mod support;
 #[cfg(test)]

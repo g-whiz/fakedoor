@@ -27,9 +27,7 @@ async fn renewed(server: &TestServer, token: &str, changes: &[(&str, &str)]) -> 
 }
 
 pub(crate) fn refresh_token(answer: &Answer) -> String {
-    let body = answer.json();
-    let token = body["refresh_token"].as_str();
-    token.expect("there is a refresh token").to_owned()
+    answer.text_field("refresh_token")
 }
 
 /// Signs Ada in and returns a refresh token.
