@@ -28,6 +28,13 @@ lists for it. Every constant with an error has to be in the list that
 the code searches, JSON_ERRORS or ELSEWHERE. A row
 whose HTTP cell is not a number, or whose error cell starts with the word
 page, belongs to the errors that the code records without a status.
+Each code in the code also has to be in a test under
+crates/fakedoor-server/tests/, as a number of its own or as in
+AADSTS100. The number in a fault, as in "aadsts": 100, does not count,
+because it is an input, and neither does a number in
+crates/fakedoor-server/tests/server/error_table.rs, which holds what the
+tests expect of a code and tests nothing. The checker cannot see what a
+test does with the number.
 Prints one line per finding. Exits 1 if there are findings, and 2 if a
 file cannot be read or holds an entry that the checker does not
 understand."""
@@ -50,6 +57,10 @@ NAMES_IN_CODE = {
     "tenantId": "tenant",
     "tid": "tenant",
 }
+TESTS = "crates/fakedoor-server/tests/"
+EXPECTATIONS = f"{TESTS}server/error_table.rs"
+FAULT = re.compile(r'"aadsts": [0-9_]+')
+NUMBER = re.compile(r"(?<![\w.])(?:AADSTS)?([0-9][0-9_]*)(?![\w.])")
 NAMES_OF_ONE_CODE = {(50079, "identifier"): "resource", (500011, "name"): "requested"}
 
 
@@ -148,22 +159,33 @@ def compare(entries, fixed, rows):
     return findings
 
 
+def tested_numbers(texts):
+    """The whole numbers in the tests, without those of a fault."""
+    without_faults = (FAULT.sub("", rust_lexer.without_comments(text)) for text in texts)
+    return {int(number.replace("_", "")) for text in without_faults for number in NUMBER.findall(text)}
+
+
+def list_files(*patterns):
+    listing = rust_lexer.git("ls-files", "-z", "--cached", "--others", "--exclude-standard", "--full-name", "--", *patterns)
+    return sorted({name for name in listing.split("\0") if name})
+
+
 def main(argv):
     if argv:
         print(USAGE, file=sys.stdout if argv[0] in ("-h", "--help") else sys.stderr)
         return 0 if argv[0] in ("-h", "--help") else 2
     try:
         root = Path(rust_lexer.git("rev-parse", "--show-toplevel").rstrip("\n"))
-        listing = rust_lexer.git(
-            "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--full-name", "--", ":(top)docs/*.md"
-        )
-        names = sorted({name for name in listing.split("\0") if name and (root / name).is_file()})
+        names = [name for name in list_files(":(top)docs/*.md") if (root / name).is_file()]
         fixed, rows = document_entries([(name, rust_lexer.read_source(root / name)) for name in names])
         source = rust_lexer.read_source(root / CATALOGUE)
         check_lists(rust_lexer.without_comments(source))
         entries = code_entries(source)
         if not rows or not entries:
             raise CatalogueError("no error table under docs/, or no error in the code")
+        names = [name for name in list_files(f":(top){TESTS}*.rs") if name != EXPECTATIONS]
+        tests = [root / name for name in names if (root / name).is_file()]
+        tested = tested_numbers([rust_lexer.read_source(path) for path in tests])
     except OSError as error:
         rust_lexer.emit(f"{NAME}: cannot read {Path(error.filename).name}: {rust_lexer.os_error(error)}", sys.stderr)
         return 2
@@ -171,6 +193,7 @@ def main(argv):
         rust_lexer.emit(f"{NAME}: {error}", sys.stderr)
         return 2
     findings = compare(entries, fixed, rows)
+    findings += [f"{CATALOGUE}: {code} is in no test under {TESTS}" for code in sorted({e[0] for e in entries} - tested)]
     for finding in findings:
         rust_lexer.emit(finding)
     return 1 if findings else 0

@@ -8,7 +8,7 @@ use std::time::Duration;
 use tokio::sync::{mpsc, oneshot};
 use tokio::time::timeout;
 
-const PENDING_LINES: usize = 1024;
+pub(crate) const PENDING_LINES: usize = 1024;
 /// The time that the last lines get when the server stops.
 const FINISH_LIMIT: Duration = Duration::from_secs(1);
 

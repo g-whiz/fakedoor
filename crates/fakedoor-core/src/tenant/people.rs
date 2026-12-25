@@ -501,7 +501,7 @@ impl Tenant {
 mod tests {
     use serde_json::json;
 
-    use super::{MOST_MEMBERSHIPS, Tenant};
+    use super::Tenant;
     use crate::control::ControlErrorCode;
     use crate::emulator::Limits;
     use crate::entropy::Entropy;
@@ -532,11 +532,14 @@ mod tests {
         tenant.delete_group(group).expect("the group exists");
         assert_eq!(tenant.membership_count, 0);
 
-        tenant.membership_count = MOST_MEMBERSHIPS;
+        tenant.membership_count = 100_000;
+        let member = MemberSpec { id: ben.0 };
         let error = tenant
-            .add_member(other, &MemberSpec { id: ben.0 })
+            .add_member(other, &member)
             .err()
             .expect("the limit is reached");
         assert_eq!(error.code(), ControlErrorCode::LimitExceeded);
+        tenant.membership_count -= 1;
+        tenant.add_member(other, &member).expect("there is room");
     }
 }

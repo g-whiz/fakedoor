@@ -27,7 +27,10 @@ GRANTS = {
     ("api-a", "api-b"): "read",
     ("api-b", "api-c"): "read",
     ("api-c", "api-a"): "read",
+    ("api-a", "api-a"): "read",
 }
+# A setup of an earlier version is complete without these.
+LATER_GRANTS = {("api-a", "api-a")}
 ASSIGNMENT = ("web", "api-a")
 DELETION = ("deleting", "deleted", "purging")
 LINK_ID = re.compile(r"[A-Za-z0-9_-]{8,200}")
@@ -261,7 +264,8 @@ def _check(data):
         _require(_is_guid(user["id"]) and isinstance(user["principal"], str) and isinstance(user["password"], str), "user")
     if data["complete"]:
         _require(set(data["apps"]) == set(APPS) and len(data["users"]) == len(USERS), "an application or a user is missing")
-        _require(all(e["id"] for e in data["objects"]) and set(keys) == _every_object(), "an object is missing")
+        missing = _every_object() - set(keys) - {("grant", None, *ends) for ends in LATER_GRANTS}
+        _require(all(e["id"] for e in data["objects"]) and not missing, "an object is missing")
         certificate = x509.load_pem_x509_certificate(data["certificate"]["pem"].encode())
         key = serialization.load_pem_private_key(data["certificate"]["key"].encode(), None)
         _require(certificate.public_key() == key.public_key(), "certificate")

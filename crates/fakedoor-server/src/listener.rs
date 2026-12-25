@@ -13,7 +13,7 @@ use tokio_rustls::server::TlsStream;
 
 use crate::process_log::ProcessLog;
 
-const HANDSHAKES_AT_ONCE: usize = 1024;
+pub(crate) const HANDSHAKES_AT_ONCE: usize = 1024;
 /// The pause after a failure that is not the fault of one connection, such as
 /// too many open files.
 const PAUSE_AFTER_ERROR: Duration = Duration::from_millis(100);
@@ -26,6 +26,7 @@ pub(crate) struct TlsListener {
     tcp: TcpListener,
     acceptor: TlsAcceptor,
     handshakes: JoinSet<Handshake>,
+    most_handshakes: usize,
     handshake_timeout: Duration,
     log: ProcessLog,
     /// Whether the last connection could not be accepted.
@@ -45,6 +46,7 @@ impl TlsListener {
             tcp,
             acceptor,
             handshakes: JoinSet::new(),
+            most_handshakes: HANDSHAKES_AT_ONCE,
             handshake_timeout,
             log,
             is_failing: false,
@@ -61,7 +63,7 @@ impl TlsListener {
                         return connection;
                     }
                 }
-                accepted = self.tcp.accept(), if self.handshakes.len() < HANDSHAKES_AT_ONCE => {
+                accepted = self.tcp.accept(), if self.handshakes.len() < self.most_handshakes => {
                     self.on_tcp(accepted).await;
                 }
             }
@@ -145,6 +147,29 @@ mod tests {
             .await
             .expect("the server closes the connection");
         assert_eq!(client.try_read(&mut [0]).ok(), Some(0));
+    }
+
+    #[tokio::test]
+    async fn handshake_beyond_the_limit_waits_until_another_one_ends() {
+        let (mut listener, _lines) = listener(Duration::from_hours(1)).await;
+        listener.most_handshakes = 1;
+        let address = listener.tcp.local_addr().expect("the socket is bound");
+        let silent = TcpStream::connect(address).await.expect("it listens");
+        let next = TcpStream::connect(address).await.expect("it listens");
+        next.writable().await.expect("the socket is open");
+        next.try_write(b"no TLS").expect("the socket is open");
+        let mut refused = async |limit| {
+            let answer = async {
+                tokio::select! {
+                    _ = listener.accept() => panic!("no handshake completes"),
+                    answer = next.readable() => answer.expect("the socket is open"),
+                }
+            };
+            timeout(limit, answer).await.is_ok()
+        };
+        assert!(!refused(Duration::from_millis(50)).await);
+        drop(silent);
+        assert!(refused(Duration::from_secs(10)).await);
     }
 
     #[tokio::test(start_paused = true)]

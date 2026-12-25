@@ -11,3 +11,6 @@ docs/errors.md:17: 106 has status None here and 400 in the code
 docs/errors.md:18: 107 is not in crates/fakedoor-core/src/catalogue.rs
 docs/errors.md:19: 100 is documented twice
 crates/fakedoor-core/src/catalogue.rs: 108 is in no error table
+crates/fakedoor-core/src/catalogue.rs: 102 is in no test under crates/fakedoor-server/tests/
+crates/fakedoor-core/src/catalogue.rs: 103 is in no test under crates/fakedoor-server/tests/
+crates/fakedoor-core/src/catalogue.rs: 104 is in no test under crates/fakedoor-server/tests/

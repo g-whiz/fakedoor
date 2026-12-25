@@ -4,6 +4,7 @@ use hyper::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::browser::{Browser, Changes, code, parameter};
+use crate::error_table;
 use crate::support::{
     API, Answer, CLIENT, FORM, REDIRECT, SECRET, TENANT, TestServer, encode_form, seed,
 };
@@ -83,10 +84,40 @@ pub(crate) fn claims(answer: &Answer, token: &str) -> Value {
     claims
 }
 
+/// The time of an error as its message writes it.
+pub(crate) fn current_time(answer: &Answer) -> String {
+    let timestamp = answer.json()["timestamp"].to_string();
+    timestamp.trim_matches('"').replace(' ', "T")
+}
+
+/// Checks the status and the body of an error in JSON, except for the field
+/// `claims`, which only a fault can add.
+#[track_caller]
 pub(crate) fn assert_refused(answer: &Answer, error: &str, code: u32) {
-    let body = answer.json();
-    assert_eq!(body["error"], error, "{code}: {body}");
-    assert_eq!(body["error_codes"], json!([code]), "{body}");
+    let status = error_table::status(error, code);
+    assert_eq!(answer.status.as_u16(), status, "{code}: {}", answer.text);
+    let mut expected = json!({"error": error, "error_codes": [code]});
+    if let Some(suberror) = error_table::suberror(code) {
+        expected["suberror"] = json!(suberror);
+    }
+    if let Some(uri) = error_table::error_uri(code) {
+        expected["error_uri"] = json!(uri);
+    }
+    let mut body = answer.json();
+    let fields = body.as_object_mut().expect("the error is an object");
+    fields.remove("claims");
+    let mut text = |name| {
+        fields
+            .remove(name)
+            .and_then(|value| value.as_str().map(str::to_owned))
+    };
+    let description = text("error_description").expect("there is a description");
+    let start = format!("AADSTS{code}: ");
+    assert!(description.starts_with(&start), "{description}");
+    for name in ["timestamp", "trace_id", "correlation_id"] {
+        assert!(text(name).is_some(), "{name}: {}", answer.text);
+    }
+    assert_eq!(body, expected);
 }
 
 #[tokio::test]
@@ -243,8 +274,6 @@ async fn code_works_once_and_only_a_success_uses_it_up() {
     for (changes, error, number) in cases {
         let answer = redeem(&server, &text, changes).await;
         assert_refused(&answer, error, number);
-        let suberror = (number == 65001).then_some("consent_required");
-        assert_eq!(answer.json()["suberror"].as_str(), suberror, "{number}");
     }
     let answer = redeem(&server, &text, &[verifier]).await;
     assert_eq!(answer.status, StatusCode::OK, "{}", answer.text);
@@ -371,6 +400,8 @@ async fn page_of_another_origin_cannot_redeem_a_code() {
         .send(Method::POST, &path, &headers, &body)
         .await;
     assert_refused(&answer, "invalid_request", 9_002_326);
+    let origin = "Request origin: 'https://app.example'.";
+    assert!(answer.text.contains(origin), "{}", answer.text);
 }
 
 #[tokio::test]
@@ -571,4 +602,61 @@ async fn token_carries_every_granted_scope_of_its_resource() {
         answer.json()["scope"],
         "api://orders/read api://orders/write api://orders/.default"
     );
+}
+
+#[tokio::test]
+async fn client_gets_a_token_for_itself_by_its_client_id_once_it_has_a_grant() {
+    let scope = "b0000000-0000-4000-8000-000000000001";
+    let mut seed = seed_with_public_client();
+    let client = &mut seed["tenants"][0]["applications"][0];
+    client["identifierUris"] = json!(["api://web"]);
+    let api =
+        json!({"oauth2PermissionScopes": [{"id": scope, "value": "act"}, {"value": "extra"}]});
+    client["api"] = api;
+    let server = TestServer::seeded(&seed).await;
+    let own = format!("{CLIENT}/.default");
+    let mut browser = Browser::new(&server);
+    let code_for_api = code(&browser.sign_in(&[], "Ada").await);
+    let by_id = [("scope", own.as_str())];
+    let answer = redeem(&server, &code_for_api, &by_id).await;
+    assert_refused(&answer, "invalid_grant", 65001);
+    let by_uri = [("scope", "api://web/.default")];
+    let answer = redeem(&server, &code_for_api, &by_uri).await;
+    assert_refused(&answer, "invalid_request", 90009);
+
+    let path = format!("/applications/{CLIENT}");
+    let trust = async |applications: Value| {
+        let change = json!({"api": {"preAuthorizedApplications": applications}});
+        server.client.change(Method::PATCH, &path, &change).await;
+    };
+    trust(json!([{"appId": CLIENT, "delegatedPermissionIds": [scope]}])).await;
+    let answer = redeem(&server, &code_for_api, &by_id).await;
+    assert_eq!(answer.json()["scope"], format!("{CLIENT}/act {own}"));
+    assert_eq!(claims(&answer, "access_token")["scp"], "act");
+    trust(json!([])).await;
+    let unregistered = browser.open(&by_id).await;
+    let text = "for a resource without a grant and without an entry in requiredResourceAccess";
+    assert!(unregistered.text.contains(text), "{}", unregistered.text);
+
+    let access = json!({"requiredResourceAccess": [
+        {"resourceAppId": CLIENT, "resourceAccess": [{"id": scope, "type": "Scope"}]}]});
+    server.client.change(Method::PATCH, &path, &access).await;
+    let with_refresh = format!("{own} offline_access");
+    let consent = browser.open(&[("scope", &with_refresh)]).await;
+    assert_eq!(consent.text.matches("<li>").count(), 2, "{}", consent.text);
+    let text = code(&browser.submit(&consent, None, "accept").await);
+    let first = redeem(&server, &text, &[]).await;
+    let body = first.json();
+    let token = body["refresh_token"].as_str().expect("there is a token");
+    let grant = [("grant_type", "refresh_token"), ("refresh_token", token)];
+    let renewed = exchange(&server, &grant, &by_id).await;
+    for answer in [&first, &renewed] {
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.text);
+        assert_eq!(answer.json()["scope"], format!("{CLIENT}/act {own}"));
+        let claims = claims(answer, "access_token");
+        assert_eq!([&claims["aud"], &claims["appid"]], [CLIENT, CLIENT]);
+        assert_eq!(claims["scp"], "act");
+    }
+    let answer = exchange(&server, &grant, &by_uri).await;
+    assert_refused(&answer, "invalid_request", 90009);
 }

@@ -218,6 +218,22 @@ def subject(context: Context):
     }
 
 
+def token_for_itself(fact, request):
+    """What a client gets for its own client ID. A refusal is an answer, and its token is then absent."""
+    names = [fact, *(f"{fact}, {part}" for part in ("tokens in the response", "aud of the token", "scp of the token"))]
+    reply = attempt(request)
+    if isinstance(reply, Missing):
+        return dict.fromkeys(names, reply)
+    kinds = [name for name in ("access_token", "refresh_token", "id_token") if name in reply.body]
+    token = reply.body.get("access_token") or reply.body.get("id_token")
+    found = attempt(claims, token) if token else {}
+    if isinstance(found, Missing):
+        audience = scope = found
+    else:
+        audience, scope = term("audience", found.get("aud")), scopes(found.get("scp"))
+    return dict(zip(names, [reply.outcome, terms("field name", kinds), audience, scope], strict=True))
+
+
 @behaviour(
     CHECKS,
     "refresh",
@@ -242,6 +258,9 @@ def subject(context: Context):
         "email without a grant": ["api://{api-a}/list", "api://{api-a}/read"],
         "resource scope without a grant": "400 invalid_grant/consent_required 65001",
         ".default of the client itself": RECORD_ONLY,
+        ".default of the client itself, tokens in the response": RECORD_ONLY,
+        ".default of the client itself, aud of the token": RECORD_ONLY,
+        ".default of the client itself, scp of the token": RECORD_ONLY,
         "sid is the one of the first token": True,
     },
 )
@@ -271,7 +290,7 @@ def refresh_grant(context: Context):
         "scope of Microsoft Graph in its full form": attempt(scope, f"https://graph.microsoft.com/User.Read {OIDC}"),
         "email without a grant": attempt(scope, f"{read} {OIDC} email"),
         "resource scope without a grant": attempt(outcome, context.scope("api-a", "write")),
-        ".default of the client itself": attempt(outcome, f"{web}/.default"),
+        **token_for_itself(".default of the client itself", lambda: refresh(context, f"{web}/.default")),
         "sid is the one of the first token": attempt(lambda: same(claims(original.token()), claims(reply.token()), "sid")),
     }
 
@@ -412,6 +431,10 @@ def on_behalf_of_chain(context: Context):
         ".default": "token",
         ".default of the own Application ID URI": "400 invalid_request 90009",
         ".default of the own client ID": RECORD_ONLY,
+        ".default of the own client ID, tokens in the response": RECORD_ONLY,
+        ".default of the own client ID, aud of the token": RECORD_ONLY,
+        ".default of the own client ID, scp of the token": RECORD_ONLY,
+        "the setup has a grant of the API for itself": RECORD_ONLY,
         "assertion for another API": "400 invalid_grant 500131",
         "ID token as the assertion": "400 invalid_request 240002",
     },
@@ -435,7 +458,8 @@ def on_behalf_of_scopes(context: Context):
         "resource scope without a grant": attempt(outcome, "api-a", token, context.scope("api-b", "write")),
         ".default": attempt(outcome, "api-a", token, context.scope("api-b", ".default")),
         ".default of the own Application ID URI": attempt(outcome, "api-a", token, context.scope("api-a", ".default")),
-        ".default of the own client ID": attempt(outcome, "api-a", token, own),
+        **token_for_itself(".default of the own client ID", lambda: context.on_behalf_of("api-a", token, own)),
+        "the setup has a grant of the API for itself": ("api-a", "api-a") in context.grants,
         "assertion for another API": attempt(outcome, "api-b", token, context.scope("api-c", "read")),
         "ID token as the assertion": attempt(lambda: outcome("api-a", signed_in.token("id_token"), read)),
     }

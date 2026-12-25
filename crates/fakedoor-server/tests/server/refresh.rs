@@ -377,7 +377,6 @@ async fn refresh_needs_the_assignment_that_the_client_requires_and_a_code_does_n
     client.change(Method::PATCH, &path, &required).await;
     let answer = refresh(&server, &token, &[]).await;
     assert_refused(&answer, "interaction_required", 50105);
-    assert_eq!(answer.status, StatusCode::BAD_REQUEST);
     let answer = redeem(&server, &outstanding, &[]).await;
     assert_eq!(answer.status, StatusCode::OK, "{}", answer.text);
     let later = refresh_token(&answer);

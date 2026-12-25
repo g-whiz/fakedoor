@@ -116,10 +116,14 @@ class FakeEntra(Service):
     def _answer(self, form, client, scopes, limit):
         resource, _, name = scopes[0].rpartition("/")
         role = self.apps.get(resource.removeprefix("api://"), "graph")
-        if name == "write":
-            return self._refuse(400, "invalid_grant", 65001, suberror="consent_required")
-        if role == client and limit:
+        if role == client and resource.startswith("api://"):
             return self._refuse(400, "invalid_request", 90009)
+        if role == client and self.switches.get("own_client") == "id_token":
+            return response(200, {"token_type": "Bearer", "id_token": self._id_token(int(time.time()))})
+        if role == client and self.switches.get("own_client") == "90008":
+            return self._refuse(400, "invalid_grant", 90008)
+        if name == "write" or role == client:
+            return self._refuse(400, "invalid_grant", 65001, suberror="consent_required")
         granted = {"api-a": ["read", "list"] if client == "web" else ["read"]}.get(role, ["read"])
         echoed = ["User.Read", "openid", "profile"] if role == "graph" else [f"{resource}/{scope}" for scope in granted]
         now = int(time.time())

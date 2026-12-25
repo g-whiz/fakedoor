@@ -1,0 +1,4 @@
+// 102 is not tested.
+const FAULT: &str = r#"{"aadsts": 103}"#;
+const REFUSED: [u32; 6] = [100, 101, 105, 106, 108, 109];
+const OTHERS: [&str; 3] = ["x104", "104.5", "1040"];

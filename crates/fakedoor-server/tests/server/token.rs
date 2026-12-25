@@ -6,6 +6,7 @@ use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
 use serde_json::{Value, json};
 
 use crate::browser::{Browser, parameter};
+use crate::code::assert_refused;
 use crate::support::{API, Answer, CLIENT, Client, FORM, SECRET, TENANT, TestServer, seed};
 
 const GUID_LENGTH: usize = 36;
@@ -257,10 +258,8 @@ async fn roles_lists_the_assigned_app_roles_and_nothing_else() {
     let server = TestServer::seeded(&seed).await;
 
     let refused = server.client.token(TENANT, &grant("api://orders")).await;
-    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    assert_refused(&refused, "invalid_client", 501_051);
     let error = refused.json();
-    assert_eq!(error["error"], "invalid_client");
-    assert_eq!(error["error_codes"], json!([501_051]));
     let text = error["error_description"]
         .as_str()
         .expect("there is a text");
@@ -364,99 +363,84 @@ async fn each_fault_gives_its_own_code_and_the_first_check_wins() {
     let id = format!("client_id={CLIENT}");
     let secret = format!("client_secret={SECRET}");
     let scope = "scope=api://orders/.default";
-    for (body, status, error, code) in [
-        ("grant_type=%zz".to_owned(), 400, "invalid_grant", 9_002_313),
-        (format!("{cc}&{cc}"), 400, "invalid_grant", 9_002_313),
-        (id.clone(), 400, "invalid_request", 900_144),
+    for (body, error, code) in [
+        ("grant_type=%zz".to_owned(), "invalid_grant", 9_002_313),
+        (format!("{cc}&{cc}"), "invalid_grant", 9_002_313),
+        (id.clone(), "invalid_request", 900_144),
         (
             "grant_type=nonsense".to_owned(),
-            400,
             "unsupported_grant_type",
             70003,
         ),
-        (cc.to_owned(), 400, "invalid_request", 900_144),
+        (cc.to_owned(), "invalid_request", 900_144),
         (
             format!("{cc}&client_id=unknown"),
-            401,
             "invalid_client",
             7_000_216,
         ),
         (
             format!("{cc}&{id}&client_secret=&{scope}"),
-            401,
             "invalid_client",
             7_000_216,
         ),
         (
             format!("{cc}&client_id=unknown&client_secret=wrong"),
-            400,
             "invalid_request",
             90014,
         ),
         (
             format!("{cc}&client_id=unknown&{secret}&{scope}"),
-            400,
             "unauthorized_client",
             700_016,
         ),
         (
             format!("{cc}&client_id={NO_PRINCIPAL}&{secret}&{scope}"),
-            400,
             "unauthorized_client",
             7_000_229,
         ),
         (
             format!("{cc}&{id}&client_secret=wrong&{scope}&resource=x"),
-            400,
             "invalid_request",
             901_002,
         ),
         (
             format!("{cc}&client_id={NO_KEYS}&{secret}&{scope}"),
-            401,
             "invalid_client",
             700_026,
         ),
         (
             format!("{cc}&{id}&client_secret=wrong&scope=bad"),
-            401,
             "invalid_client",
             7_000_215,
         ),
         (
             format!("{cc}&{id}&{secret}&{scope}&claims=nonsense"),
-            400,
             "invalid_grant",
             9_002_313,
         ),
         (
             format!("{cc}&{id}&{secret}&scope=api://orders/read"),
-            400,
             "invalid_scope",
             1_002_012,
         ),
         (
             format!("{cc}&{id}&{secret}&{scope}+api://orders/read"),
-            400,
             "invalid_scope",
             70011,
         ),
         (
             format!("{cc}&{id}&{secret}&scope=api://other/.default"),
-            400,
             "invalid_resource",
             500_011,
         ),
     ] {
         let answer = server.client.token(TENANT, &body).await;
-        assert_eq!(answer.status.as_u16(), status, "{body}: {}", answer.text);
-        let found = answer.json();
-        assert_eq!(found["error"], error, "{body}");
-        assert_eq!(found["error_codes"], json!([code]), "{body}");
+        assert_eq!(answer.json()["error_codes"], json!([code]), "{body}");
+        assert_refused(&answer, error, code);
         assert!(!answer.text.contains(SECRET), "{body}: {}", answer.text);
     }
     let unknown = server.client.token("beta.test", "grant_type=%zz").await;
-    assert_eq!(unknown.json()["error_codes"], json!([90002]));
+    assert_refused(&unknown, "invalid_tenant", 90002);
 }
 
 #[tokio::test]
@@ -588,9 +572,10 @@ async fn emulated_clock_moves_token_times_error_times_and_secret_expiry() {
         .control(Method::POST, &advance, &json!({"seconds": 80 * year}))
         .await;
     let expired = server.client.token(TENANT, &grant("api://orders")).await;
-    assert_eq!(expired.status, StatusCode::UNAUTHORIZED);
+    assert_refused(&expired, "invalid_client", 7_000_222);
+    let client = format!("secret keys for app '{CLIENT}' are expired.");
+    assert!(expired.text.contains(&client), "{}", expired.text);
     let error = expired.json();
-    assert_eq!(error["error_codes"], json!([7_000_222]));
     let timestamp = error["timestamp"].as_str().expect("there is a time");
     assert!(timestamp > "2099-01-01 00:00:00Z", "{timestamp}");
 }

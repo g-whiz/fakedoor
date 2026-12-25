@@ -1,0 +1,2 @@
+const REFUSED: [(u32, u16); 3] = [(100, 400), (200_000, 401), (300, 400)];
+const ELSEWHERE: &str = r#"{"error_description":"AADSTS500: Post only."}"#;

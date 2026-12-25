@@ -113,7 +113,7 @@ check-doc-references *paths:
 check-doc-references-self-test:
     @python3 -I scripts/self-test-checker check-doc-references
 
-# Check that the errors in the code have the codes, names, statuses, and messages of the error tables in the project documents
+# Check that the errors in the code are those of the error tables in the project documents, and that a test has the code of each
 [group('checks')]
 [no-exit-message]
 check-error-catalogue:

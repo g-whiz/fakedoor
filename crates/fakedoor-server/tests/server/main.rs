@@ -16,6 +16,10 @@ mod control;
 #[cfg(test)]
 mod directory;
 #[cfg(test)]
+mod error_table;
+#[cfg(test)]
+mod errors;
+#[cfg(test)]
 mod fault;
 #[cfg(test)]
 mod groups;

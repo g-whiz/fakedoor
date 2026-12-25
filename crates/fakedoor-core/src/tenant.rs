@@ -1022,7 +1022,7 @@ pub(crate) struct CreatedTenantView<'a> {
 mod tests {
     use serde_json::json;
 
-    use super::{MOST_RETURNED_CLAIMS, Tenant, TenantSpec};
+    use super::{Tenant, TenantSpec};
     use crate::emulator::Limits;
     use crate::entropy::Entropy;
 
@@ -1031,14 +1031,14 @@ mod tests {
         let entropy = Entropy::from([7; 32]);
         let mut tenant = Tenant::from_spec(TenantSpec::default(), &entropy, Limits::default())
             .expect("an empty tenant is valid");
-        for number in 0..=MOST_RETURNED_CLAIMS {
+        for number in 0..=100 {
             tenant.remember_claims(json!(number));
         }
-        for _ in 0..=MOST_RETURNED_CLAIMS {
-            tenant.remember_claims(json!(MOST_RETURNED_CLAIMS));
+        for _ in 0..=100 {
+            tenant.remember_claims(json!(100));
         }
         assert!(!tenant.has_returned(&json!(0)));
-        for kept in [1, MOST_RETURNED_CLAIMS] {
+        for kept in [1, 100] {
             assert!(tenant.has_returned(&json!(kept)), "{kept}");
         }
     }

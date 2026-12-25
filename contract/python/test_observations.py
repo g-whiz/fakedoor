@@ -30,8 +30,12 @@ WHOLLY_TO_COME = {
 }
 PARTLY_TO_COME = {
     "app": set(),
-    "user": {("refresh", ".default of the client itself"), ("on-behalf-of-scopes", ".default of the own client ID")},
+    "user": set(),
 }
+
+
+OWN_CLIENT = [("refresh", ".default of the client itself"), ("on-behalf-of-scopes", ".default of the own client ID")]
+PARTS_OF_ITS_TOKEN = (", tokens in the response", ", aud of the token", ", scp of the token")
 
 
 @pytest.fixture
@@ -44,6 +48,7 @@ def state():
         "run": "0a1b2c3d",
         "tenant": {"id": str(uuid.uuid4()), "name": "Bakery", "domains": ["bakery.example"]},
         "apps": apps,
+        "objects": [],
         "users": [
             {"id": str(uuid.uuid4()), "principal": f"{name}@bakery.example", "password": f"Aa1!{uuid.uuid4().hex}"}
             for name in ("user-1", "user-2")
@@ -83,6 +88,10 @@ def test_emulator_does_what_the_expectations_say(emulator, tmp_path, phase):
     assert {fact for fact in missing if fact[0] not in wholly} == PARTLY_TO_COME[phase]
     assert {name for name, _ in missing} >= wholly
     assert not {name for name, _ in verdicts(report, "confirmed", "recorded", "differs")} & wholly
+    if phase == "user":
+        recorded = verdicts(report, "recorded")
+        found = [[recorded[check, f"{fact}{part}"]["observed"] for part in PARTS_OF_ITS_TOKEN] for check, fact in OWN_CLIENT]
+        assert found == [[[], "absent", "absent"], [["access_token"], "{api-a}", ["read"]]]
     assert not [line for line in report.lines if line["behaviour"] == "error-text" and WITHHELD == line["observed"]["message"]]
 
 
@@ -98,6 +107,21 @@ def test_every_check_of_a_user_can_be_confirmed_against_a_complete_service(fake_
 def test_other_answer_to_an_open_question_is_reported(fake_report, switch, fact, observed):
     line = verdicts(fake_report(**{switch: True}), "differs")["on-behalf-of-token", fact]
     assert line["observed"] == observed
+
+
+@pytest.mark.parametrize(
+    ("answer", "outcome", "tokens", "audience"),
+    [
+        ("90008", "400 invalid_grant 90008", [], "absent"),
+        ("id_token", "200 without an OAuth error", ["id_token"], "{web}"),
+    ],
+)
+def test_answer_to_a_client_that_asks_for_itself_is_recorded(fake_report, answer, outcome, tokens, audience):
+    lines = verdicts(fake_report(own_client=answer), "recorded")
+    for check, fact in OWN_CLIENT:
+        parts = [lines[check, f"{fact}{part}"]["observed"] for part in ("", *PARTS_OF_ITS_TOKEN)]
+        assert parts == [outcome, tokens, audience, "absent"]
+    assert (("error-text", "90008") in lines) == (answer == "90008")
 
 
 CAN_BE_CHANCE = "which can be chance"

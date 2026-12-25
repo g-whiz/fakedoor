@@ -324,6 +324,18 @@ def test_unfinished_setup_is_for_the_teardown_only(graph, state):
         State.load(state.path).require_usable()
 
 
+@pytest.mark.parametrize(("client", "resource", "is_usable"), [("api-a", "api-a", True), ("api-a", "api-b", False)])
+def test_setup_of_an_earlier_version_lacks_only_the_grant_that_came_later(graph, state, client, resource, is_usable):
+    set_up(graph, state, quiet)
+    state.data["objects"].remove(recorded(state, "grant", client=client, resource=resource))
+    state.save()
+    if is_usable:
+        State.load(state.path).require_usable()
+    else:
+        with pytest.raises(Refused, match="an object is missing"):
+            State.load(state.path)
+
+
 def test_expired_setup_is_refused(graph, state, clock):
     set_up(graph, state, quiet)
     state.require_usable()

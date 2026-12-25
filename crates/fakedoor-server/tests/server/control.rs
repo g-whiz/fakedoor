@@ -477,6 +477,18 @@ async fn limits_on_tenants_objects_and_bodies_are_errors() {
             assert_eq!(answer.json()["error"]["code"], code);
         }
     }
+    let created = get(&server.client, &applications).await;
+    let id = created["value"][0]["appId"].as_str().expect("an ID");
+    let tenant = format!("/tenants/{TENANT}");
+    for (deleted, collection) in [
+        (format!("{applications}/{id}"), applications.as_str()),
+        (tenant, "/tenants"),
+    ] {
+        let client = &server.client;
+        client.control(Method::DELETE, &deleted, &Value::Null).await;
+        let answer = client.control(Method::POST, collection, &json!({})).await;
+        assert_eq!(answer.status, StatusCode::CREATED, "{}", answer.text);
+    }
 }
 
 #[tokio::test]

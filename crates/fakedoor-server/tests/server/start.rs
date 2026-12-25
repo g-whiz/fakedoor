@@ -16,6 +16,7 @@ use crate::support::{
     FORM, RawConnection, SECRET, SharedLog, TENANT, TestServer, read_to_the_end, seed,
     temporary_path,
 };
+use crate::token::grant;
 
 /// A certificate of X.509 version 1, which `rcgen` does not create.
 const VERSION_1: &str = "MIIBFDCBuwIUGxNCqhTUt9BW1LjL6BwB39SDQL8wCgYIKoZIzj0EAwIwDDEKMAgGA1UEAwwBYTAgFw0yNjEyMjUwMzQzNDdaGA8yMTI2MTIwMTAzNDM0N1owDDEKMAgGA1UEAwwBYTBZMBMGByqGSM49AgEGCCqGSM49AwEHA0IABONYj5rOnPSUCo2vcWRDIVRXKDWPxOd7YV2u6IdUaG/1BTA92YC94urg8Ina0UavpSkqD3c/zZmSDLhAJyQ6oUowCgYIKoZIzj0EAwIDSAAwRQIhAJdiF+PgD7mAwdRvyYYptcSUKs8yLb85VCj6mjhiHViqAiBFiX46tzVHeVUDuXIaW2Rx/V84ZBTJRXXCuCFnZA2YCA==";
@@ -289,6 +290,12 @@ fn invalid_seed_names_the_field_and_hides_the_secret() {
     let mut contradictory = seed();
     contradictory["tenants"][0]["servicePrincipals"][1]["appId"] =
         contradictory["tenants"][0]["servicePrincipals"][0]["appId"].clone();
+    let mut with_long_name = seed();
+    let name = format!("{}@alpha.test", "x".repeat(1014));
+    with_long_name["tenants"][0]["users"] = json!([{"userPrincipalName": name}]);
+    let mut with_many_slashes = seed();
+    with_many_slashes["tenants"][0]["applications"][1]["api"] =
+        json!({"oauth2PermissionScopes": [{"value": "/".repeat(16)}]});
     let mut without_blueprint = seed();
     without_blueprint["tenants"][0]["agentIdentities"] =
         json!([{"blueprintAppId": "99999999-9999-4999-8999-999999999999"}]);
@@ -308,6 +315,14 @@ fn invalid_seed_names_the_field_and_hides_the_secret() {
         (
             without_blueprint.to_string(),
             "tenants[0].agentIdentities[0].blueprintAppId: ",
+        ),
+        (
+            with_long_name.to_string(),
+            "tenants[0].users[0].userPrincipalName: expected at most 1024 bytes",
+        ),
+        (
+            with_many_slashes.to_string(),
+            "tenants[0].applications[1].api.oauth2PermissionScopes[0].value: expected at most 15 slashes",
         ),
         (format!("{{\"tenants\": {SECRET}"), "line 1"),
     ] {
@@ -463,6 +478,54 @@ async fn body_that_does_not_arrive_as_a_whole_is_refused_as_json() {
         assert!(response.starts_with(&expected), "{response}");
         assert!(response.contains("\r\nconnection: close\r\n"), "{response}");
         assert!(response.contains(error), "{response}");
+        let answer = server.client.token(TENANT, &grant("api://orders")).await;
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.text);
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn header_beyond_its_limit_is_refused_and_the_largest_one_is_served() {
+    const MOST_BYTES: usize = 417_792;
+    let server = TestServer::start(Config::default()).await;
+    let start = "GET /_fakedoor/v1/health HTTP/1.1\r\nHost: x\r\nConnection: close\r\n";
+    let fields = |count: usize| format!("{start}{}\r\n", "a: b\r\n".repeat(count - 2));
+    let unfinished = format!("{start}a: ");
+    let filled = |bytes: usize| format!("{unfinished}{}", "b".repeat(bytes - unfinished.len()));
+    for (request, status) in [
+        (fields(101), 431),
+        (fields(100), 200),
+        (filled(MOST_BYTES), 431),
+        (filled(MOST_BYTES - 5) + "\r\n\r\n", 200),
+    ] {
+        let answer = read_to_the_end(server.client.send_raw(request.as_bytes()));
+        let expected = format!("HTTP/1.1 {status} ");
+        assert!(answer.starts_with(&expected), "{status}: {answer}");
+        assert_eq!(answer.ends_with("\r\n\r\n"), status == 431, "{answer}");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn path_and_query_have_a_limit_and_only_the_control_api_explains_it() {
+    let server = TestServer::start(Config::default()).await;
+    let explained = "uriTooLong";
+    for (start, length, status, text) in [
+        ("/_fakedoor/v1/", 8192, 404, "notFound"),
+        ("/_fakedoor/v1/", 8193, 414, explained),
+        ("/_fakedoor/v1/health?", 8192, 200, "ok"),
+        ("/_fakedoor/v1/health?", 8193, 414, explained),
+        ("/_fakedoor/v1/", 65_534, 414, explained),
+        ("/_fakedoor/v1/", 65_535, 414, ""),
+        ("/", 8192, 404, ""),
+        ("/", 8193, 414, ""),
+    ] {
+        let target = format!("{start}{}", "a".repeat(length - start.len()));
+        let request = format!("GET {target} HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n");
+        let answer = read_to_the_end(server.client.send_raw(request.as_bytes()));
+        let expected = format!("HTTP/1.1 {status} ");
+        assert!(answer.starts_with(&expected), "{start} {length}: {answer}");
+        let (_, body) = answer.split_once("\r\n\r\n").expect("there is a head");
+        assert!(body.contains(text), "{start} {length}: {answer}");
+        assert_eq!(body.is_empty(), text.is_empty(), "{start} {length}: {body}");
     }
 }
 
@@ -531,6 +594,8 @@ async fn body_over_the_limit_gets_an_answer_whether_the_client_waits_or_not() {
             assert!(refused.contains("\r\nconnection: close\r\n"), "{refused}");
         }
     }
+    let answer = server.client.token(TENANT, &grant("api://orders")).await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.text);
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -498,7 +498,7 @@ One startup setting covers codes, sessions, and refresh tokens, each up to that 
 
 A code that is used or has expired counts too. It stays until newer codes displace it, so that a client still learns the reason.
 
-A limit response states that it comes from the emulator and carries no AADSTS code.
+A limit response states that it comes from the emulator and carries no AADSTS code. Two responses have no body. One is the 431 for a header, because the HTTP library sends it before the emulator sees the request. The other is the 414 for a path outside the control API, and from 65,535 bytes also for a path of the control API, because the library then sends it too.
 
 ## 14. Contract Tests
 
@@ -543,7 +543,7 @@ The setup creates these objects. Each application, service principal, and user h
 - A web client with a secret and a certificate
 - Three APIs with a secret, scopes, and an app role each, which call each other in a circle. The second one issues tokens of version 1.0.
 - One enabled and one disabled test user
-- Six grants and one app role assignment
+- Seven grants and one app role assignment. One grant is of the first API for itself. A setup from before this grant was added has six, and stays usable.
 
 Each command that names a tenant holds a lock on `contract/private/` until it ends. A second command that starts in this time changes nothing, says that another one is running, and exits with status 1.
 

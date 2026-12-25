@@ -762,5 +762,7 @@ mod tests {
         }
         let error = create(fault).expect_err("the limit is reached");
         assert_eq!(error.code(), ControlErrorCode::LimitExceeded);
+        emulator.clear_faults(TENANT).expect("the tenant exists");
+        create(fault).expect("there is room again");
     }
 }

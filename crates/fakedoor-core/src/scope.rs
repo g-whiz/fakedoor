@@ -187,19 +187,13 @@ impl ScopeRequest {
             return Err(invalid(text));
         }
         let is_default = name == DEFAULT;
-        if is_default && resource.app_id == client.app_id {
-            return Err(if client.has_identifier_uri(identifier) {
-                Aadsts::TokenForItself {
-                    client: client.app_id,
-                    client_name: client.display_name.clone(),
-                }
-                .into()
-            } else {
-                Failure::unmodelled(
-                    "invalid_request",
-                    "scope with the client ID of the client itself",
-                )
-            });
+        let is_own = resource.app_id == client.app_id;
+        if is_default && is_own && client.has_identifier_uri(identifier) {
+            return Err(Aadsts::TokenForItself {
+                client: client.app_id,
+                client_name: client.display_name.clone(),
+            }
+            .into());
         }
         if !is_default && resource.permission_scope(name).is_none() {
             return Err(if is_graph {

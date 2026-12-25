@@ -196,7 +196,28 @@ impl fmt::Debug for Config {
 
 #[cfg(test)]
 mod tests {
+    use std::time::Duration;
+
     use super::Config;
+    use crate::connection::SHUTDOWN_LIMIT;
+    use crate::listener::HANDSHAKES_AT_ONCE;
+    use crate::process_log::PENDING_LINES;
+    use crate::server::HANDSHAKE_TIMEOUT;
+
+    #[test]
+    fn limits_that_no_other_test_reaches_have_their_documented_numbers() {
+        let config = Config::default();
+        assert_eq!(config.control_body_bytes, 4 * 1024 * 1024);
+        let places = [config.connections.get(), HANDSHAKES_AT_ONCE, PENDING_LINES];
+        assert_eq!(places, [1024; 3]);
+        let times = [
+            HANDSHAKE_TIMEOUT,
+            config.idle_timeout,
+            config.body_timeout,
+            SHUTDOWN_LIMIT,
+        ];
+        assert_eq!(times, [10, 60, 30, 5].map(Duration::from_secs));
+    }
 
     #[test]
     fn debug_output_hides_the_seed() {

@@ -25,7 +25,7 @@ use tokio::time::{Sleep, sleep, timeout};
 use tokio_rustls::server::TlsStream;
 
 /// The time that open requests get to finish after the shutdown began.
-const SHUTDOWN_LIMIT: Duration = Duration::from_secs(5);
+pub(crate) const SHUTDOWN_LIMIT: Duration = Duration::from_secs(5);
 
 /// The open connections, which close when this value is dropped.
 pub(crate) struct Connections {

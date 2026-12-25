@@ -36,7 +36,7 @@ use crate::{control, protocol, tls};
 /// Each request log keeps paths, so their length needs a limit.
 const LONGEST_TARGET_BYTES: usize = 8 * 1024;
 
-const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+pub(crate) const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 const CONTROL_PATH: &str = "/_fakedoor/v1";
 

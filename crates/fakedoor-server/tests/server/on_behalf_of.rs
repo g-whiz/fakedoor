@@ -14,7 +14,7 @@ use crate::signing_keys::{rotate, with_state};
 use crate::support::{API, Answer, CLIENT, SECRET, TENANT, TestServer};
 use crate::token::{parts, validate_token};
 
-const GRANT: &str = "urn:ietf:params:oauth:grant-type:jwt-bearer";
+pub(crate) const ON_BEHALF_OF: &str = "urn:ietf:params:oauth:grant-type:jwt-bearer";
 const BILLING: &str = "77777777-8888-4999-8aaa-bbbbbbbbbbbb";
 const ARCHIVE: &str = "88888888-9999-4aaa-8bbb-cccccccccccc";
 const GRAPH: &str = "00000003-0000-0000-c000-000000000000";
@@ -63,7 +63,7 @@ async fn started() -> TestServer {
 /// the parameters.
 async fn on_behalf_of(server: &TestServer, assertion: &str, changes: &[(&str, &str)]) -> Answer {
     let grant = [
-        ("grant_type", GRANT),
+        ("grant_type", ON_BEHALF_OF),
         ("requested_token_use", "on_behalf_of"),
         ("assertion", assertion),
         ("scope", "api://billing/read"),
@@ -315,6 +315,7 @@ async fn consent_decides_the_scopes_and_the_refresh_token() {
     assert_eq!(answer["refresh_token"], Value::Null);
     assert_eq!(answer["id_token"], Value::Null);
     exchanged(&server, &token, &[("scope", "api://billing/.default")]).await;
+    let own = format!("{API}/.default");
     for (scope, error, code) in [
         ("api://billing/write", "invalid_grant", 65001),
         ("api://archive/read", "invalid_grant", 65001),
@@ -325,6 +326,7 @@ async fn consent_decides_the_scopes_and_the_refresh_token() {
             70011,
         ),
         ("api://orders/.default", "invalid_request", 90009),
+        (&own, "invalid_grant", 65001),
     ] {
         let answer = on_behalf_of(&server, &token, &[("scope", scope)]).await;
         assert_refused(&answer, error, code);
@@ -341,6 +343,30 @@ async fn consent_decides_the_scopes_and_the_refresh_token() {
     let answer = on_behalf_of(&server, &token, &[("scope", oidc)]).await;
     assert_refused(&answer, "invalid_resource", 500_011);
     exchanged(&server, &token, &[]).await;
+}
+
+#[tokio::test]
+async fn api_with_a_grant_for_itself_exchanges_a_token_for_another_one_for_itself() {
+    let server = started().await;
+    let grant = json!({"clientId": principal(1), "resourceId": principal(1),
+        "consentType": "AllPrincipals", "scope": "read"});
+    let grants = "/oauth2PermissionGrants";
+    change(&server, Method::POST, grants, &grant).await;
+    let first = access_token(&sign_in(&server, "api://orders/read").await);
+    let own = format!("{API}/.default");
+    let mut token = first.clone();
+    for _ in 0..2 {
+        let answer = exchanged(&server, &token, &[("scope", &own)]).await;
+        assert_eq!(answer.json()["scope"], format!("{API}/read {own}"));
+        token = access_token(&answer);
+    }
+    let own = validate_token(&server.client, &server.base, TENANT, API, &token)
+        .await
+        .expect("the token is valid");
+    assert_eq!([&own["azp"], &own["scp"]], [API, "read"]);
+    assert_eq!(own["oid"], ADA);
+    let [_, first] = parts(&first);
+    assert_eq!([&own["sub"], &own["sid"]], [&first["sub"], &first["sid"]]);
 }
 
 #[tokio::test]
@@ -610,7 +636,7 @@ async fn fault_names_the_user_of_the_assertion_and_enrolment_needs_interaction()
     let app = mint(&server.client, json!({})).await;
     let challenge = r#"{"access_token":{"acrs":{"essential":true,"value":"c1"}}}"#;
     let fault = json!({
-        "match": {"grantType": GRANT, "userId": ADA, "resource": "api://billing"},
+        "match": {"grantType": ON_BEHALF_OF, "userId": ADA, "resource": "api://billing"},
         "count": 3, "outcome": {"aadsts": 50079, "claims": challenge}});
     server.client.change(Method::POST, "/faults", &fault).await;
     assert_refused(
@@ -627,7 +653,6 @@ async fn fault_names_the_user_of_the_assertion_and_enrolment_needs_interaction()
         let answer = on_behalf_of(&server, token, &[]).await;
         assert_refused(&answer, "interaction_required", 50079);
         assert_eq!(answer.json()["claims"], challenge);
-        assert_eq!(answer.json()["suberror"], "basic_action");
     }
     exchanged(&server, &with_oid, &[("claims", challenge)]).await;
 
@@ -648,7 +673,11 @@ async fn fault_names_the_user_of_the_assertion_and_enrolment_needs_interaction()
             "client_credentials",
             "invalid_grant",
         ),
-        (json!({"aadsts": 50079, "error": "other"}), GRANT, "other"),
+        (
+            json!({"aadsts": 50079, "error": "other"}),
+            ON_BEHALF_OF,
+            "other",
+        ),
     ] {
         let fault = json!({"count": 1, "outcome": outcome});
         server.client.change(Method::POST, "/faults", &fault).await;

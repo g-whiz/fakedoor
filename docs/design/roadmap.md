@@ -164,6 +164,7 @@ The full contract run in M5 covers the rows not marked "Early", ordered by how m
 | 18 | Revoking the sessions of a user ends the browser session and gives AADSTS50173 for an outstanding code, and an ID token from a refresh has no `nonce` | M2 | Tests of revocation, and applications that check `nonce` after a refresh |
 | 19 | A refresh gives AADSTS50105 after the user loses the assignment that the client requires, and a code that is not yet redeemed does not | M2 | Tests that remove the access of a user |
 | 20 | A refresh returns an ID token when its own `scope` leaves out `openid` | M2 | Applications that read an ID token after a refresh for another API |
+| 21 | `.default` with the client's own client ID gives an access token whose `aud` is the client. Without consent to itself it gives AADSTS65001, although the documentation lists AADSTS90008 for a token for itself. | M2 | Clients and APIs that request a token for themselves |
 
 `docs/design/protocol.md` and `docs/design/provisioning.md` hold the evidence record of each behaviour.
 
@@ -182,6 +183,7 @@ Section 14.1 of `docs/design/architecture.md` describes the commands that observ
 | 10 | `on-behalf-of-scopes` |
 | 11 | `code-reuse`. The new lifetime of a refresh token would need a wait of 90 days. |
 | 13 | `password-grant`, in part |
+| 21 | `refresh`, `on-behalf-of-scopes`. The kind of a token from a code would need one more sign-in. |
 
 A free tenant leaves the rest open. A Conditional Access policy for row 13, and the assignment of a group for rows Early and 12, need Entra ID P1 (Assumed: the licence terms were not checked). SCIM traffic also needs a target with a public address. Row 14 needs a load that would disturb the service, and row 16 needs an agent identity. No command asks for row 15 yet, because it needs one more sign-in.
 

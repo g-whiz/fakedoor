@@ -89,6 +89,10 @@ async fn setting_that_is_not_emulated_or_out_of_range_is_named() {
             "mappings.users: expected at most 100",
         ),
         (
+            json!({"mappings": {"groups": vec![json!({"path": "displayName", "source": "displayName"}); 101]}}),
+            "mappings.groups: expected at most 100",
+        ),
+        (
             users(json!({"path": "title", "source": {"constant": "x".repeat(1025)}})),
             "mappings.users[1].source.constant: expected at most 1024",
         ),

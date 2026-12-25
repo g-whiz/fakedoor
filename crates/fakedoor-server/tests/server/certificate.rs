@@ -12,6 +12,7 @@ use hyper::{Method, StatusCode};
 use rcgen::{CertificateParams, KeyPair, PKCS_RSA_SHA256, RsaKeySize};
 use serde_json::{Value, json};
 
+use crate::code::{assert_refused, current_time};
 use crate::support::{API, Answer, CLIENT, Client, SECRET, TENANT, TestServer, seed};
 
 /// A certificate with an RSA key of 1,024 bits, which `rcgen` does not create.
@@ -234,6 +235,10 @@ async fn each_fault_of_an_assertion_gives_its_own_code_and_the_first_check_wins(
         "x5t": certificate.x5t(),
         "x5t#S256": BASE64_STANDARD.encode(other.sha256()),
     });
+    let unsupported = certificate.sign(&json!({"alg": "HS256"}), &bad_claims);
+    let answer = send(&server.client, &unsupported).await;
+    let algorithm = "'HS256' is not a supported signature algorithm.";
+    assert!(answer.text.contains(algorithm), "{}", answer.text);
     let half_readable = json!({"alg": "RS256", "x5t": certificate.x5t(), "x5t#S256": "?"});
     for (case, assertion, code) in [
         ("no JWT", "x.y".to_owned(), 50027),
@@ -242,11 +247,7 @@ async fn each_fault_of_an_assertion_gives_its_own_code_and_the_first_check_wins(
             certificate.sign(&header, &json!([])),
             50027,
         ),
-        (
-            "an algorithm without a private key",
-            certificate.sign(&json!({"alg": "HS256"}), &bad_claims),
-            5_002_738,
-        ),
+        ("an algorithm without a private key", unsupported, 5_002_738),
         (
             "no thumbprint",
             certificate.sign(&json!({"alg": "RS256"}), &bad_claims),
@@ -307,13 +308,12 @@ async fn each_fault_of_an_assertion_gives_its_own_code_and_the_first_check_wins(
     ] {
         let answer = send(&server.client, &assertion).await;
         assert_eq!(error_codes(&answer), json!([code]), "{case}");
-        let (status, error) = if code == 50027 {
-            (StatusCode::BAD_REQUEST, "invalid_request")
+        let error = if code == 50027 {
+            "invalid_request"
         } else {
-            (StatusCode::UNAUTHORIZED, "invalid_client")
+            "invalid_client"
         };
-        assert_eq!(answer.status, status, "{case}");
-        assert_eq!(answer.json()["error"], error, "{case}");
+        assert_refused(&answer, error, code);
     }
 }
 
@@ -323,21 +323,27 @@ async fn parameters_around_an_assertion_have_their_own_codes() {
     let server = server_with(json!([{"key": certificate.pem}])).await;
     let header = json!({"alg": "RS256", "x5t": certificate.x5t()});
     let valid = request(&certificate.sign(&header, &claims(&server)));
-    for (body, code) in [
-        (valid.replace("jwt-bearer", "saml2-bearer"), 90023),
+    for (body, error, code) in [
+        (
+            valid.replace("jwt-bearer", "saml2-bearer"),
+            "invalid_request",
+            90023,
+        ),
         (
             valid.replace("client_assertion=", "client_assertion=&x="),
+            "invalid_client",
             7_000_216,
         ),
         (
             format!(
                 "grant_type=client_credentials&client_id={CLIENT}&client_secret={SECRET}&scope=x"
             ),
+            "invalid_client",
             7_000_215,
         ),
     ] {
         let answer = server.client.token(TENANT, &body).await;
-        assert_eq!(error_codes(&answer), json!([code]), "{}", answer.text);
+        assert_refused(&answer, error, code);
     }
 }
 
@@ -350,12 +356,12 @@ async fn expired_assertion_error_names_the_times_that_it_can_read() {
         (
             json!(1_700_000_000),
             json!(1_700_000_600.5),
-            "from 2023-11-14T22:13:20Z, expiry time of assertion 2023-11-14T22:23:20Z. Review",
+            "Current time: {now}, assertion valid from 2023-11-14T22:13:20Z, expiry time of assertion 2023-11-14T22:23:20Z. Review",
         ),
         (
             json!("soon"),
             Value::Null,
-            "from unknown, expiry time of assertion unknown. Review",
+            "Current time: {now}, assertion valid from unknown, expiry time of assertion unknown. Review",
         ),
     ] {
         let mut claims = claims(&server);
@@ -363,7 +369,8 @@ async fn expired_assertion_error_names_the_times_that_it_can_read() {
         claims["exp"] = expiry;
         let answer = send(&server.client, &certificate.sign(&header, &claims)).await;
         assert_eq!(error_codes(&answer), json!([700_024]));
-        assert!(answer.text.contains(expected), "{}", answer.text);
+        let expected = expected.replace("{now}", &current_time(&answer));
+        assert!(answer.text.contains(&expected), "{}", answer.text);
     }
 }
 

@@ -42,6 +42,7 @@ class Context:
         self.service = service
         self.apps = state["apps"]
         self.users = state["users"]
+        self.grants = {(e["client"], e["resource"]) for e in state["objects"] if e["kind"] == "grant"}
         self._say = say
         self.browser = browser
         self.first_verifier = None

@@ -1,3 +1,5 @@
+use std::num::NonZeroUsize;
+
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use fakedoor_server::{Config, Limits};
@@ -5,6 +7,7 @@ use hyper::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::browser::{Browser, Changes, code, filled, parameter, request, response};
+use crate::error_table::error_uri;
 use crate::support::{API, Answer, CLIENT, FORM, REDIRECT, TENANT, TestServer, encode_form, seed};
 
 const GRAPH: &str = "00000003-0000-0000-c000-000000000000";
@@ -29,7 +32,8 @@ fn is_consent_page(answer: &Answer) -> bool {
 }
 
 /// Checks that a person sees the error on a page, and that no client gets it.
-fn assert_error_page(answer: &Answer, code: u32) {
+#[track_caller]
+pub(crate) fn assert_error_page(answer: &Answer, code: u32) {
     assert_eq!(answer.status, StatusCode::OK, "{}", answer.text);
     assert!(
         answer.text.contains(&format!("<p>AADSTS{code}: ")),
@@ -48,11 +52,13 @@ fn assert_unmodelled(answer: &Answer, feature: &str) {
 }
 
 /// Checks the error that the client gets, with its code in the description.
-fn assert_error_response(answer: &Answer, error: &str, code: u32) {
+#[track_caller]
+pub(crate) fn assert_error_response(answer: &Answer, error: &str, code: u32) {
     assert_eq!(parameter(answer, "error").as_deref(), Some(error), "{code}");
     let description = parameter(answer, "error_description").expect("there is a description");
     let start = format!("AADSTS{code}: ");
     assert!(description.starts_with(&start), "{description}");
+    assert_eq!(parameter(answer, "error_uri"), error_uri(code), "{code}");
     assert_eq!(parameter(answer, "state").as_deref(), Some("a state"));
 }
 
@@ -262,8 +268,7 @@ async fn request_without_a_client_or_for_an_unmodelled_feature_gets_a_page() {
     assert_error_page(&browser.send(Method::GET, &path, &[], "").await, 9_002_313);
     let path = format!("/other.test/oauth2/v2.0/authorize?{query}");
     assert_error_page(&browser.send(Method::GET, &path, &[], "").await, 90002);
-    let own = format!("{CLIENT}/.default");
-    let cases: [(Changes<'_>, &str); 10] = [
+    let cases: [(Changes<'_>, &str); 9] = [
         (
             &[("redirect_uri", "https://spa.example/")],
             "the &#39;spa&#39; platform of redirect_uri",
@@ -285,10 +290,6 @@ async fn request_without_a_client_or_for_an_unmodelled_feature_gets_a_page() {
         (
             &[("scope", "offline_access")],
             "scope with only &#39;offline_access&#39;",
-        ),
-        (
-            &[("scope", &own)],
-            "scope with the client ID of the client itself",
         ),
         (
             &[("prompt", "none"), ("state", "<")],
@@ -429,8 +430,6 @@ async fn person_can_leave_the_login_page_and_decline_the_consent() {
     let consent = browser.submit(&login, Some("Ada"), "sign-in").await;
     let declined = browser.submit(&consent, None, "decline").await;
     assert_error_response(&declined, "consent_required", 65004);
-    let uri = parameter(&declined, "error_uri").expect("the code has a page");
-    assert!(uri.ends_with("/error?code=65004"), "{uri}");
     let grants = server.client.read("/oauth2PermissionGrants").await;
     assert_eq!(grants["value"], json!([]));
 }
@@ -837,6 +836,21 @@ async fn request_of_the_largest_size_can_be_continued_and_a_larger_one_is_refuse
         assert_eq!(answer.status, StatusCode::PAYLOAD_TOO_LARGE, "{path}");
         assert!(answer.text.contains("its body exceeds the limit"));
     }
+    code(&browser.open(&[]).await);
+}
+
+#[tokio::test]
+async fn sign_in_beyond_the_limit_ends_the_session_of_another_browser_only() {
+    let config = Config::default()
+        .with_limits(Limits::default().with_sign_ins_per_tenant(NonZeroUsize::MIN))
+        .with_seed(seed().to_string().into_bytes());
+    let server = TestServer::start(config).await;
+    let [mut first, mut second] = [Browser::new(&server), Browser::new(&server)];
+    code(&first.sign_in(&[], "Ada").await);
+    second.sign_in(&[], "Ada").await;
+    code(&second.open(&[]).await);
+    assert!(is_login_page(&first.open(&[]).await));
+    code(&first.sign_in(&[], "Ada").await);
 }
 
 #[tokio::test]
@@ -904,6 +918,7 @@ async fn nonce_beyond_its_limit_is_refused_on_a_page() {
     assert_eq!(answer.status, StatusCode::BAD_REQUEST);
     let reason = "fakedoor refused the request, because `nonce` is longer than 2048 bytes.";
     assert!(answer.text.contains(reason), "{}", answer.text);
+    code(&browser.open(&[]).await);
 }
 
 #[tokio::test]

@@ -474,6 +474,10 @@ async fn fault_that_cannot_have_an_effect_is_refused() {
             "outcome.claims: expected the text of a JSON object",
         ),
         (
+            json!({"outcome": {"aadsts": 50076, "claims": format!("{{}}{}", " ".repeat(8191))}}),
+            "outcome.claims: expected a text of 1 to 8192 bytes",
+        ),
+        (
             json!({"count": 0, "outcome": {"status": 500}}),
             "count: expected at least 1",
         ),

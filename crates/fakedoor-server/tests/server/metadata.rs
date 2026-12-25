@@ -2,6 +2,7 @@ use fakedoor_server::Config;
 use hyper::{Method, StatusCode};
 use serde_json::json;
 
+use crate::code::assert_refused;
 use crate::support::{TENANT, TestServer, seed};
 
 #[tokio::test]
@@ -57,16 +58,9 @@ async fn unknown_tenant_is_reported_with_the_error_of_the_real_service() {
     for tenant in ["99999999-bbbb-4ccc-8ddd-eeeeeeeeeeee", "beta.test"] {
         let path = format!("/{tenant}/discovery/v2.0/keys");
         let answer = server.client.get(&path).await;
-        assert_eq!(answer.status, StatusCode::BAD_REQUEST);
+        assert_refused(&answer, "invalid_tenant", 90002);
         assert_eq!(answer.header("cache-control"), Some("private"));
         assert_eq!(answer.header("x-ms-clientdata"), None);
-        let error = answer.json();
-        assert_eq!(error["error"], "invalid_tenant");
-        assert_eq!(error["error_codes"], json!([90002]));
-        assert_eq!(
-            error["error_uri"],
-            "https://login.microsoftonline.com/error?code=90002"
-        );
     }
 }
 
@@ -114,8 +108,8 @@ async fn malformed_or_repeated_parameter_of_a_metadata_endpoint_is_an_error() {
         for query in ["appid=a&appid=b", "appid=%zz"] {
             let path = format!("/{TENANT}/{path}?{query}");
             let answer = server.client.get(&path).await;
-            assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{path}");
-            assert_eq!(answer.json()["error_codes"], json!([9_002_313]), "{path}");
+            assert_eq!(answer.json()["error"], "invalid_grant", "{path}");
+            assert_refused(&answer, "invalid_grant", 9_002_313);
         }
     }
 }
@@ -165,34 +159,34 @@ async fn instance_discovery_in_the_place_of_the_real_host_adds_no_entry() {
 async fn instance_discovery_refuses_unknown_hosts_and_versions() {
     let server = TestServer::seeded(&seed()).await;
     let known = "authorization_endpoint=https://login.microsoftonline.com/common";
-    for (query, error, codes) in [
+    for (query, error, code) in [
         (
             "api-version=1.1&authorization_endpoint=https://other.example/common".to_owned(),
             "invalid_instance",
-            json!([50049]),
+            Some(50049),
         ),
         (
             "api-version=1.1".to_owned(),
             "invalid_request",
-            json!([900_144]),
+            Some(900_144),
         ),
-        (
-            format!("api-version=2.0&{known}"),
-            "invalid_request",
-            json!([]),
-        ),
-        (known.to_owned(), "invalid_request", json!([])),
+        (format!("api-version=2.0&{known}"), "invalid_request", None),
+        (known.to_owned(), "invalid_request", None),
         (
             format!("api-version=1.1&{known}&{known}"),
             "invalid_grant",
-            json!([9_002_313]),
+            Some(9_002_313),
         ),
     ] {
         let path = format!("/common/discovery/instance?{query}");
         let answer = server.client.get(&path).await;
+        if let Some(code) = code {
+            assert_refused(&answer, error, code);
+            continue;
+        }
         assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{query}");
         assert_eq!(answer.json()["error"], error, "{query}");
-        assert_eq!(answer.json()["error_codes"], codes, "{query}");
+        assert_eq!(answer.json()["error_codes"], json!([]), "{query}");
     }
 }
 
@@ -251,6 +245,7 @@ async fn unknown_paths_and_methods_get_an_empty_error_and_use_up_no_fault() {
     assert_eq!(after.status, StatusCode::INTERNAL_SERVER_ERROR);
     let long = server.client.get(&format!("/{}", "a".repeat(9000))).await;
     assert_eq!(long.status, StatusCode::URI_TOO_LONG);
+    assert_eq!(server.client.get(&path).await.status, StatusCode::OK);
 }
 
 #[tokio::test]
