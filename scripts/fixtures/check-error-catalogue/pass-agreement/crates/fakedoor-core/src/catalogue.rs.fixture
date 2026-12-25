@@ -1,4 +1,4 @@
-/* Entry::new(1, "a", 400, "Old.") */
+/* /* Older. */ Entry::new(1, "a", 400, "Old.") */
 impl From<Entry> for Known {}
 
 pub(crate) const FIRST: Entry = Entry::new(

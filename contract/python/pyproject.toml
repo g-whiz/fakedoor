@@ -28,5 +28,5 @@ filterwarnings = ["error"]
 markers = [
     "emulator_only: uses the control API, a fault, or the clock, so a real tenant cannot run it",
 ]
-pythonpath = ["."]
+pythonpath = [".", "../../scripts"]
 testpaths = ["."]

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 usage() {
-    printf '%s\n' "usage: contract-tests [--image] [a|b ...]" "" \
+    printf '%s\n' "usage: contract-tests [--image] [a|b ...]" "       contract-tests observations" "" \
         "Runs the contract tests with the Python and Go client libraries against" \
         "fakedoor. In mode a the emulator has its own host name. In mode b it takes the" \
         "place of login.microsoftonline.com. With no mode, runs both." "" \
@@ -14,6 +14,11 @@ usage() {
         "names, fakedoor by default, and the tests in a second container. Their network" \
         "has no outside access, and in mode b it gives the emulator the login host as" \
         "an alias." "" \
+        "With observations, runs the checks for a real tenant against the emulator" \
+        "instead, in one container without a network, and writes the reports" \
+        "emulator-app.jsonl and emulator-user.jsonl to target/contract/observations/." \
+        "A fact that is not as expected is a failure. The last report of that phase" \
+        "then stays, and the new one has the name ending .partial." "" \
         "Needs Linux on x86_64 or aarch64, uv, go, and docker, and also cargo, or" \
         "Compose with --image. Building needs a network. Cargo builds in target/, and" \
         "everything else that the script writes is under target/contract/." \
@@ -31,6 +36,11 @@ modes=("$@")
 for mode in "${modes[@]}"; do
     case "${mode}" in
         a | b) ;;
+        observations)
+            [[ $# -eq 1 && -z "${with_image}" ]] && continue
+            usage >&2
+            exit 2
+            ;;
         -h | --help)
             usage
             exit 0
@@ -58,6 +68,8 @@ done
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 output="${root}/target/contract"
 login_host="login.microsoftonline.com"
+catalogue="${root}/crates/fakedoor-core/src/catalogue.rs"
+lexer="${root}/scripts/rust_lexer.py"
 image="ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd"
 mkdir -p "${output}"
 
@@ -128,6 +140,8 @@ create_container() {
         --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges \
         --read-only --tmpfs /tmp \
         --volume "${root}/contract:${root}/contract:ro" \
+        --volume "${catalogue}:${catalogue}:ro" \
+        --volume "${lexer}:${lexer}:ro" \
         --volume "${output}:${output}:ro" \
         --workdir "${root}/contract/go" \
         --env HOME=/tmp --env PYTHONDONTWRITEBYTECODE=1 \
@@ -162,6 +176,24 @@ suite() {
         printf 'contract-tests: %s of the %s tests passed, and some are missing or skipped\n' "${passed}" "${language}" >&2
         return 1
     fi
+}
+
+observe() {
+    local phase="$1" report="${output}/observations/emulator-$1.jsonl" start ended=0
+    create_container a env PYTHONPATH="${root}/contract/python:${root}/scripts" \
+        "${output}/venv/bin/python" -m observations.emulated "${phase}" || return 1
+    start="${SECONDS}"
+    docker start --attach "${container}" >"${report}.partial" &
+    wait "$!" || ended="$?"
+    if ((ended == 0)); then
+        mv "${report}.partial" "${report}"
+        return
+    fi
+    if ((SECONDS - start >= time_limit)); then
+        printf 'contract-tests: the phase %s did not end within %s s\n' "${phase}" "${time_limit}" >&2
+    fi
+    [[ -s "${report}.partial" ]] || rm -f "${report}.partial"
+    return 1
 }
 
 # The function ends the docker client itself, because the client could still ask
@@ -202,6 +234,16 @@ if ! docker image inspect "${image}" >/dev/null 2>&1; then
 fi
 
 status=0
+if [[ "${modes[0]}" == "observations" ]]; then
+    mkdir -p "${output}/observations"
+    use_binary a
+    for phase in app user; do
+        printf 'contract-tests: observations, phase %s\n' "${phase}"
+        observe "${phase}" || status=1
+    done
+    exit "${status}"
+fi
+
 for mode in "${modes[@]}"; do
     if [[ -n "${with_image}" ]]; then
         use_image "${mode}"

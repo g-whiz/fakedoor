@@ -167,6 +167,24 @@ The full contract run in M5 covers the rows not marked "Early", ordered by how m
 
 `docs/design/protocol.md` and `docs/design/provisioning.md` hold the evidence record of each behaviour.
 
+Section 14.1 of `docs/design/architecture.md` describes the commands that observe a tenant. The lines of their report answer these rows:
+
+| Order | Lines of the report |
+| --- | --- |
+| Early, OBO | `on-behalf-of-token` |
+| Early, `sub` | `subject` |
+| 4 | `app-only-token-2.0`, `app-only-token-1.0`, `delegated-token-2.0`, `id-token` |
+| 5 | `client-assertion` |
+| 6 | `code-response`, `refresh` |
+| 7 | `authorize-errors`, `authorize-errors-with-session`, `authorize-response`, `redirect-uri-matching` |
+| 8 | `on-behalf-of-chain` |
+| 9 | `refresh`, `on-behalf-of-scopes`, `on-behalf-of-chain` |
+| 10 | `on-behalf-of-scopes` |
+| 11 | `code-reuse`. The new lifetime of a refresh token would need a wait of 90 days. |
+| 13 | `password-grant`, in part |
+
+A free tenant leaves the rest open. A Conditional Access policy for row 13, and the assignment of a group for rows Early and 12, need Entra ID P1 (Assumed: the licence terms were not checked). SCIM traffic also needs a target with a public address. Row 14 needs a load that would disturb the service, and row 16 needs an agent identity. No command asks for row 15 yet, because it needs one more sign-in.
+
 ## 8. Open Questions
 
 | Question | What decides it |
@@ -178,6 +196,8 @@ The full contract run in M5 covers the rows not marked "Early", ordered by how m
 
 This plan changes no trust boundary. The threat model is in Section 17 of `docs/design/architecture.md`.
 
-A run against a real tenant uses real credentials. They come from the environment of the person who runs it, never enter the repository, and are not available to CI. The residual risk is a recording that still holds an identifier after the review in Section 14 of `docs/design/architecture.md`.
+A run against a real tenant uses real credentials, which never enter the repository and are not available to CI. The contract suite takes them from the environment of the person who runs it. The commands of Section 14.1 of `docs/design/architecture.md` create them, and keep them in `contract/private/`, which git ignores.
+
+The residual risk is a recording that still holds an identifier after the review in Section 14 of `docs/design/architecture.md`.
 
 The first release makes the public signing keys widely available. A release therefore states that no system with real data may trust them.

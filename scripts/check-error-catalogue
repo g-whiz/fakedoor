@@ -1,16 +1,17 @@
 #!/usr/bin/env -S python3 -I
-import json
 import re
 import sys
 from pathlib import Path
 
 sys.dont_write_bytecode = True
-sys.path.insert(0, str(Path(__file__).resolve().parent))
+scripts = Path(__file__).resolve().parent
+sys.path[:0] = [str(scripts), str(scripts.parent / "contract" / "python")]
 
 try:
     import rust_lexer
+    from error_catalogue import CATALOGUE, CatalogueError, code_entries
 except ImportError as error:
-    print(f"check-error-catalogue: cannot load scripts/rust_lexer.py: {error}", file=sys.stderr)
+    print(f"check-error-catalogue: cannot load a module of the project: {error}", file=sys.stderr)
     sys.exit(2)
 
 USAGE = """usage: check-error-catalogue
@@ -32,17 +33,6 @@ file cannot be read or holds an entry that the checker does not
 understand."""
 
 NAME = "check-error-catalogue"
-CATALOGUE = "crates/fakedoor-core/src/catalogue.rs"
-TEXT = r'"((?:[^"\\]|\\.)*)"'
-ENTRY_START = re.compile(r"\bEntry::(?:new|with_uri|with_suberror)\(")
-ENTRY = re.compile(
-    r"\bEntry::(new|with_uri|with_suberror)\(\s*([0-9_]+),\s*"
-    rf"(?:{TEXT}|\[\s*{TEXT},\s*{TEXT},?\s*\]),\s*([0-9]+),\s*{TEXT},?\s*\)"
-)
-ELSEWHERE_START = re.compile(r"\bKnown::elsewhere\(")
-ELSEWHERE = re.compile(
-    rf"\bKnown::elsewhere\(\s*([0-9_]+),\s*(?:None|Some\({TEXT}\)),\s*(true|false),\s*{TEXT},?\s*\)"
-)
 CODE_CELL = re.compile(r"([0-9]+)( URI)?")
 CONSTANT = re.compile(r"\bconst (\w+): (Entry|Known) =")
 LISTS = {"Entry": "JSON_ERRORS", "Known": "ELSEWHERE"}
@@ -63,26 +53,6 @@ NAMES_IN_CODE = {
 NAMES_OF_ONE_CODE = {(50079, "identifier"): "resource", (500011, "name"): "requested"}
 
 
-class CatalogueError(Exception):
-    pass
-
-
-def unquoted(text):
-    try:
-        return json.loads(f'"{text}"')
-    except ValueError as error:
-        raise CatalogueError(f'{CATALOGUE}: "{text}" has an escape that this checker does not read') from error
-
-
-def without_comments(text):
-    source = rust_lexer.Source(text)
-    kept = list(source.text)
-    for token in source.tokens:
-        if token.kind == "comment":
-            kept[token.start:token.end] = " " * (token.end - token.start)
-    return "".join(kept)
-
-
 def check_lists(text):
     if LITERAL.search(text):
         raise CatalogueError(f"{CATALOGUE}: an Entry or a Known is built without one of its functions")
@@ -90,24 +60,6 @@ def check_lists(text):
         members = re.search(rf"\bconst {LISTS[kind]}: \[{kind}; [0-9]+\] = \[(.*?)\n?\];", text, re.DOTALL)
         if not members or not re.search(rf"\b{name}\b", members.group(1)):
             raise CatalogueError(f"{CATALOGUE}: {name} is not in {LISTS[kind]}")
-
-
-def code_entries(text):
-    text = without_comments(text)
-    check_lists(text)
-    entries = []
-    for kind, code, error, first, second, status, message in ENTRY.findall(text):
-        suberror = unquoted(second) if kind == "with_suberror" else None
-        values = (unquoted(first or error), suberror, int(status), kind == "with_uri")
-        entries.append((int(code), values, unquoted(message)))
-    if len(entries) != len(ENTRY_START.findall(text)):
-        raise CatalogueError(f"{CATALOGUE}: an Entry has a form that this checker does not read")
-    elsewhere = ELSEWHERE.findall(text)
-    if len(elsewhere) != len(ELSEWHERE_START.findall(text)):
-        raise CatalogueError(f"{CATALOGUE}: a Known has a form that this checker does not read")
-    for code, error, uri, message in elsewhere:
-        entries.append((int(code), (unquoted(error) or None, None, None, uri == "true"), unquoted(message)))
-    return entries
 
 
 def tables(text):
@@ -207,7 +159,9 @@ def main(argv):
         )
         names = sorted({name for name in listing.split("\0") if name and (root / name).is_file()})
         fixed, rows = document_entries([(name, rust_lexer.read_source(root / name)) for name in names])
-        entries = code_entries(rust_lexer.read_source(root / CATALOGUE))
+        source = rust_lexer.read_source(root / CATALOGUE)
+        check_lists(rust_lexer.without_comments(source))
+        entries = code_entries(source)
         if not rows or not entries:
             raise CatalogueError("no error table under docs/, or no error in the code")
     except OSError as error:

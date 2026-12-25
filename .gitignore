@@ -2,6 +2,9 @@
 target
 **/*.rs.bk
 
+# Credentials and raw answers of a test tenant
+contract/private/
+
 # Editors
 .idea/
 

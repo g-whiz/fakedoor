@@ -44,9 +44,10 @@ As of 2026-12-25, the owner has approved the design, and milestones M1, M2, and 
 | Control API | Health, tenants, users with session revocation, groups, applications, service principals, app role assignments, permission grants, agent identities, the clock, the rotation of the signing keys, token minting, faults, and the request log |
 | Contract tests | MSAL Python and MSAL Go against the built binary and against the container image, with app-only tokens, with sign-ins on the login page and through auto-approve, with silent refreshes until a revocation, with rotations of the signing keys, with minted tokens, one of them at UserInfo, and with a chain of On-Behalf-Of exchanges, in mode A and mode B, without access to a public network |
 | Container image | A static binary without a shell, with a health check, licence texts, and a compose example for each mode. CI builds and tests it on x86-64 and on ARM64. No image is published. |
+| Observations of a tenant | Commands that set up a test tenant, compare it with the emulator, write a report without private values, and remove what they created |
 | Everything else that the design lists | The unmodelled response at the protocol endpoints, and an unknown path or field in the control API and the seed file |
 
-The start page at the base URL does not exist yet and belongs to M5. The contract tests cannot run against a real tenant yet, although each test that uses the emulator itself is marked.
+The start page at the base URL does not exist yet and belongs to M5. The contract tests cannot run against a real tenant yet, although each test that uses the emulator itself is marked. The observations of a tenant have run only against the emulator and stand-ins.
 
 An agent MUST NOT assume that a planned crate feature, recipe, file, or tool exists, because code built on something absent cannot work. The change that alters what exists updates this section and its date.
 
@@ -72,6 +73,8 @@ The server depends on the core, and the core depends on neither of the others.
 | `crates/fakedoor-<name>/` | One crate each |
 | `crates/fakedoor-core/public-test-keys/` | The four public signing keys with their certificates, in DER |
 | `contract/python/`, `contract/go/` | Contract tests with MSAL Python and with MSAL Go, each with its lock file |
+| `contract/python/observations/` | The commands that compare a real test tenant with the emulator |
+| `contract/python/error_catalogue.py` | The reader of the error catalogue, for the observations and for `scripts/check-error-catalogue` |
 | `Dockerfile`, `.dockerignore` | The container image |
 | `container/` | The compose examples, the licence texts of what the binary contains, and the `cargo-about` configuration and template for them |
 | `docs/writing-documentation.md` | The structure, sources, and style of all documentation |
@@ -85,7 +88,7 @@ The server depends on the core, and the core depends on neither of the others.
 | `clippy.toml`, `deny.toml`, `taplo.toml`, `typos.toml`, `.config/nextest.toml` | Tool configuration |
 | `LICENSE` | The GNU Affero General Public License, version 3 |
 
-The path `contract/recordings/` is planned and does not exist yet. It will hold recorded traffic with its origin and licence.
+The path `contract/recordings/` is planned and does not exist yet. It will hold recorded traffic with its origin and licence, and the reports of `just tenant`. `contract/private/` holds the credentials and the raw answers of a test tenant. Git ignores it, and an agent MUST NOT read it or copy from it, because it holds real tokens.
 
 ## Workflow
 
@@ -109,6 +112,7 @@ The path `contract/recordings/` is planned and does not exist yet. It will hold 
 | A Markdown file | `just check-prose <path>`, `just check-typos` |
 | A manifest | `just check-deny`, `just check-unused-deps`, `just check-toml` |
 | A response of the emulator, or a contract test | `just contract`, or `just contract a` for one mode |
+| The checks for a real tenant | `just contract observations` |
 | The image, or a compose example | `just image`, then `just check-image` and `just contract-image` |
 | `Cargo.lock` | `just notices`, then `just check-notices` |
 | The error catalogue, in the code or in `docs/design/protocol.md` | `just check-error-catalogue` |
@@ -119,7 +123,7 @@ The path `contract/recordings/` is planned and does not exist yet. It will hold 
 | A commit message in a file | `just check-commit-message <path>` |
 | Test coverage | `just coverage` |
 
-CI also runs `check-features`, `check-msrv`, `contract`, `image`, `check-image`, `contract-image`, and `coverage`, which `just check` leaves out. They are needed locally only when a change affects them. `just contract` and `just contract-image` need Linux, uv, Go, and Docker, and they build with network access. `just contract-image` and `just check-image` also need Compose, and `just check-image` needs OpenSSL and network access.
+CI also runs `check-features`, `check-msrv`, `contract`, `image`, `check-image`, `contract-image`, and `coverage`, which `just check` leaves out. They are needed locally only when a change affects them. `just contract` and `just contract-image` need Linux, uv, Go, and Docker, and they build with network access. `just contract-image` and `just check-image` also need Compose, and `just check-image` needs OpenSSL and network access. An agent MUST NOT run `just tenant`, because it contacts Microsoft and changes a tenant. Only the owner runs it.
 
 ## References
 

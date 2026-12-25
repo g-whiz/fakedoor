@@ -509,6 +509,92 @@ Recordings from other projects sit in the same directory, each with its origin, 
 
 When sources conflict, the design records the conflict and follows the first of these that exists: a capture by this project, a recent capture by others, Microsoft's documentation, the behaviour of a client library, or an assumption.
 
+### 14.1. Observations of a Real Tenant
+
+This section is a proposal. The package `contract/python/observations/` answers some of the questions of Section 7 of `docs/design/roadmap.md` and Section 14 of `docs/design/protocol.md` in a test tenant that holds nothing else. Section 7 of the roadmap says which stay open.
+
+Only the owner runs it with `just tenant`, and `just contract observations` runs the same checks against the emulator in the container without a network.
+
+| Command | Effect |
+| --- | --- |
+| `just tenant setup` | Prints every step that the owner has to do, and changes nothing |
+| `just tenant setup --tenant {tid} --client {id}` | Creates the objects below through Microsoft Graph |
+| `just tenant observe --tenant {tid}` | Runs the checks that need no browser, and writes `contract/recordings/tenant-app.jsonl` |
+| `just tenant sign-in --tenant {tid}` | Runs the checks that need one sign-in, and writes `contract/recordings/tenant-user.jsonl` |
+| `just tenant teardown --tenant {tid} --client {id}` | Removes what the setup created |
+
+The setup creates these objects. Each application, service principal, and user has a name that starts with `fakedoor-observe-` and a run ID, and holds a random marker of the run.
+
+- A web client with a secret and a certificate
+- Three APIs with a secret, scopes, and an app role each, which call each other in a circle. The second one issues tokens of version 1.0.
+- One enabled and one disabled test user
+- Six grants and one app role assignment
+
+Each command that names a tenant holds a lock on `contract/private/` until it ends. A second command that starts in this time changes nothing, says that another one is running, and exits with status 1.
+
+The secrets and the certificate end after 7 days. The password of the enabled user has no end, so it works until the teardown.
+
+#### 14.1.1. Access to the Tenant
+
+`--client` names a public client that the owner registers by hand with the redirect URI `http://localhost`. The setup asks for the delegated permissions `Application.ReadWrite.All`, `DelegatedPermissionGrant.ReadWrite.All`, `User.Read`, and `User.ReadWrite.All` of Microsoft Graph. Its token stays in memory, and it asks for no refresh token.
+
+Both sign-ins use the authorization code flow. The owner opens an address in any browser and pastes the address at which the browser ends, so multi-factor authentication works and nothing has to listen at the redirect URI.
+
+Five more requests of the second sign-in use the same browser session, and each can be skipped. The owner opens all six addresses in one new private window, because a session of the administrator would change the answers.
+
+The setup and the teardown go on only after the owner types the display name of the tenant, which guards against the wrong tenant. The setup then counts the users and the application registrations. If either count is above one, the tenant holds more than its owner and the application for the setup, and the setup goes on only after a typed `yes`.
+
+#### 14.1.2. Removal
+
+The setup writes each object to `contract/private/tenant.json` before it requests it, so that an interrupted setup leaves nothing unknown. The teardown refuses a file with a value that no setup writes, before it sends a request.
+
+The teardown reads each object again, and deletes it only if its name, its client ID, and its marker are those of the run. For a grant or an assignment, both ends must be objects of the run, and its scope or role must match. A changed state file can therefore not direct it at another object.
+
+The file holds the time before each creation, each deletion, and each removal from the deleted items. The check of the file refuses a time before the start of the setup, a deletion before its creation, and a removal before its deletion. It also refuses a finished setup that lacks an object.
+
+A started teardown makes the setup unusable for the checks, because a tenant with a part of the objects gives other answers.
+
+An object counts as removed when Graph confirms the deletion. A new object can be missing from an answer, and so can a deleted one among the deleted items (Assumed: no source gives the delay). An absence therefore counts only 10 minutes after the last request that created, deleted, or finally removed the object, or after the answer to its deletion if that is later. A deletion that Graph answers with HTTP 404 is an absence too. Until then the object stays in the file and the command exits with status 1.
+
+A teardown can end before the answer to a deletion arrives. The next one then looks for an application or a service principal among the deleted items at once, and goes on to the final removal if the object there has the marker of the run. A user waits for the 10 minutes.
+
+The setup repeats the creation of an object that refers to a new one when Graph answers with HTTP 404 or 400, and a change of a new application only after 404 (Assumed: no source gives the status for an object that a part of the directory does not know yet).
+
+The setup and the teardown also pause when Graph asks for it, and they say so before each long pause. All pauses of one request together last at most 10 minutes. If Graph asks for more, the command ends and says how long to wait.
+
+Entra ID keeps a deleted object for 30 days (Documented, [DELETED]). The teardown removes the applications and the service principals for good. It knows only the objects in its file, so at the end it names the prefix to look for in the admin center. The two users stay among the deleted items, because their final removal needs the permission `User.DeleteRestore.All` (Documented, [PURGE]).
+
+#### 14.1.3. Report
+
+The first line of a report names the target, the phase, and the date. Every other line holds one fact with the expectation, the observation, and a verdict:
+
+| Verdict | Meaning |
+| --- | --- |
+| `confirmed`, `differs` | The observation is, or is not, what the emulator is expected to do |
+| `recorded` | The fact has no expectation |
+| `not available` | The emulator does not have the flow |
+| `not observed` | A step did not happen, a connection was lost, the service refused it because of load, or the answers do not decide the fact. The line gives the reason. |
+
+The facts of `client-assertion` depend on the clock of the computer. They are `not observed` when the clock differs by more than 10 seconds from the `Date` header of the service, because the nearest limit that they test is 30 seconds away. An answer without a readable `Date` header skips this comparison.
+
+The line `exp against the assertion` compares the expiry of On-Behalf-Of tokens with the expiry of their assertion. A random lifetime can end before the assertion by chance, so the check makes up to 20 exchanges and ends at the first token that expires more than 5 seconds later than the assertion.
+
+Without a later token, the line reports a cap only if at least two tokens expire within 5 seconds of the assertion, and it is `not observed` otherwise. If the lifetimes are random and evenly spread from 3,600 to 5,400 seconds, a service without a cap is reported as capped in about 0.04 % of the runs. The line is `not observed` in about 5 % of the runs without a cap, and in about 9 % of the runs with one. The run against the emulator sets the shortest lifetime for the assertion, so chance cannot fail it.
+
+A value that is missing or has another type is an observation too, such as `absent` or `no number`, and it costs only the facts that need it.
+
+The lines `error-text` show the field names and the message of the first token endpoint answer with each error code, and the lines `not covered` name what the run leaves out. Two reports can have different lines, so they are compared by behaviour and fact and not by position. A new report keeps the earlier one under a name with `-earlier-` and a number, because a run with a lost connection can hold fewer facts.
+
+A check that fails because of its own program costs only its own facts, and the terminal names it. After such a failure or a failed request, the command writes the report, exits with status 1, and gives the repetition as the next step. A step that the owner skipped changes neither.
+
+If a request fails before the first check, every fact of the report is `not observed` with that reason. The command ends without a report if the first sign-in gives no token for another reason, such as a skipped address, or if the service does not accept a new secret within 5 minutes.
+
+A report is public, so it holds only numbers, booleans, placeholders, and members of closed sets, such as the names of claims and headers, the messages of the error catalogue, and some messages of UserInfo (Assumed: no source lists them). The one exception is the code at the start of a UserInfo message, which is `IDX` and five digits. Everything else becomes `{withheld}`, the line names the kind of the value, and the terminal says where the owner can read it.
+
+A second check searches each observed value, and the answer of the service at the end of a reason, for known values and for the shape of an identifier, an address, or a credential. It runs when the line is made and again at the end of the run, because a later answer can make a private value known. A confirmed line and the rest of a reason need no check, because they are text of this program.
+
+Raw answers and the addresses that the owner pastes during the checks go only to `contract/private/raw/`, which git ignores and only its owner can read. They hold tokens, so the owner deletes `contract/private/` after the review. Section 17 names the residual risk.
+
 ## 15. Text for People
 
 Hard Rule 18 of `AGENTS.md` restricts the running joke. It may appear only in the name of the generated CA, the help text of the command line, the start page at `{base}/`, and the footer of the login page.
@@ -535,6 +621,7 @@ The emulator assumes that everyone who can reach it is trusted. It defends its h
 | A page of another site ends a session through the logout endpoint. | None, because an application on another site signs its users out in this way. | A test that opens such a page signs in again. |
 | A request injects a script or an open redirect. | Every text on a page is escaped. Before the redirect URI is known to be registered, an error shows a page. | None known |
 | A real secret arrives by mistake. | SECRET-1 and SECRET-2 of the coding standard, and Section 12. | The secret was still sent over the network, so its owner should replace it. A secret that contains `&` and is sent without escapes falls apart into two parameters. If an equals sign and more text follow the `&`, the log records the text between them as a name. The log also records the scopes as they were sent. |
+| Data of a real tenant leaves the owner's computer, or the commands of Section 14.1 change an object of somebody else. | The closed sets and the ownership checks of Section 14.1. The owner types the name of the tenant before a change, and confirms again when it holds other objects. The administrator token stays in memory. | `contract/private/` holds working credentials and tokens until the owner deletes it. A public word in a report can also be a private name, which the report does not show. |
 | A test reaches the real service at `login.microsoftonline.com`, `graph.microsoft.com`, or `graph.windows.net`, as Section 7.3 describes. | Tests use invented secrets and tenants. | The emulator cannot log or stop requests that it never sees. |
 | Outbound provisioning is pointed at an internal address. | Only the control API and the seed file set targets. | The emulator can call any address that its host can reach. |
 | The generated CA stays trusted on a developer's computer. | The CA key is never written, as Section 7.1 says. The name of the CA tells a person who finds it where it came from. | A supplied CA is the user's responsibility. |
@@ -636,11 +723,13 @@ All pages were read on 2026-12-24 unless an entry says otherwise.
 - [APP-SP] Microsoft, "Apps and service principals", <https://learn.microsoft.com/en-us/entra/identity-platform/app-objects-and-service-principals>.
 - [ASSIGN] Microsoft, "appRoleAssignment resource type", Microsoft Graph, read on 2026-12-25, <https://learn.microsoft.com/en-us/graph/api/resources/approleassignment>.
 - [CERT] Microsoft, "Certificate credentials", <https://learn.microsoft.com/en-us/entra/identity-platform/certificate-credentials>.
+- [DELETED] Microsoft, "directory resource type", Microsoft Graph, read on 2026-12-25, <https://learn.microsoft.com/en-us/graph/api/resources/directory>.
 - [MSAL-GO] Microsoft, MSAL Go, `apps/confidential/confidential.go` at v1.10.1, <https://github.com/AzureAD/microsoft-authentication-library-for-go/blob/v1.10.1/apps/confidential/confidential.go>.
 - [MSAL-JAVA] Microsoft, "Instance discovery", MSAL Java, <https://learn.microsoft.com/en-us/entra/msal/java/advanced/instance-discovery>.
 - [MSAL-JS] Microsoft, MSAL.js, `UrlString.ts` and `Authority.ts` on the branch `dev`, <https://raw.githubusercontent.com/AzureAD/microsoft-authentication-library-for-js/dev/lib/msal-common/src/url/UrlString.ts>.
 - [MSAL-NET] Microsoft, "WithInstanceDiscovery", MSAL.NET, <https://learn.microsoft.com/en-us/dotnet/api/microsoft.identity.client.abstractapplicationbuilder-1.withinstancediscovery>.
 - [MSAL-PY] Microsoft, MSAL Python, `authority.py` on the branch `dev`, <https://raw.githubusercontent.com/AzureAD/microsoft-authentication-library-for-python/dev/msal/authority.py>.
 - [MSAL-PY-CACHE] Microsoft, MSAL Python 1.38.0, `msal/throttled_http_client.py`, read in the published package, <https://pypi.org/project/msal/1.38.0/>.
+- [PURGE] Microsoft, "Permanently delete item (directory object)", Microsoft Graph, 2025-11-17, <https://learn.microsoft.com/en-us/graph/api/directory-deleteditems-delete>.
 - [REFRESH] Microsoft, "Refresh tokens", <https://learn.microsoft.com/en-us/entra/identity-platform/refresh-tokens>.
 - [ROLLOVER] Microsoft, "Signing key rollover", <https://learn.microsoft.com/en-us/entra/identity-platform/signing-key-rollover>.

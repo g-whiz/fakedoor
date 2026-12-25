@@ -63,6 +63,15 @@ class Source:
         return bisect_left(self.newlines, offset) + 1
 
 
+def without_comments(text):
+    source = Source(text)
+    kept = list(source.text)
+    for token in source.tokens:
+        if token.kind == "comment":
+            kept[token.start:token.end] = " " * (token.end - token.start)
+    return "".join(kept)
+
+
 def read_source(path):
     data = Path(path).read_bytes()
     try:

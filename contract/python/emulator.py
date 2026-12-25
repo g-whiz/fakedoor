@@ -1,7 +1,6 @@
 """The emulator under test, and what a test registers in it."""
 
 import dataclasses
-import datetime
 import json
 import os
 import socket
@@ -12,9 +11,8 @@ from pathlib import Path
 
 import msal
 import requests
-from cryptography import x509
-from cryptography.hazmat.primitives import hashes, serialization
-from cryptography.hazmat.primitives.asymmetric import rsa
+
+from certificate import Certificate
 
 LOGIN_HOST = "login.microsoftonline.com"
 CLIENT = "11111111-2222-3333-4444-555555555555"
@@ -96,26 +94,6 @@ class Emulator:
         if not response.ok:
             raise RuntimeError(f"{method} {path}: {response.status_code}: {response.text}")
         return response.json() if response.content else None
-
-
-class Certificate:
-    """A self-signed certificate that exists only for this run."""
-
-    def __init__(self):
-        key = rsa.generate_private_key(65537, 2048)
-        name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "contract test")])
-        now = datetime.datetime.now(datetime.UTC)
-        builder = x509.CertificateBuilder().subject_name(name).issuer_name(name).public_key(key.public_key())
-        builder = builder.serial_number(x509.random_serial_number()).not_valid_before(now - datetime.timedelta(minutes=5))
-        certificate = builder.not_valid_after(now + datetime.timedelta(hours=1)).sign(key, hashes.SHA256())
-        self.pem = certificate.public_bytes(serialization.Encoding.PEM).decode()
-        self.private_key = key.private_bytes(
-            serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8, serialization.NoEncryption()
-        ).decode()
-
-    @property
-    def credential(self):
-        return {"private_key": self.private_key, "public_certificate": self.pem}
 
 
 @dataclasses.dataclass

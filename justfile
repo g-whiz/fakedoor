@@ -245,10 +245,19 @@ check-features:
 check-msrv:
     CARGO_BUILD_WARNINGS=deny cargo hack check ${CI:+--locked} --workspace --all-targets --rust-version
 
-# Run the contract tests with MSAL Python and MSAL Go in mode a, mode b, or both when none is given, in containers without a network. Needs Linux, uv, Go, and Docker, and building needs network access
+# Run the contract tests with MSAL Python and MSAL Go in mode a, mode b, or both when none is given, in containers without a network. Needs Linux, uv, Go, and Docker, and building needs network access. With observations, runs the checks for a real tenant against the emulator instead, and writes the reports to target/contract/observations/
 [group('rust')]
 contract *MODES:
     @scripts/contract-tests "$@"
+
+# Compare a real test tenant with the emulator: setup or teardown with --tenant and --client, observe or sign-in with --tenant. Contacts Microsoft and changes the tenant, so only the owner runs it. Run setup without options to read every step
+[group('tenant')]
+[no-exit-message]
+tenant *ARGS:
+    @UV_PYTHON_INSTALL_DIR="{{ justfile_directory() }}/target/contract/python" \
+        UV_PROJECT_ENVIRONMENT="{{ justfile_directory() }}/target/contract/venv" UV_MANAGED_PYTHON=1 \
+        PYTHONPATH="{{ justfile_directory() }}/contract/python:{{ justfile_directory() }}/scripts" PYTHONDONTWRITEBYTECODE=1 \
+        uv run --quiet --locked --no-build --project "{{ justfile_directory() }}/contract/python" python -m observations "$@"
 
 # Build the container image for the platform of this computer, named fakedoor or as FAKEDOOR_IMAGE says. CARGO_BUILD_JOBS limits the parallel compiler processes. Needs Docker and network access
 [group('image')]
