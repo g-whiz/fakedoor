@@ -2,13 +2,17 @@
 //! answers.
 
 use std::fmt;
+use std::net::IpAddr;
 
 use serde::Serialize;
 
+use crate::control::json_text;
 use crate::error::{Failure, Ids};
 use crate::fault::AppliedFault;
 use crate::form::Form;
 use crate::id::Guid;
+use crate::page::{ConsentPage, ErrorPage, FormPost, LoginPage};
+use crate::session::SessionToken;
 use crate::time::UnixTime;
 
 /// The parts of a request that every emulated endpoint reads.
@@ -29,6 +33,8 @@ pub struct Request<'a> {
     pub query: Form,
     /// The value of the header `client-request-id`.
     pub client_request_id: Option<&'a str>,
+    /// The address of the client, which a token can report as `ipaddr`.
+    pub address: Option<IpAddr>,
     /// The real time, read once for this request.
     pub now: UnixTime,
     /// The injected fault that applies to the request.
@@ -46,33 +52,63 @@ pub enum Body {
     Empty,
     /// JSON text.
     Json(String),
-    /// An HTML page.
-    Html(String),
+    /// A page with a form for a person, which no other site may show in a
+    /// frame.
+    LoginPage(LoginPage),
+    /// Another page of that kind.
+    ConsentPage(ConsentPage),
+    /// A page that sends a response to a client.
+    FormPost(FormPost),
+    /// A page that shows an error.
+    ErrorPage(ErrorPage),
+    /// No body, and an address for the header `Location`.
+    Redirect(String),
 }
 
-impl Body {
-    #[expect(
-        clippy::expect_used,
-        reason = "the types of this crate serialize without a map key that is no string"
-    )]
-    pub(crate) fn json(value: &impl Serialize) -> Self {
-        Self::Json(serde_json::to_string(value).expect("the value serializes"))
+/// The result of a request that succeeded.
+pub(crate) trait Outcome {
+    /// The HTTP status.
+    fn status(&self) -> u16 {
+        200
     }
 }
 
-/// Prints the kind of the body and not its text, which can hold a token.
+impl Outcome for Body {
+    fn status(&self) -> u16 {
+        match self {
+            Self::Redirect(_) => 302,
+            Self::Empty
+            | Self::Json(_)
+            | Self::LoginPage(_)
+            | Self::ConsentPage(_)
+            | Self::FormPost(_)
+            | Self::ErrorPage(_) => 200,
+        }
+    }
+}
+
+impl Body {
+    pub(crate) fn json(value: &impl Serialize) -> Self {
+        Self::Json(json_text(value))
+    }
+}
+
+/// Prints the kind of the body and not its text, which can hold a token or a code.
 impl fmt::Debug for Body {
     fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
         formatter.write_str(match self {
             Self::Empty => "Empty",
             Self::Json(_) => "Json(..)",
-            Self::Html(_) => "Html(..)",
+            Self::LoginPage(_) => "LoginPage(..)",
+            Self::ConsentPage(_) => "ConsentPage(..)",
+            Self::FormPost(_) => "FormPost(..)",
+            Self::ErrorPage(_) => "ErrorPage(..)",
+            Self::Redirect(_) => "Redirect(..)",
         })
     }
 }
 
 /// The answer of an emulated endpoint.
-#[derive(Debug)]
 pub struct Reply {
     status: Option<u16>,
     retry_after: Option<u32>,
@@ -80,7 +116,21 @@ pub struct Reply {
     request_id: Guid,
     client_request_id: Option<Guid>,
     body: Body,
+    session: Option<SessionToken>,
     log_line: Option<String>,
+}
+
+/// Leaves out the session, which is a secret.
+impl fmt::Debug for Reply {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Reply")
+            .field("status", &self.status)
+            .field("aadsts_code", &self.aadsts_code)
+            .field("request_id", &self.request_id)
+            .field("body", &self.body)
+            .finish_non_exhaustive()
+    }
 }
 
 impl Reply {
@@ -93,7 +143,7 @@ impl Reply {
     ) -> Self {
         let retry_after = outcome.as_ref().err().and_then(Failure::retry_after);
         let (status, aadsts_code, body) = match outcome {
-            Ok(body) => (Some(200), None, body),
+            Ok(body) => (Some(body.status()), None, body),
             Err(failure) => (
                 failure.status(),
                 failure.aadsts_code(),
@@ -107,8 +157,14 @@ impl Reply {
             request_id: ids.trace,
             client_request_id,
             body,
+            session: None,
             log_line,
         }
+    }
+
+    pub(crate) fn with_session(mut self, session: Option<SessionToken>) -> Self {
+        self.session = session;
+        self
     }
 
     /// The HTTP status code, or `None` if the caller has to close the
@@ -141,6 +197,13 @@ impl Reply {
     #[must_use]
     pub const fn client_request_id(&self) -> Option<Guid> {
         self.client_request_id
+    }
+
+    /// The session that the browser has to keep for its tenant, in place of an
+    /// earlier one.
+    #[must_use]
+    pub const fn session(&self) -> Option<&SessionToken> {
+        self.session.as_ref()
     }
 
     /// One line of JSON for the log of the process, for a request that no

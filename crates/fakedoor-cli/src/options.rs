@@ -3,16 +3,23 @@
 use std::fs::File;
 use std::io::{self, Read};
 use std::net::SocketAddr;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use clap::Parser;
 use fakedoor_server::{BaseUrl, Certificates, Config, Limits};
+
+use crate::error::ProgramError;
+
+/// The longest delay in whole seconds that a fault can name in milliseconds.
+const LONGEST_DELAY_SECONDS: u32 = u32::MAX / 1000;
 
 #[derive(Debug, Parser)]
 #[command(name = "fakedoor", version, about)]
 pub(crate) struct Options {
     /// Address and port to bind, where port 0 selects a free port
-    #[arg(long, value_name = "ADDRESS", default_value = "127.0.0.1:8443")]
+    #[arg(long, value_name = "ADDRESS", default_value_t = Config::DEFAULT_ADDRESS)]
     bind: SocketAddr,
 
     /// Public address that clients use [default: `https://localhost` with the bound port]
@@ -36,12 +43,16 @@ pub(crate) struct Options {
     tls_key_file: Option<PathBuf>,
 
     /// Largest request body of the emulated endpoints
-    #[arg(long, value_name = "BYTES", default_value_t = 64 * 1024)]
+    #[arg(long, value_name = "BYTES", default_value_t = Config::DEFAULT_PROTOCOL_BODY_BYTES)]
     max_body_bytes: usize,
 
     /// Largest request body of the control API, and largest seed file
-    #[arg(long, value_name = "BYTES", default_value_t = 4 * 1024 * 1024)]
+    #[arg(long, value_name = "BYTES", default_value_t = Config::DEFAULT_CONTROL_BODY_BYTES)]
     max_control_body_bytes: usize,
+
+    /// Largest number of open connections
+    #[arg(long, value_name = "COUNT", default_value_t = Config::DEFAULT_CONNECTIONS)]
+    max_connections: NonZeroUsize,
 
     /// Largest number of tenants
     #[arg(long, value_name = "COUNT", default_value_t = Limits::default().tenants())]
@@ -54,16 +65,30 @@ pub(crate) struct Options {
     /// Largest number of entries in the request log of a tenant
     #[arg(long, value_name = "COUNT", default_value_t = Limits::default().log_entries_per_tenant())]
     max_log_entries: usize,
+
+    /// Largest number of unexpired codes, and of sessions, in a tenant
+    #[arg(long, value_name = "COUNT", default_value_t = Limits::default().sign_ins_per_tenant())]
+    max_sign_ins: NonZeroUsize,
+
+    /// Longest delay that a fault can ask for
+    #[arg(
+        long,
+        value_name = "SECONDS",
+        default_value_t = Limits::default().injected_delay().as_secs(),
+        value_parser = clap::value_parser!(u64).range(1..=u64::from(LONGEST_DELAY_SECONDS))
+    )]
+    max_delay_seconds: u64,
 }
 
 impl Options {
-    /// Reads the seed file and returns the settings, or a message that names
-    /// the file that cannot be read.
-    pub(crate) fn into_config(self) -> Result<Config, String> {
+    /// Reads the seed file and returns the settings.
+    pub(crate) fn into_config(self) -> Result<Config, ProgramError> {
         let limits = Limits::default()
             .with_tenants(self.max_tenants)
             .with_objects_per_tenant(self.max_objects)
-            .with_log_entries_per_tenant(self.max_log_entries);
+            .with_log_entries_per_tenant(self.max_log_entries)
+            .with_sign_ins_per_tenant(self.max_sign_ins)
+            .with_injected_delay(Duration::from_secs(self.max_delay_seconds));
         let certificates = match (self.tls_cert_file, self.tls_key_file) {
             (Some(certificate_file), Some(key_file)) => Certificates::Supplied {
                 certificate_file,
@@ -78,14 +103,14 @@ impl Options {
             .with_certificates(certificates)
             .with_limits(limits)
             .with_protocol_body_bytes(self.max_body_bytes)
-            .with_control_body_bytes(self.max_control_body_bytes);
+            .with_control_body_bytes(self.max_control_body_bytes)
+            .with_connections(self.max_connections);
         if let Some(base_url) = self.base_url {
             config = config.with_base_url(base_url);
         }
         if let Some(path) = self.seed_file {
-            let seed = read_up_to(&path, self.max_control_body_bytes).map_err(|error| {
-                format!("cannot read the seed file {}: {error}", path.display())
-            })?;
+            let seed = read_up_to(&path, self.max_control_body_bytes)
+                .map_err(|source| ProgramError::SeedFile { path, source })?;
             config = config.with_seed(seed);
         }
         Ok(config)

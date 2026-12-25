@@ -8,7 +8,7 @@ use crate::error::{Failure, Ids};
 use crate::fault::AppliedFault;
 use crate::form::{Form, LoggableName};
 use crate::id::Guid;
-use crate::reply::Request;
+use crate::reply::{Outcome, Request};
 use crate::time::UnixTime;
 
 const MOST_NAMES: usize = 20;
@@ -64,6 +64,11 @@ impl Parameters {
         self.invalid = self.invalid.saturating_add(form.invalid_names());
     }
 
+    /// Records the client of a request that names it in no parameter.
+    pub(crate) fn set_client(&mut self, client_id: Option<Guid>) {
+        self.client_id = client_id;
+    }
+
     /// Records the grant. A grant type is kept only if it is one of `grants`,
     /// and a client ID only as a GUID, because a secret that was sent in their
     /// place has to stay out of the log.
@@ -117,7 +122,7 @@ pub(crate) struct Entry {
 }
 
 impl Entry {
-    pub(crate) fn new<T>(
+    pub(crate) fn new<T: Outcome>(
         request: &Request<'_>,
         parameters: Parameters,
         ids: Ids,
@@ -138,7 +143,10 @@ impl Entry {
             unrecognized_parameters: parameters.unrecognized,
             omitted_parameters: parameters.omitted,
             invalid_parameters: parameters.invalid,
-            status: failure.map_or(Some(200), Failure::status),
+            status: match outcome {
+                Ok(success) => Some(success.status()),
+                Err(failure) => failure.status(),
+            },
             aadsts_code: failure.and_then(Failure::aadsts_code),
             fault: request.fault.map(AppliedFault::id),
         }

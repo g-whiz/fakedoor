@@ -13,6 +13,7 @@
 | 103 URI | `invalid_grant` | 400 | `Same.` | A |
 | 104 | `invalid_grant` | 400 | `Text of {appId}.` | A |
 | 105 | `invalid_grant` | 400 | `{appId} and {appId}.` | A |
+| 109 | `invalid_grant` | 400 | `Text of {appId}.` | A |
 | 106 | page | 200 | `Same.` | A |
 | 107 | `invalid_grant` | 400 | `Absent.` | A |
 | 100 | `invalid_grant` | 400 | `Same.` | A |

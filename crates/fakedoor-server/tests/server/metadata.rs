@@ -1,3 +1,4 @@
+use fakedoor_server::Config;
 use hyper::{Method, StatusCode};
 use serde_json::json;
 
@@ -145,7 +146,7 @@ async fn instance_discovery_lists_the_own_host_first() {
 
 #[tokio::test]
 async fn instance_discovery_in_the_place_of_the_real_host_adds_no_entry() {
-    let config = fakedoor_server::Config::default().with_base_url(
+    let config = Config::default().with_base_url(
         "https://login.microsoftonline.com"
             .parse()
             .expect("the URL is valid"),
@@ -203,7 +204,6 @@ async fn endpoints_that_are_not_emulated_name_their_path() {
         format!("/{TENANT}/oauth2/v2.0/devicecode"),
         "/common/v2.0/.well-known/openid-configuration".to_owned(),
         "/organizations/discovery/v2.0/keys".to_owned(),
-        "/oidc/userinfo".to_owned(),
         "/v1.0/users".to_owned(),
         "/beta/".to_owned(),
         format!("/{TENANT}/saml2/x"),
@@ -227,24 +227,6 @@ async fn endpoints_that_are_not_emulated_name_their_path() {
 }
 
 #[tokio::test]
-async fn authorize_endpoint_answers_with_a_page_that_names_it() {
-    let server = TestServer::seeded(&seed()).await;
-    let path = format!("/{TENANT}/oauth2/v2.0/authorize?client_id=x");
-    let answer = server.client.get(&path).await;
-    assert_eq!(answer.status, StatusCode::BAD_REQUEST);
-    assert_eq!(
-        answer.header("content-type"),
-        Some("text/html; charset=utf-8")
-    );
-    assert_eq!(answer.header("x-dns-prefetch-control"), Some("on"));
-    assert!(
-        answer.text.contains("fakedoor does not emulate path"),
-        "{}",
-        answer.text
-    );
-}
-
-#[tokio::test]
 async fn unknown_paths_and_methods_get_an_empty_error_and_use_up_no_fault() {
     let server = TestServer::seeded(&seed()).await;
     let unknown = server.client.get(&format!("/{TENANT}/nothing")).await;
@@ -258,8 +240,34 @@ async fn unknown_paths_and_methods_get_an_empty_error_and_use_up_no_fault() {
         assert_eq!(refused.status, StatusCode::METHOD_NOT_ALLOWED);
         assert_eq!(refused.header("allow"), Some("GET, OPTIONS"));
     }
+    let preflight = server.client.send(Method::OPTIONS, &path, &[], "").await;
+    assert_eq!((preflight.status, &*preflight.text), (StatusCode::OK, ""));
+    for (name, value) in [("origin", "*"), ("methods", "GET, OPTIONS")] {
+        let name = format!("access-control-allow-{name}");
+        assert_eq!(preflight.header(&name), Some(value), "{name}");
+    }
     let after = server.client.get(&path).await;
     assert_eq!(after.status, StatusCode::INTERNAL_SERVER_ERROR);
     let long = server.client.get(&format!("/{}", "a".repeat(9000))).await;
     assert_eq!(long.status, StatusCode::URI_TOO_LONG);
+}
+
+#[tokio::test]
+async fn only_a_host_other_than_localhost_makes_browsers_keep_to_https() {
+    let always = Some("max-age=31536000; includeSubDomains");
+    for (base_url, expected) in [
+        ("https://localhost:8443", None),
+        ("https://entra.localhost:8443", None),
+        ("https://entra.test:8443", always),
+        ("https://notlocalhost:8443", always),
+    ] {
+        let config = Config::default()
+            .with_seed(seed().to_string().into_bytes())
+            .with_base_url(base_url.parse().expect("the URL is valid"));
+        let server = TestServer::start(config).await;
+        let path = format!("/{TENANT}/discovery/v2.0/keys");
+        let answer = server.client.get(&path).await;
+        let header = answer.header("strict-transport-security");
+        assert_eq!(header, expected, "{base_url}");
+    }
 }

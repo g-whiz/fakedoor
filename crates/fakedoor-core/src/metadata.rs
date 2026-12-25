@@ -8,7 +8,7 @@ use crate::error::{Aadsts, Failure};
 use crate::form::{Form, encode};
 use crate::id::TenantId;
 use crate::log::Parameters;
-use crate::reply::{Body, Reply, Request};
+use crate::reply::{Body, Outcome, Reply, Request};
 
 /// The OIDC scopes, which name no resource.
 pub(crate) const OIDC_SCOPES: [&str; 4] = ["openid", "profile", "email", "offline_access"];
@@ -73,6 +73,10 @@ struct Key<'a> {
     cloud_instance_name: &'static str,
     issuer: String,
 }
+
+impl Outcome for TenantId {}
+
+impl Outcome for Instance {}
 
 #[derive(Serialize)]
 struct Instance {

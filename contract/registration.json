@@ -1,0 +1,25 @@
+{
+  "users": [
+    { "userPrincipalName": "ada@alpha.test", "displayName": "Ada Example", "mail": "ada@alpha.test" }
+  ],
+  "applications": [
+    {
+      "appId": "11111111-2222-3333-4444-555555555555",
+      "displayName": "Orders Web",
+      "web": { "redirectUris": ["https://app.example/callback"] }
+    },
+    {
+      "appId": "66666666-7777-8888-9999-aaaaaaaaaaaa",
+      "displayName": "Orders API",
+      "identifierUris": ["api://orders"],
+      "appRoles": [{ "value": "Orders.Read.All", "allowedMemberTypes": ["Application"] }],
+      "api": { "requestedAccessTokenVersion": 2, "oauth2PermissionScopes": [{ "value": "read" }] },
+      "optionalClaims": { "accessToken": [{ "name": "idtyp" }, { "name": "email" }] },
+      "accessTokenLifetimeSeconds": 3600
+    }
+  ],
+  "servicePrincipals": [
+    { "appId": "11111111-2222-3333-4444-555555555555" },
+    { "appId": "66666666-7777-8888-9999-aaaaaaaaaaaa" }
+  ]
+}

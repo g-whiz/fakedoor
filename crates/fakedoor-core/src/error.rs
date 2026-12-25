@@ -3,10 +3,34 @@
 
 use serde::Serialize;
 
-use crate::catalogue::{self, Entry, fill};
+use crate::catalogue::{self, Known, fill};
 use crate::id::{ClientId, Guid, TenantId};
+use crate::page::ErrorPage;
 use crate::reply::Body;
+use crate::return_address::ReturnAddress;
 use crate::time::UnixTime;
+
+/// The error body of `UserInfo`, with its fields in the order of Entra ID.
+#[derive(Serialize)]
+struct GraphErrorBody<'a> {
+    error: GraphError<'a>,
+}
+
+#[derive(Serialize)]
+struct GraphError<'a> {
+    code: &'a str,
+    message: &'a str,
+    #[serde(rename = "innerError")]
+    inner_error: InnerError,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "kebab-case")]
+struct InnerError {
+    date: String,
+    request_id: Guid,
+    client_request_id: Guid,
+}
 
 /// An error of Entra ID with an AADSTS code.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -78,12 +102,130 @@ pub(crate) enum Aadsts {
         /// The time in `exp`, unless it is absent or unreadable.
         expiry: Option<UnixTime>,
     },
+    SeveralResources {
+        scope: String,
+    },
+    EmptyScope,
+    UserDisabled,
+    WrongReplyAddress {
+        actual: String,
+        provided: String,
+    },
+    WrongCodeVerifier,
+    CodeAlreadyRedeemed,
+    ConsentMissing {
+        client: ClientId,
+        client_name: String,
+    },
+    InvalidGrant,
+    GrantExpired,
+    CredentialOfPublicClient,
+    TokenForItself {
+        client: ClientId,
+        client_name: String,
+    },
+    CredentialParameterMissing,
+    CrossOriginRedemption {
+        origin: String,
+    },
+    UnregisteredReplyAddress {
+        reply_address: String,
+        client: ClientId,
+    },
+    NotSignedIn,
+    UserNotAssigned {
+        client: ClientId,
+        client_name: String,
+        user: String,
+    },
+    InvalidChallengeMethod,
+    InvalidChallengeSize,
+    ConsentDeclined,
+    ResponseTypeNotEnabled {
+        response_type: String,
+    },
 }
 
 impl Aadsts {
     /// The record of the error, and the values for its message.
-    fn record(&self) -> (Entry, Vec<(&'static str, String)>) {
-        match self {
+    #[expect(clippy::too_many_lines, reason = "each error has one short arm")]
+    fn record(&self) -> (Known, Vec<(&'static str, String)>) {
+        let (entry, values) = match self {
+            Self::UnregisteredReplyAddress {
+                reply_address,
+                client,
+            } => {
+                return (
+                    catalogue::UNREGISTERED_REPLY_ADDRESS,
+                    vec![
+                        ("reply_address", reply_address.clone()),
+                        ("client", client.to_string()),
+                    ],
+                );
+            }
+            Self::NotSignedIn => return (catalogue::NOT_SIGNED_IN, vec![]),
+            Self::UserNotAssigned {
+                client,
+                client_name,
+                user,
+            } => {
+                return (
+                    catalogue::USER_NOT_ASSIGNED,
+                    vec![
+                        ("client", client.to_string()),
+                        ("client_name", client_name.clone()),
+                        ("user", user.clone()),
+                    ],
+                );
+            }
+            Self::InvalidChallengeMethod => return (catalogue::INVALID_CHALLENGE_METHOD, vec![]),
+            Self::InvalidChallengeSize => return (catalogue::INVALID_CHALLENGE_SIZE, vec![]),
+            Self::ConsentDeclined => return (catalogue::CONSENT_DECLINED, vec![]),
+            Self::ResponseTypeNotEnabled { response_type } => {
+                return (
+                    catalogue::RESPONSE_TYPE_NOT_ENABLED,
+                    vec![("response_type", response_type.clone())],
+                );
+            }
+            Self::SeveralResources { scope } => {
+                (catalogue::SEVERAL_RESOURCES, vec![("scope", scope.clone())])
+            }
+            Self::EmptyScope => (catalogue::EMPTY_SCOPE, vec![]),
+            Self::UserDisabled => (catalogue::USER_DISABLED, vec![]),
+            Self::WrongReplyAddress { actual, provided } => (
+                catalogue::WRONG_REPLY_ADDRESS,
+                vec![("actual", actual.clone()), ("provided", provided.clone())],
+            ),
+            Self::WrongCodeVerifier => (catalogue::WRONG_CODE_VERIFIER, vec![]),
+            Self::CodeAlreadyRedeemed => (catalogue::CODE_ALREADY_REDEEMED, vec![]),
+            Self::ConsentMissing {
+                client,
+                client_name,
+            } => (
+                catalogue::CONSENT_MISSING,
+                vec![
+                    ("client", client.to_string()),
+                    ("client_name", client_name.clone()),
+                ],
+            ),
+            Self::InvalidGrant => (catalogue::INVALID_GRANT, vec![]),
+            Self::GrantExpired => (catalogue::GRANT_EXPIRED, vec![]),
+            Self::CredentialOfPublicClient => (catalogue::CREDENTIAL_OF_PUBLIC_CLIENT, vec![]),
+            Self::TokenForItself {
+                client,
+                client_name,
+            } => (
+                catalogue::TOKEN_FOR_ITSELF,
+                vec![
+                    ("client", client.to_string()),
+                    ("client_name", client_name.clone()),
+                ],
+            ),
+            Self::CredentialParameterMissing => (catalogue::CREDENTIAL_PARAMETER_MISSING, vec![]),
+            Self::CrossOriginRedemption { origin } => (
+                catalogue::CROSS_ORIGIN_REDEMPTION,
+                vec![("origin", origin.clone())],
+            ),
             Self::UnknownInstance => (catalogue::UNKNOWN_INSTANCE, vec![]),
             Self::ResourceNotFound { name, tenant } => (
                 catalogue::RESOURCE_NOT_FOUND,
@@ -182,7 +324,8 @@ impl Aadsts {
                     .filter_map(|(name, time)| Some((name, time?.to_rfc3339())));
                 (catalogue::ASSERTION_OUTSIDE_ITS_TIME, known.collect())
             }
-        }
+        };
+        (entry.into(), values)
     }
 }
 
@@ -220,12 +363,28 @@ pub(crate) enum Failure {
     Unmodelled {
         error: &'static str,
         feature: String,
-        presentation: Presentation,
+    },
+    /// The emulator holds as many objects of a kind as it can.
+    LimitReached {
+        /// The number and the kind, such as `10000 sessions`.
+        limit: String,
+    },
+    /// Another site sent the form of the login page.
+    CrossSiteForm,
+    /// `UserInfo` got no access token that it accepts.
+    InvalidAccessToken,
+    /// A failure that a person sees in a browser, or that a browser takes back
+    /// to the client.
+    Browser {
+        failure: Box<Self>,
+        target: Target,
     },
     /// The request body exceeds the limit of the emulator.
     BodyTooLarge,
     /// The request body did not arrive in the time that the emulator allows.
     BodyTimedOut,
+    /// Other request bodies take all memory that the emulator has for them.
+    NoMemoryForBody,
     /// The client cut the request body off or framed it wrongly.
     BodyInterrupted,
     /// No endpoint has this path.
@@ -241,6 +400,19 @@ pub(crate) enum Failure {
     },
     /// A fault asked for no answer at all.
     DroppedConnection,
+}
+
+/// Where a browser gets an error.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(crate) enum Target {
+    /// A page of the emulator.
+    Page,
+    /// The redirect URI of the client.
+    Client {
+        address: ReturnAddress,
+        /// The value of `error`, if it is not the usual one of the code.
+        error: Option<&'static str>,
+    },
 }
 
 impl From<Aadsts> for Failure {
@@ -272,50 +444,23 @@ struct ErrorBody<'a> {
     claims: Option<&'a str>,
 }
 
-impl<'a> ErrorBody<'a> {
-    /// An error of the emulator, which has no AADSTS code.
-    fn new(error: &'a str, text: &str, ids: Ids, now: UnixTime) -> Self {
-        let timestamp = now.to_error_timestamp();
-        Self {
-            error,
-            error_description: format!(
-                "{text} Trace ID: {} Correlation ID: {} Timestamp: {timestamp}",
-                ids.trace, ids.correlation
-            ),
-            error_codes: Vec::new(),
-            timestamp,
-            trace_id: ids.trace,
-            correlation_id: ids.correlation,
-            error_uri: None,
-            suberror: None,
-            claims: None,
-        }
-    }
-
-    fn with_code(
-        error: &'a str,
-        code: u32,
-        has_uri: bool,
-        message: &str,
-        ids: Ids,
-        now: UnixTime,
-    ) -> Self {
-        Self {
-            error_codes: vec![code],
-            error_uri: has_uri
-                .then(|| format!("https://login.microsoftonline.com/error?code={code}")),
-            ..Self::new(error, &format!("AADSTS{code}: {message}"), ids, now)
-        }
-    }
-}
-
 impl Failure {
     /// An unmodelled feature of a request with a JSON response.
     pub(crate) fn unmodelled(error: &'static str, feature: impl Into<String>) -> Self {
         Self::Unmodelled {
             error,
             feature: feature.into(),
-            presentation: Presentation::Json,
+        }
+    }
+
+    /// Shows the failure on a page, unless it already has a target.
+    pub(crate) fn on_page(self) -> Self {
+        match self {
+            Self::Browser { .. } => self,
+            failure => Self::Browser {
+                failure: Box::new(failure),
+                target: Target::Page,
+            },
         }
     }
 
@@ -323,10 +468,15 @@ impl Failure {
         match self {
             Self::Aadsts(error) => Some(error.record().0.code),
             Self::Injected(error) => Some(error.code),
-            Self::TokenMethod { .. } => Some(900_561),
+            Self::TokenMethod { .. } => Some(catalogue::TOKEN_METHOD.code),
+            Self::Browser { failure, .. } => failure.aadsts_code(),
             Self::Unmodelled { .. }
+            | Self::LimitReached { .. }
+            | Self::CrossSiteForm
+            | Self::InvalidAccessToken
             | Self::BodyTooLarge
             | Self::BodyTimedOut
+            | Self::NoMemoryForBody
             | Self::BodyInterrupted
             | Self::UnknownPath
             | Self::MethodNotAllowed
@@ -338,10 +488,19 @@ impl Failure {
     /// The HTTP status, or `None` if the client gets no answer.
     pub(crate) fn status(&self) -> Option<u16> {
         Some(match self {
-            Self::Aadsts(error) => error.record().0.status,
+            Self::Aadsts(error) => error.record().0.status.unwrap_or(400),
+            Self::Browser { failure, target } => match (&**failure, target) {
+                (Self::DroppedConnection, _) => return None,
+                (_, Target::Client { address, .. }) => address.status(),
+                (Self::Aadsts(_) | Self::Injected(_), Target::Page) => 200,
+                (failure, Target::Page) => return failure.status(),
+            },
             Self::TokenMethod { .. } => 200,
-            Self::Unmodelled { .. } | Self::BodyInterrupted => 400,
+            Self::Unmodelled { .. } | Self::LimitReached { .. } | Self::BodyInterrupted => 400,
+            Self::InvalidAccessToken => 401,
+            Self::CrossSiteForm => 403,
             Self::BodyTimedOut => 408,
+            Self::NoMemoryForBody => 503,
             Self::BodyTooLarge => 413,
             Self::UnknownPath => 404,
             Self::MethodNotAllowed => 405,
@@ -351,127 +510,221 @@ impl Failure {
         })
     }
 
-    pub(crate) const fn retry_after(&self) -> Option<u32> {
+    pub(crate) fn retry_after(&self) -> Option<u32> {
         match self {
+            Self::Browser { failure, .. } => failure.retry_after(),
             Self::InjectedStatus { retry_after, .. } => *retry_after,
-            _ => None,
+            Self::Aadsts(_)
+            | Self::TokenMethod { .. }
+            | Self::Unmodelled { .. }
+            | Self::LimitReached { .. }
+            | Self::CrossSiteForm
+            | Self::InvalidAccessToken
+            | Self::BodyTooLarge
+            | Self::BodyTimedOut
+            | Self::NoMemoryForBody
+            | Self::BodyInterrupted
+            | Self::UnknownPath
+            | Self::MethodNotAllowed
+            | Self::Injected(_)
+            | Self::DroppedConnection => None,
+        }
+    }
+
+    /// The value of `error`, and the text with the code if there is one.
+    fn description(&self) -> (String, String) {
+        let with_code = |code: u32, message: &str| format!("AADSTS{code}: {message}");
+        let refused = |reason: &str| {
+            (
+                "invalid_request".to_owned(),
+                format!("fakedoor refused the request, because {reason}."),
+            )
+        };
+        match self {
+            Self::Aadsts(error) => {
+                let (known, values) = error.record();
+                (
+                    known.error.unwrap_or("invalid_request").to_owned(),
+                    with_code(known.code, &fill(known.message, &values)),
+                )
+            }
+            Self::Injected(injected) => (
+                injected.error.clone(),
+                with_code(injected.code, &injected.message),
+            ),
+            Self::InjectedStatus { .. } => (
+                "temporarily_unavailable".to_owned(),
+                "Injected outcome.".to_owned(),
+            ),
+            Self::TokenMethod { method } => (
+                "invalid_request".to_owned(),
+                with_code(
+                    catalogue::TOKEN_METHOD.code,
+                    &fill(
+                        catalogue::TOKEN_METHOD.message,
+                        &[("method", method.clone())],
+                    ),
+                ),
+            ),
+            Self::Unmodelled { error, feature } => (
+                (*error).to_owned(),
+                format!("fakedoor does not emulate {feature}."),
+            ),
+            Self::LimitReached { limit } => {
+                refused(&format!("the tenant holds the limit of {limit}"))
+            }
+            Self::CrossSiteForm => refused("another site sent the form"),
+            Self::InvalidAccessToken => (
+                "InvalidAuthenticationToken".to_owned(),
+                "The access token is absent, expired, or not valid for this endpoint.".to_owned(),
+            ),
+            Self::BodyTooLarge => refused("its body exceeds the limit of the emulator"),
+            Self::BodyTimedOut => refused("its body did not arrive in time"),
+            Self::NoMemoryForBody => (
+                "temporarily_unavailable".to_owned(),
+                refused("the bodies of other requests take the memory for this one").1,
+            ),
+            Self::BodyInterrupted => refused("its body is incomplete"),
+            Self::Browser { failure, .. } => failure.description(),
+            Self::UnknownPath | Self::MethodNotAllowed | Self::DroppedConnection => {
+                (String::new(), String::new())
+            }
+        }
+    }
+
+    fn has_uri(&self) -> bool {
+        match self {
+            Self::Aadsts(error) => error.record().0.has_uri,
+            Self::Injected(injected) => injected.has_uri,
+            Self::TokenMethod { .. }
+            | Self::Unmodelled { .. }
+            | Self::LimitReached { .. }
+            | Self::CrossSiteForm
+            | Self::InvalidAccessToken
+            | Self::Browser { .. }
+            | Self::BodyTooLarge
+            | Self::BodyTimedOut
+            | Self::NoMemoryForBody
+            | Self::BodyInterrupted
+            | Self::UnknownPath
+            | Self::MethodNotAllowed
+            | Self::InjectedStatus { .. }
+            | Self::DroppedConnection => false,
         }
     }
 
     pub(crate) fn body(&self, ids: Ids, now: UnixTime) -> Body {
+        let (error, text) = self.description();
         match self {
-            Self::Aadsts(error) => {
-                let (entry, values) = error.record();
-                let message = fill(entry.message, &values);
-                Body::json(&ErrorBody::with_code(
-                    entry.error,
-                    entry.code,
-                    entry.has_uri,
-                    &message,
-                    ids,
-                    now,
-                ))
-            }
-            Self::Injected(injected) => Body::json(&ErrorBody {
-                suberror: injected.suberror,
-                claims: injected.claims.as_deref(),
-                ..ErrorBody::with_code(
-                    &injected.error,
-                    injected.code,
-                    injected.has_uri,
-                    &injected.message,
-                    ids,
-                    now,
-                )
-            }),
-            Self::InjectedStatus { .. } => Body::json(&ErrorBody::new(
-                "temporarily_unavailable",
-                "Injected outcome.",
-                ids,
-                now,
-            )),
-            Self::TokenMethod { method } => page_body(
-                &format!(
-                    "AADSTS900561: The endpoint only accepts POST, OPTIONS requests. Received a {method} request."
-                ),
-                ids,
-                now,
-            ),
-            Self::Unmodelled {
-                error,
-                feature,
-                presentation,
-            } => {
-                let text = format!("fakedoor does not emulate {feature}.");
-                match presentation {
-                    Presentation::Json => Body::json(&ErrorBody::new(error, &text, ids, now)),
-                    Presentation::Page => page_body(&text, ids, now),
-                }
-            }
-            Self::BodyTooLarge => refusal("its body exceeds the limit of the emulator", ids, now),
-            Self::BodyTimedOut => refusal("its body did not arrive in time", ids, now),
-            Self::BodyInterrupted => refusal("its body is incomplete", ids, now),
             Self::UnknownPath | Self::MethodNotAllowed | Self::DroppedConnection => Body::Empty,
+            Self::TokenMethod { .. } => page_body(text, ids, now),
+            Self::InvalidAccessToken => Body::json(&GraphErrorBody {
+                error: GraphError {
+                    code: &error,
+                    message: &text,
+                    inner_error: InnerError {
+                        date: now.to_rfc3339(),
+                        request_id: ids.trace,
+                        client_request_id: ids.correlation,
+                    },
+                },
+            }),
+            Self::Browser { failure, target } => match target {
+                Target::Page => page_body(text, ids, now),
+                Target::Client {
+                    address,
+                    error: other_error,
+                } => failure.respond_to_client(
+                    address,
+                    other_error.unwrap_or(&error),
+                    &text,
+                    ids,
+                    now,
+                ),
+            },
+            Self::Aadsts(_)
+            | Self::Injected(_)
+            | Self::InjectedStatus { .. }
+            | Self::Unmodelled { .. }
+            | Self::LimitReached { .. }
+            | Self::CrossSiteForm
+            | Self::BodyTooLarge
+            | Self::BodyTimedOut
+            | Self::NoMemoryForBody
+            | Self::BodyInterrupted => {
+                let (suberror, claims) = self.suberror_and_claims();
+                Body::json(&ErrorBody {
+                    error: &error,
+                    error_description: with_trace(&text, ids, now),
+                    error_codes: self.aadsts_code().into_iter().collect(),
+                    timestamp: now.to_error_timestamp(),
+                    trace_id: ids.trace,
+                    correlation_id: ids.correlation,
+                    error_uri: self.error_uri(),
+                    suberror,
+                    claims,
+                })
+            }
         }
+    }
+
+    fn suberror_and_claims(&self) -> (Option<&'static str>, Option<&str>) {
+        match self {
+            Self::Aadsts(error) => (error.record().0.suberror, None),
+            Self::Injected(injected) => (injected.suberror, injected.claims.as_deref()),
+            Self::TokenMethod { .. }
+            | Self::Unmodelled { .. }
+            | Self::LimitReached { .. }
+            | Self::CrossSiteForm
+            | Self::InvalidAccessToken
+            | Self::Browser { .. }
+            | Self::BodyTooLarge
+            | Self::BodyTimedOut
+            | Self::NoMemoryForBody
+            | Self::BodyInterrupted
+            | Self::UnknownPath
+            | Self::MethodNotAllowed
+            | Self::InjectedStatus { .. }
+            | Self::DroppedConnection => (None, None),
+        }
+    }
+
+    fn error_uri(&self) -> Option<String> {
+        self.aadsts_code()
+            .filter(|_| self.has_uri())
+            .map(|code| format!("https://login.microsoftonline.com/error?code={code}"))
+    }
+
+    fn respond_to_client(
+        &self,
+        address: &ReturnAddress,
+        error: &str,
+        text: &str,
+        ids: Ids,
+        now: UnixTime,
+    ) -> Body {
+        let description = with_trace(text, ids, now);
+        let error_uri = self.error_uri();
+        let mut parameters = vec![("error", error), ("error_description", &description)];
+        parameters.extend(error_uri.as_deref().map(|uri| ("error_uri", uri)));
+        address.respond(&parameters, &[])
     }
 }
 
-/// An error of the emulator itself, which cannot be mistaken for one of Entra
-/// ID.
-fn refusal(reason: &str, ids: Ids, now: UnixTime) -> Body {
-    let text = format!("fakedoor refused the request, because {reason}.");
-    Body::json(&ErrorBody::new("invalid_request", &text, ids, now))
-}
-
-fn page_body(text: &str, ids: Ids, now: UnixTime) -> Body {
-    Body::Html(format!(
-        "<!DOCTYPE html>\n<html lang=\"en\">\n<head><title>fakedoor: request error</title></head>\n<body>\n<p>{}</p>\n<p>Trace ID: {}</p>\n<p>Correlation ID: {}</p>\n<p>Timestamp: {}</p>\n</body>\n</html>\n",
-        escape_html(text),
+fn with_trace(text: &str, ids: Ids, now: UnixTime) -> String {
+    format!(
+        "{text} Trace ID: {} Correlation ID: {} Timestamp: {}",
         ids.trace,
         ids.correlation,
-        now.to_error_timestamp(),
-    ))
+        now.to_error_timestamp()
+    )
 }
 
-fn escape_html(text: &str) -> String {
-    let mut escaped = String::with_capacity(text.len());
-    for character in text.chars() {
-        match character {
-            '&' => escaped.push_str("&amp;"),
-            '<' => escaped.push_str("&lt;"),
-            '>' => escaped.push_str("&gt;"),
-            '"' => escaped.push_str("&quot;"),
-            '\'' => escaped.push_str("&#39;"),
-            other => escaped.push(other),
-        }
-    }
-    escaped
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{Failure, Ids, Presentation};
-    use crate::id::Guid;
-    use crate::reply::Body;
-    use crate::time::UnixTime;
-
-    #[test]
-    fn page_escapes_the_markup_of_a_request() {
-        let failure = Failure::Unmodelled {
-            error: "invalid_request",
-            feature: "path '/<script>&\"'".to_owned(),
-            presentation: Presentation::Page,
-        };
-        let ids = Ids {
-            trace: Guid::from_u128(1),
-            correlation: Guid::from_u128(2),
-        };
-        let Body::Html(page) = failure.body(ids, UnixTime::EPOCH) else {
-            panic!("the body is a page");
-        };
-        assert!(
-            page.contains("path &#39;/&lt;script&gt;&amp;&quot;&#39;."),
-            "{page}"
-        );
-    }
+fn page_body(text: String, ids: Ids, now: UnixTime) -> Body {
+    Body::ErrorPage(ErrorPage {
+        text,
+        trace_id: ids.trace,
+        correlation_id: ids.correlation,
+        timestamp: now.to_error_timestamp(),
+    })
 }

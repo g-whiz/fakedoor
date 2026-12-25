@@ -1,0 +1,406 @@
+//! The claims of access tokens and ID tokens.
+
+use std::net::IpAddr;
+
+use serde::Serialize;
+
+use crate::entropy::Generator;
+use crate::id::{ClientId, Guid, ObjectId, TenantId};
+use crate::keys::SigningKey;
+use crate::model::{AccessTokenClaim, Application, IdTokenClaim, TokenVersion};
+use crate::session::SignIn;
+use crate::tenant::Tenant;
+use crate::time::UnixTime;
+use crate::user::User;
+
+/// Entra ID dates a token this many seconds before it issues it.
+const BACKDATED_SECONDS: u64 = 300;
+const RANDOM_LIFETIME_SECONDS: std::ops::RangeInclusive<u32> = 3600..=5400;
+const ID_TOKEN_LIFETIME_SECONDS: u32 = 3600;
+
+/// The times of a token.
+#[derive(Clone, Copy, Serialize)]
+struct Times {
+    iat: u64,
+    nbf: u64,
+    exp: u64,
+}
+
+impl Times {
+    fn new(now: UnixTime, lifetime: u32) -> Self {
+        let issued = now.as_seconds().saturating_sub(BACKDATED_SECONDS);
+        Self {
+            iat: issued,
+            nbf: issued,
+            exp: now.as_seconds().saturating_add(u64::from(lifetime)),
+        }
+    }
+}
+
+/// The random values of one token.
+pub(crate) struct Randomness {
+    aio: String,
+    rh: String,
+    uti: String,
+    /// The lifetime of an access token, unless its resource sets one.
+    lifetime: u32,
+    /// The nonce of a token for Microsoft Graph.
+    nonce: String,
+}
+
+impl Randomness {
+    pub(crate) fn draw(generator: &mut Generator) -> Self {
+        Self {
+            aio: generator.text::<32>(),
+            rh: generator.text::<32>(),
+            uti: generator.text::<16>(),
+            lifetime: generator.number(&RANDOM_LIFETIME_SECONDS),
+            nonce: generator.text::<32>(),
+        }
+    }
+}
+
+/// The user of a delegated token.
+#[derive(Clone, Copy)]
+pub(crate) struct Delegator<'a> {
+    pub(crate) user: &'a User,
+    pub(crate) sign_in: &'a SignIn,
+    /// The granted scopes of Microsoft Graph, which hold the OIDC scopes.
+    pub(crate) graph_scopes: &'a [&'a str],
+}
+
+impl Delegator<'_> {
+    fn has(&self, scope: &str) -> bool {
+        self.graph_scopes.contains(&scope)
+    }
+}
+
+/// For whom an access token is.
+pub(crate) enum Subject<'a> {
+    /// The client itself, by its service principal.
+    Client(ObjectId),
+    /// A user, who granted the scopes to the client.
+    User {
+        delegator: Delegator<'a>,
+        /// The names of the scopes, with spaces between them.
+        scopes: String,
+    },
+}
+
+/// The decisions about an access token.
+pub(crate) struct Grant<'a> {
+    pub(crate) client: ClientId,
+    /// The value of `appidacr` and `azpacr`.
+    pub(crate) client_auth: &'static str,
+    pub(crate) subject: Subject<'a>,
+    pub(crate) resource: &'a Application,
+    /// The resource as the request named it.
+    pub(crate) identifier: &'a str,
+    pub(crate) roles: Vec<String>,
+    /// Whether the client declared the capability `cp1`.
+    pub(crate) has_capability: bool,
+}
+
+/// An access token without its signature.
+pub(crate) struct AccessToken {
+    claims: AccessTokenClaims,
+    pub(crate) expires_in: u32,
+    version: TokenVersion,
+    nonce: Option<String>,
+}
+
+/// The claims of an access token, of which each version and each kind of
+/// subject has its own subset.
+#[derive(Serialize)]
+struct AccessTokenClaims {
+    aud: String,
+    iss: String,
+    #[serde(flatten)]
+    times: Times,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    acr: Option<&'static str>,
+    aio: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    amr: Option<Vec<String>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    appid: Option<ClientId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    appidacr: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    azp: Option<ClientId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    azpacr: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    email: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    family_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    given_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    idp: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    idtyp: Option<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ipaddr: Option<IpAddr>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    oid: Option<ObjectId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    preferred_username: Option<String>,
+    rh: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    roles: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    scp: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sid: Option<Guid>,
+    sub: String,
+    tid: TenantId,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    unique_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    upn: Option<String>,
+    uti: String,
+    ver: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    xms_cc: Option<[&'static str; 1]>,
+}
+
+impl Grant<'_> {
+    /// Makes the token, with `v2_issuer` as the issuer of version 2.0.
+    pub(crate) fn issue(
+        self,
+        tenant: &Tenant,
+        v2_issuer: &str,
+        now: UnixTime,
+        randomness: Randomness,
+    ) -> AccessToken {
+        let version = self.resource.token_version;
+        let v1 = version == TokenVersion::V1;
+        let iss = match version {
+            TokenVersion::V1 => tenant
+                .settings
+                .v1_issuer
+                .clone()
+                .unwrap_or_else(|| format!("https://sts.windows.net/{}/", tenant.id)),
+            TokenVersion::V2 => v2_issuer.to_owned(),
+        };
+        let expires_in = self
+            .resource
+            .token_lifetime_seconds
+            .unwrap_or(randomness.lifetime);
+        let has_capability = self.has_capability && self.wants(AccessTokenClaim::XmsCc);
+        let mut claims = AccessTokenClaims {
+            aud: match version {
+                TokenVersion::V1 => self.identifier.to_owned(),
+                TokenVersion::V2 => self.resource.app_id.to_string(),
+            },
+            iss,
+            times: Times::new(now, expires_in),
+            acr: None,
+            aio: randomness.aio,
+            amr: None,
+            appid: v1.then_some(self.client),
+            appidacr: v1.then_some(self.client_auth),
+            azp: (!v1).then_some(self.client),
+            azpacr: (!v1).then_some(self.client_auth),
+            email: None,
+            family_name: None,
+            given_name: None,
+            idp: None,
+            idtyp: None,
+            ipaddr: None,
+            name: None,
+            oid: None,
+            preferred_username: None,
+            rh: randomness.rh,
+            roles: self.roles.clone(),
+            scp: None,
+            sid: None,
+            sub: String::new(),
+            tid: tenant.id,
+            unique_name: None,
+            upn: None,
+            uti: randomness.uti,
+            ver: if v1 { "1.0" } else { "2.0" },
+            xms_cc: has_capability.then_some(["cp1"]),
+        };
+        match &self.subject {
+            Subject::Client(principal) => {
+                claims.idp = v1.then(|| claims.iss.clone());
+                claims.idtyp = self.wants(AccessTokenClaim::Idtyp).then_some("app");
+                claims.oid = Some(*principal);
+                claims.sub = principal.0.to_string();
+            }
+            Subject::User { delegator, scopes } => {
+                self.describe_user(&mut claims, *delegator, version);
+                claims.scp = Some(scopes.clone());
+                claims.sub = tenant.subject(delegator.user.id, self.resource.app_id);
+            }
+        }
+        AccessToken {
+            claims,
+            expires_in,
+            version,
+            nonce: tenant.is_graph(self.resource).then_some(randomness.nonce),
+        }
+    }
+
+    fn wants(&self, claim: AccessTokenClaim) -> bool {
+        self.resource.wants_claim(claim)
+    }
+
+    fn describe_user(
+        &self,
+        claims: &mut AccessTokenClaims,
+        delegator: Delegator<'_>,
+        version: TokenVersion,
+    ) {
+        let v1 = version == TokenVersion::V1;
+        let Delegator { user, sign_in, .. } = delegator;
+        let name = || Some(user.principal_name.clone());
+        let by_choice = |claim| v1 || self.wants(claim);
+        let has_profile = delegator.has("profile");
+        if v1 {
+            claims.acr = Some("1");
+            claims.amr = Some(sign_in.methods.clone());
+            claims.unique_name = name();
+        } else if has_profile {
+            claims.preferred_username = name();
+        }
+        if v1 || has_profile {
+            claims.name.clone_from(&user.profile.display_name);
+            claims.oid = Some(user.id);
+        }
+        if self.wants(AccessTokenClaim::Email) {
+            claims.email.clone_from(&user.profile.mail);
+        }
+        if by_choice(AccessTokenClaim::FamilyName) {
+            claims.family_name.clone_from(&user.profile.surname);
+        }
+        if by_choice(AccessTokenClaim::GivenName) {
+            claims.given_name.clone_from(&user.profile.given_name);
+        }
+        if by_choice(AccessTokenClaim::Ipaddr) {
+            claims.ipaddr = sign_in.address;
+        }
+        if by_choice(AccessTokenClaim::Upn) {
+            claims.upn = name();
+        }
+        claims.idtyp = self.resource.wants_idtyp_of_users().then_some("user");
+        claims.sid = Some(sign_in.session_id);
+    }
+}
+
+impl AccessToken {
+    pub(crate) fn sign(&self, key: &SigningKey) -> String {
+        key.sign(&self.claims, self.version, self.nonce.as_deref())
+    }
+}
+
+/// An ID token without its signature.
+#[derive(Serialize)]
+pub(crate) struct IdToken {
+    aud: ClientId,
+    iss: String,
+    #[serde(flatten)]
+    times: Times,
+    aio: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    auth_time: Option<u64>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    email: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    family_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    given_name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ipaddr: Option<IpAddr>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    login_hint: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    name: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    nonce: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    oid: Option<ObjectId>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    preferred_username: Option<String>,
+    rh: String,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    roles: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    sid: Option<Guid>,
+    sub: String,
+    tid: TenantId,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    upn: Option<String>,
+    uti: String,
+    ver: &'static str,
+}
+
+/// The decisions about an ID token.
+pub(crate) struct Identification<'a> {
+    pub(crate) client: &'a Application,
+    pub(crate) delegator: Delegator<'a>,
+    pub(crate) roles: Vec<String>,
+    pub(crate) nonce: Option<String>,
+    /// Whether the request asks for the time of the sign-in.
+    pub(crate) wants_auth_time: bool,
+}
+
+impl Identification<'_> {
+    pub(crate) fn issue(
+        self,
+        tenant: &Tenant,
+        issuer: String,
+        now: UnixTime,
+        randomness: Randomness,
+    ) -> IdToken {
+        let Delegator { user, sign_in, .. } = self.delegator;
+        let wants = |claim| self.client.wants_id_token_claim(claim);
+        let has_profile = self.delegator.has("profile");
+        let name = || user.principal_name.clone();
+        let has_email = self.delegator.has("email") || wants(IdTokenClaim::Email);
+        let has_auth_time = self.wants_auth_time || wants(IdTokenClaim::AuthTime);
+        IdToken {
+            aud: self.client.app_id,
+            iss: issuer,
+            times: Times::new(now, ID_TOKEN_LIFETIME_SECONDS),
+            aio: randomness.aio,
+            auth_time: has_auth_time.then_some(sign_in.time.as_seconds()),
+            email: user.profile.mail.clone().filter(|_| has_email),
+            family_name: user
+                .profile
+                .surname
+                .clone()
+                .filter(|_| wants(IdTokenClaim::FamilyName)),
+            given_name: user
+                .profile
+                .given_name
+                .clone()
+                .filter(|_| wants(IdTokenClaim::GivenName)),
+            ipaddr: sign_in.address.filter(|_| wants(IdTokenClaim::Ipaddr)),
+            login_hint: wants(IdTokenClaim::LoginHint).then(|| user.login_hint()),
+            name: user.profile.display_name.clone().filter(|_| has_profile),
+            nonce: self.nonce,
+            oid: has_profile.then_some(user.id),
+            preferred_username: has_profile.then(name),
+            rh: randomness.rh,
+            roles: self.roles,
+            sid: wants(IdTokenClaim::Sid).then_some(sign_in.session_id),
+            sub: tenant.subject(user.id, self.client.app_id),
+            tid: tenant.id,
+            upn: wants(IdTokenClaim::Upn).then(name),
+            uti: randomness.uti,
+            ver: "2.0",
+        }
+    }
+}
+
+impl IdToken {
+    pub(crate) fn sign(&self, key: &SigningKey) -> String {
+        key.sign(self, TokenVersion::V2, None)
+    }
+}

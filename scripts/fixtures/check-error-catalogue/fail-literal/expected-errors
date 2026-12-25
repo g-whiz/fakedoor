@@ -1,0 +1,1 @@
+check-error-catalogue: crates/fakedoor-core/src/catalogue.rs: an Entry or a Known is built without one of its functions

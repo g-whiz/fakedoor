@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Approved |
-| Date | 2026-12-24 |
+| Date | 2026-12-25 |
 | Applies to | The crates `fakedoor-core`, `fakedoor-server`, and `fakedoor-cli`, and the contract tests |
 
 ## Abstract
@@ -58,14 +58,19 @@ These values cross the boundary between the server and the core:
 
 | Into the core | Out of the core |
 | --- | --- |
-| A parsed request, with its tenant segment, parameters, and credentials | A decision: a success, a protocol error, a redirect, or a page to show |
+| A parsed request, with its tenant segment, parameters, credentials, and client address | A decision: a success, a protocol error, a redirect, or the data of a page to show |
+| The sessions of a browser, one for each tenant, and the values of `Origin` and `Sec-Fetch-Site` | A new session for the browser to keep. The server reads and writes it as a cookie. |
 | The current real time, read for each call into the core. A request that a fault delays gets the time after the delay. | A fault to carry out: a status, a delay, or a dropped connection |
 | The response to an outbound SCIM request | The next outbound SCIM request, or the end of the run |
 | Entropy, when the emulator starts and when a tenant is created | Nothing |
 
 The core makes every time comparison itself, against the time it was given. It uses no JWT library to check an assertion, because such a library reads the system clock for `exp`, and the core gets each time from its caller.
 
-The server uses `axum` and `tokio`. TLS uses `rustls`, and signatures use `aws-lc-rs`, which `rustls` also uses. `x509-cert` reads the certificates of applications. It adds fewer crates than `x509-parser`, and all of them are under Apache-2.0 or MIT. The core writes the header of a token itself, because the order of its fields is part of the format. The tests validate tokens with another library, `jsonwebtoken`. The published crates `aws-lc-rs` 1.20.0 and `aws-lc-sys` 0.48.0 were read on 2026-12-24. They declare parts under ISC, Apache-2.0, MIT, and BSD-3-Clause, hold nothing under the old OpenSSL licence, and build without CMake or clang. `deny.toml` therefore allows ISC and BSD-3-Clause.
+The server uses `axum` and `tokio`. TLS uses `rustls`, and signatures use `aws-lc-rs`, which `rustls` also uses. `x509-cert` reads the certificates of applications. It adds fewer crates than `x509-parser`, and all of them are under Apache-2.0 or MIT.
+
+The core writes the header of a token itself, because the order of its fields is part of the format. The tests validate tokens with another library, `jsonwebtoken`.
+
+The published crates `aws-lc-rs` 1.20.0 and `aws-lc-sys` 0.48.0 were read on 2026-12-24. They declare parts under ISC, Apache-2.0, MIT, and BSD-3-Clause, hold nothing under the old OpenSSL licence, and build without CMake or clang. `deny.toml` therefore allows ISC and BSD-3-Clause.
 
 ## 5. State
 
@@ -76,7 +81,7 @@ Each object belongs to one tenant, and its identifier is unique only within that
 | Object | Identified by | Holds or refers to |
 | --- | --- | --- |
 | Tenant | `id`, a GUID | Domains, offset, random generator, secret for `sub`, `v1Issuer`, and two OBO switches: `oboCopySid`, on by default, and `oboCapExpiry`, off by default, which ends a token before its assertion |
-| Domain | DNS name, unique in the emulator | The tenant |
+| Domain | DNS name in lowercase, unique in the emulator, and no GUID, reserved segment, or path of Microsoft Graph | The tenant |
 | User | `id`, `userPrincipalName` | The properties in the next table, `amr`, and the time of the last session revocation |
 | Group | `id` | `displayName`, `securityEnabled`, `mailEnabled`, users and nested groups as members |
 | Application | `appId`, the client ID | `id`, and the properties in the next table |
@@ -84,8 +89,8 @@ Each object belongs to one tenant, and its identifier is unique only within that
 | App role assignment | `id` | `principalId`, `resourceId`, `appRoleId` |
 | Grant | `id` | `clientId`, `resourceId`, `consentType`, `principalId`, `scope` |
 | Agent identity | `appId` | `id`, and `blueprintAppId` for its parent application |
-| Session | Session ID (`sid`) | User, sign-in time, address of the sign-in |
-| Authorization code | Opaque value | User, client, redirect URI, scopes, challenge and method of Proof Key for Code Exchange (PKCE), `nonce`, session, used state |
+| Session | Secret value of a cookie | Session ID (`sid`), user, time and address of the sign-in, the `amr` of the user at that time |
+| Authorization code | Opaque value | User, client, redirect URI, scopes, challenge and method of Proof Key for Code Exchange (PKCE), `nonce`, a copy of the session, used state |
 | Refresh token | Opaque value | User, client, original scopes, time of issue, session |
 | Signing key | Key ID (`kid`) | Active, previous, or withdrawn |
 | Provisioning job | `appId` of its application | Configuration, links, run reports, and watermark, as `docs/design/provisioning.md` defines them |
@@ -97,17 +102,28 @@ Each object belongs to one tenant, and its identifier is unique only within that
 | User, contact | `streetAddress`, `city`, `state`, `postalCode`, `country`, `businessPhones`, `mobilePhone` |
 | Application, identity | `displayName`, `identifierUris`, `signInAudience` |
 | Application, redirect URIs | `web.redirectUris`, `publicClient.redirectUris`, `spa.redirectUris` |
-| Application, credentials | `passwordCredentials` with `secretText`, and `keyCredentials`, each with an optional `endDateTime`. A secret without one never expires. |
+| Application, credentials | `passwordCredentials` with `secretText`, and `keyCredentials`, each with an optional `endDateTime`. It has whole seconds, so a fraction is left out. A secret without one never expires. |
 | Application, as an API | `api.requestedAccessTokenVersion`, `api.oauth2PermissionScopes`, `api.preAuthorizedApplications`, `appRoles` |
 | Application, claims | `groupMembershipClaims`, `optionalClaims.accessToken`, and `optionalClaims.idToken`, such as `idtyp` with `include_user_token` |
 | Application, as a client | `requiredResourceAccess`, the permissions that `.default` asks consent for |
 | Application, emulator only | `accessTokenLifetimeSeconds` (600 to 86,399, or absent for a random lifetime) and `autoApproveUser` |
 
-- `mailNickname` defaults to the local part of `userPrincipalName`, and `manager` holds the `id` of a user.
+- `mailNickname` defaults to the local part of `userPrincipalName`, and `manager` holds the `id` of a user. An empty text counts as absent.
+- `userPrincipalName` is unique in the tenant without regard to case. Its domain can be one that the tenant does not list.
+- The path of a group shows and changes its members one by one. Only the body that creates a group can also list them, as IDs in `members`.
+- An app role assignment names a user, a group, or a service principal in `principalId`. An assignment to a group counts for its direct members only (Documented, [ASSIGN]). An application without app roles accepts an assignment of the role `00000000-0000-0000-0000-000000000000` (Documented, [ASSIGN]).
+- A redirect URI with a scheme other than `http` and `https` belongs to `publicClient` only, and one that a browser would run or show in place of leaving the page is an error. These are `about`, `blob`, `data`, `file`, `filesystem`, `javascript`, `vbscript`, and `view-source` (a design choice, so that a response never becomes a script).
+- `autoApproveUser` takes the `id` or the `userPrincipalName` of a user and returns the `id`.
+- A scope has `type` `User` and is enabled, because consent of an administrator is not emulated. The consent page shows its display name and its description.
+- `requiredResourceAccess` holds entries of `type` `Scope`. For Microsoft Graph, only the permissions in Section 6.5 of `docs/design/protocol.md` exist.
+- A change that would remove an assigned app role or a granted scope is an error, and so is a second grant between the same parties.
 - Phase one accepts only `Member` for `userType`, `AzureADMyOrg` for `signInAudience`, and `true` for `securityEnabled`, because guests, multi-tenant applications, and distribution lists are in phase two.
-- An entry of `keyCredentials` takes a certificate in `key`, as PEM text or as DER in base64. Other lines around the PEM text have no effect, but a second certificate or a private key is an error. The certificate needs an RSA key of 2,048 to 8,192 bits with the type `rsaEncryption`, because Section 6.3 of `docs/design/protocol.md` lists only RSA algorithms. The emulator derives the SHA-1 and SHA-256 thumbprints from it. A response shows them as `x5t` and `x5t#S256` in base64url, and never `key`. An application can have several certificates, but not the same one twice.
+- An entry of `keyCredentials` takes a certificate in `key`, as PEM text or as DER in base64. Other lines around the PEM text have no effect, but a second certificate or a private key is an error. The certificate needs an RSA key of 2,048 to 8,192 bits with the type `rsaEncryption`, because Section 6.3 of `docs/design/protocol.md` lists only RSA algorithms. The emulator derives the SHA-1 and SHA-256 thumbprints from it. A response shows them as `x5t` and `x5t#S256` in base64url, and never `key`. An application can have several certificates. An entry with the `x5t#S256` of a certificate and without `key` keeps that certificate, and an unknown one alone is an error. A thumbprint beside `key` has to match the certificate, so an entry that replaces a certificate leaves out the old ones.
+- An entry of `passwordCredentials` has a `keyId`, which every response shows. An entry with the `keyId` of a secret and without `secretText` keeps that secret, so a test can change an application and send it back. An entry with neither gets a new secret, and one with an unknown `keyId` alone is an error.
+- A response never holds a certificate, and holds a secret only if its request created that secret. The credentials of an application that was read therefore cannot create another application. A test that creates one from such a response replaces `passwordCredentials` and `keyCredentials`, or leaves them out.
+- An app role without `allowedMemberTypes` can be assigned to users and applications (a design choice). Without `api.requestedAccessTokenVersion`, a response shows the 1 that applies.
 - The `endDateTime` of a secret is compared with the emulated clock. The one of a certificate is compared with real time, like everything else that Section 6.1 says about an assertion.
-- Every new tenant holds a service principal for Microsoft Graph, because UserInfo needs a Graph token.
+- Every new tenant holds a service principal for Microsoft Graph, because UserInfo needs a Graph token. A grant names it by its object ID, so an entry in `servicePrincipals` with the `appId` of Microsoft Graph can choose that `id`.
 - An agent identity is a static object. In phase one, only token minting produces its tokens, because the flow that acquires them is in phase two.
 - An access token is not stored.
 
@@ -153,13 +169,19 @@ The server passes entropy into the core when it creates a tenant. The core seeds
 
 A test may set the seed. The same seed and the same requests in the same order then give the same values. Parallel requests have no fixed order, so their values can swap.
 
+Before the first release, a new version of the emulator can give other values for the same seed. Each release after it states whether it does (a design choice).
+
 ## 7. TLS and Host Names
 
 ### 7.1. Listener and Certificates
 
-One HTTPS listener serves the protocol and the control API. There is no plain HTTP listener in phase one. MSAL for Python, Go, and JavaScript reject an authority that is not `https`, and no exception for `localhost` was found in them [MSAL-PY] [MSAL-GO] [MSAL-JS]. The same is assumed for .NET and Java, because no source is recorded for them.
+One HTTPS listener serves the protocol and the control API. There is no plain HTTP listener in phase one.
 
-By default, the server creates a certificate authority (CA) named `Real Fake Doors Test CA` and a server certificate at each start. It writes the CA certificate to a configured path. The CA key stays in memory and is dropped after it signs. The server certificate covers the host of the base URL, `localhost`, `127.0.0.1`, and `::1`. A user can instead supply a certificate and a key as files, and the server then writes no CA file.
+MSAL for Python, Go, and JavaScript reject an authority that is not `https`, and no exception for `localhost` was found in them [MSAL-PY] [MSAL-GO] [MSAL-JS]. The same is assumed for .NET and Java, because no source is recorded for them.
+
+By default, the server creates a certificate authority (CA) named `Real Fake Doors Test CA` and a server certificate at each start. It writes the CA certificate to a configured path.
+
+The CA key stays in memory and is dropped after it signs. The server certificate covers the host of the base URL, `localhost`, `127.0.0.1`, and `::1`. A user can instead supply a certificate and a key as files, and the server then writes no CA file.
 
 In CI, a supplied, long-lived test certificate and CA are the recommended setup. The variables in Section 7.4 replace a client's default roots, so a client that also calls public hosts needs one file with the public roots and the test CA. With a generated CA, that file can be built only after the emulator has started, and every client has to start later still.
 
@@ -169,7 +191,9 @@ For outbound provisioning calls, the process setting `--outbound-ca-file` names 
 
 One emulator has one base URL, by default `https://localhost:8443`. The bind address and port are configurable, including port 443, and default to `127.0.0.1:8443`. The server answers a request with an unknown `Host` header using the base URL and never reflects the header.
 
-A browser on the host and a service in a container must therefore reach the emulator under the same name, or the issuer will not match for one of them. `localhost` cannot be that name, because inside a container it means the container itself. This compose file shares the name `entra.test`. The image is proposed and does not exist yet:
+A browser on the host and a service in a container must therefore reach the emulator under the same name, or the issuer will not match for one of them. `localhost` cannot be that name, because inside a container it means the container itself.
+
+This compose file shares the name `entra.test`. The image is proposed and does not exist yet:
 
 ```yaml
 services:
@@ -225,7 +249,7 @@ The control API lives at `{base}/_fakedoor/v1/`. It speaks JSON and has no authe
 - Every property name is in camelCase. An object or property that Microsoft Graph has keeps its Graph name and nesting, so that a reader can copy values from Graph documentation and the Graph subset of phase two can share the model.
 - A path identifies an application or its service principal by `{appId}`. The object ID appears only as the property `id`.
 - A test may supply any identifier or secret, and the emulator generates what is missing.
-- A request with a body needs `Content-Type: application/json`, so that a web page cannot send one with a plain form.
+- A POST or PATCH needs `Content-Type: application/json`, also without a body, so that a web page cannot send one with a plain form.
 - An unknown field is an error, because a misspelled setting would otherwise pass unnoticed.
 - An error has the form `{"error":{"code":"...","message":"..."}}`. A secret is returned only by the request that creates it.
 
@@ -239,7 +263,7 @@ Paths are relative to `/_fakedoor/v1`, and `{t}` stands for `/tenants/{tid}`.
 | Tenants and settings | `/tenants`, `{t}` | POST, GET, PATCH, DELETE |
 | Users | `{t}/users`, `{t}/users/{id}` | POST, GET, PATCH, and DELETE for a soft delete |
 | Deleted users | `{t}/directory/deletedItems/{id}` | GET, and DELETE for a permanent delete |
-| Restore a user | `{t}/directory/deletedItems/{id}/restore` | POST |
+| Restore a user | `{t}/directory/deletedItems/{id}/restore` | POST, with an empty body or `{}` |
 | Session revocation | `{t}/users/{id}/revokeSignInSessions` | POST |
 | Groups | `{t}/groups`, `{t}/groups/{id}` | POST, GET, PATCH, and DELETE, which is permanent |
 | Members | `{t}/groups/{id}/members`, `{t}/groups/{id}/members/{memberId}` | POST and GET, and DELETE for one member |
@@ -253,13 +277,15 @@ Paths are relative to `/_fakedoor/v1`, and `{t}` stands for `/tenants/{tid}`.
 | Faults, request log | `{t}/faults`, `{t}/requests` | GET and DELETE, and POST for faults |
 | Provisioning | `{t}/applications/{appId}/provisioning` | Defined in `docs/design/provisioning.md` |
 
-A soft-deleted user cannot sign in. `docs/design/provisioning.md` defines what each deletion sends to a target.
+A soft-deleted user cannot sign in, and appears in no list. The memberships, assignments, and grants of the user come back with a restore and end with the permanent delete.
+
+Another user can take the `userPrincipalName` meanwhile, and a restore then fails. `docs/design/provisioning.md` defines what each deletion sends to a target.
 
 Token minting signs whatever claims the test asks for, including an expired token or a wrong audience. It can also sign with a withdrawn key, which the tenant does not publish.
 
 ### 8.3. Examples
 
-The example here and the one in Section 9 show the proposed format, which the code does not implement in full yet. Section 9 shows the body of `POST /tenants`, whose response has status 201 and holds the tenant with its `id` and its `authority`.
+Section 9 shows the body of `POST /tenants`, whose response has status 201 and holds the tenant with its `id` and its `authority`.
 
 `POST {t}/faults` makes the next client credentials request fail:
 
@@ -299,17 +325,36 @@ The keys of an entry are the resource names of Section 8.2, such as `groups` and
 
 ## 10. Login Page
 
-The login page lists the enabled users of the tenant, and the person or browser test picks one. It has no password field and no CAPTCHA.
+The login page lists the enabled users of the tenant, and the person or browser test picks one. It has no password field and no CAPTCHA. The user that the parameter `login_hint` names, by the principal name or by the value of the claim `login_hint`, is selected already.
 
-A test without a browser sets `autoApproveUser`, and the authorize endpoint then signs in that user and redirects at once. Auto-approve never creates a grant, so the test creates it through the control API or the seed file. Section 5.4 of `docs/design/protocol.md` gives the outcome of a missing consent.
+The page shows at most 100 accounts, in the order of their principal names, and then says that `login_hint` selects any other one, who takes the last place. A value of `login_hint` over 1,024 bytes names nobody, and no user has a longer name (Section 13). A person who sends the page without a choice, or with a user who no longer exists, gets it again with a line that says so.
+
+The consent page follows if the client needs a permission without a grant. It lists every such permission, and accepting creates one grant for the user and each API. The page replaces the consent step of Entra ID, so its look is a design choice.
+
+Both pages are plain HTML that needs no script. Each has one form, which goes to `POST /{tid}/login`, a path of the emulator that Entra ID does not have.
+
+| Element | Name and value | `id` |
+| --- | --- | --- |
+| Radio button for each user, with a label | `user`, the object ID | `user-{object ID}` |
+| Buttons of the login page | `action`, `sign-in` or `cancel` | The value |
+| Buttons of the consent page | `action`, `accept` or `decline` | The value |
+| List of permissions on the consent page | None | `permissions` |
+
+Hidden fields carry the parameters of the authorize request and the session ID. The emulator checks these parameters again after each step and keeps no state for an open page, so several tabs do not disturb each other. An answer to the consent page of another session shows the login page again.
+
+A test without a browser sets `autoApproveUser`, and the authorize endpoint then signs in that user and redirects at once. It does so when the browser has no usable session, also with `prompt=login` and `prompt=select_account`, and it ignores `login_hint`. With `prompt=none`, only a session counts.
+
+Auto-approve never creates a grant, so the test creates it through the control API or the seed file. Section 5.4 of `docs/design/protocol.md` gives the outcome of a missing consent.
 
 ## 11. Fault Injection
 
-A fault belongs to one tenant. It matches on any combination of `endpoint`, `grantType`, `appId`, `userId`, and `resource`, and applies to the next `count` matching requests, 1 by default. When several match, the oldest applies. Without `match`, it matches every request to an endpoint that a fault can name. A new MSAL client asks for discovery first, so a fault that is meant for its token request needs `"endpoint": "token"`.
+A fault belongs to one tenant. It matches on any combination of `endpoint`, `grantType`, `appId`, `userId`, and `resource`, and applies to the next `count` matching requests, 1 by default. When several match, the oldest applies.
 
-`endpoint` is `discovery`, `keys`, or `token`, and later milestones add the endpoints that they build. A preflight request, a wrong method, and an endpoint that is not emulated use up no fault.
+Without `match`, it matches every request to an endpoint that a fault can name. A new MSAL client asks for discovery first, so a fault that is meant for its token request needs `"endpoint": "token"`.
 
-`userId` is the `id` of the user whose session, code, refresh token, or assertion the request uses. `resource` is the client ID or an Application ID URI of the requested resource. A fault that names either one does not match a request without it.
+`endpoint` is `discovery`, `keys`, `token`, `authorize`, or `userinfo`, and later milestones add the endpoints that they build. The forms of the login page and of the consent page belong to `authorize`. A preflight request, a wrong method, and an endpoint that is not emulated use up no fault.
+
+`userId` is the `id` of the user whose session, code, refresh token, or assertion the request uses. For the form of the login page, it is the chosen user, and without a session, it is the one in `autoApproveUser`. `resource` is the client ID or an Application ID URI of the requested resource. A fault that names either one does not match a request without it.
 
 | Outcome | Effect |
 | --- | --- |
@@ -318,44 +363,64 @@ A fault belongs to one tenant. It matches on any combination of `endpoint`, `gra
 | `delayMs` | The server waits, then processes the request normally. It does so also if the client gives up. |
 | `dropConnection` | The server closes the connection without a response. The request is not processed. |
 
-Section 11 of `docs/design/protocol.md` records the `error` value and HTTP status of each AADSTS code. For a code without a record of one of them, the control API rejects a fault that lacks it. A fault has exactly one outcome, and a combination of fields in which one would have no effect is an error.
+Section 11 of `docs/design/protocol.md` records the `error` value and HTTP status of each AADSTS code. For a code without a record of one of them, the control API rejects a fault that lacks it.
 
-A response to `POST` and an entry in the list show a fault with its `id` and with the `count` that is left. A fault whose count is used up leaves the list. The request log names the `id` as `fault`. A seed file cannot hold faults.
+At the authorize endpoint, `aadsts` redirects to the client if the redirect URI is registered, and otherwise shows a page, so a fault that names this endpoint accepts neither `status` nor `claims`. A fault with `status` always shows a page.
+
+The errors of UserInfo have no AADSTS code, so a fault that names it cannot have `aadsts`, and a fault with `aadsts` passes over a request to it.
+
+A fault has exactly one outcome, and a combination of fields in which one would have no effect is an error.
+
+A response to `POST` and an entry in the list show a fault with its `id` and with the `count` that is left. A fault whose count is used up leaves the list.
+
+The request log names the `id` as `fault`. A seed file cannot hold faults.
 
 `count` counts requests that reach the emulator, as the request log shows them, and a client can report one fault more often. MSAL Python 1.38.0 caches an HTTP 400 for 60 s and returns it to each identical request [MSAL-PY-CACHE]. It caches a 429, a 5xx, or any response with `Retry-After` for the period in that header, or for 5 s without one, and returns it to requests with the same client, scope, and account.
 
-A client can also hide a fault. The `net/http` package of Go repeats a GET by itself when a reused connection closes without a response. A dropped connection with a `count` of 1 on `discovery` or `keys` is therefore invisible to such a client, except on a new connection. It does not repeat the POST of a token request.
+A client can also hide a fault. The `net/http` package of Go repeats a GET by itself when a reused connection closes without a response, but not the POST of a token request. A dropped connection with a `count` of 1 on `discovery` or `keys` is therefore invisible to such a client, except on a new connection.
 
 Conditional Access, multi-factor authentication, and continuous access evaluation appear only as injected outcomes. No source states the rule by which Entra ID chooses between `invalid_grant` and `interaction_required` for the same code, so a policy engine would have to invent it.
 
 ## 12. Request Log
 
-Each tenant keeps a log of the requests that named it. An entry holds the emulated time, method, path without the query string, grant type, client ID, scopes, correlation ID, parameter names, HTTP status, AADSTS code, and applied fault. A request whose connection a fault closed has no status.
+Each tenant keeps a log of the requests that named it, for UserInfo by the claim `tid` of the access token. An entry holds the emulated time, method, path without the query string, grant type, client ID, scopes, correlation ID, parameter names, HTTP status, AADSTS code, and applied fault. A request whose connection a fault closed has no status.
 
-An entry never holds a secret, the value of an unrecognized parameter, or a response body. EMU-6 of `docs/rust-coding-standards.md` defines which parameter names are recorded. A client ID is recorded only as a GUID. A grant type is recorded only if Section 6.6 or Section 12 of `docs/design/protocol.md` names it, and as `(unrecognized)` otherwise. A request that names no existing tenant goes only to the process log, under the same rules. A thread of its own writes that log to standard error, so a reader that stops reading holds up neither a request nor the shutdown.
+The entry for a form of the login page or of the consent page describes the authorize request that the form continues, with the parameter names of the form. An entry never holds a secret, the value of an unrecognized parameter, or a response body. EMU-6 of `docs/rust-coding-standards.md` defines which parameter names are recorded.
+
+A client ID is recorded only as a GUID. A grant type is recorded only if Section 6.6 or Section 12 of `docs/design/protocol.md` names it, and as `(unrecognized)` otherwise. A request that names no existing tenant goes only to the process log, under the same rules.
+
+The process log also has a line when the operating system begins to refuse new connections, such as for too many open files. A thread of its own writes the log to standard error, so a reader that stops reading holds up neither a request nor the shutdown.
 
 ## 13. Limits
 
-These defaults are proposed and have not been measured. The rows for bodies, tenants, directory objects, and request log entries are configurable at startup.
+These defaults are proposed and have not been measured. The rows for request bodies, connections, tenants, directory objects, codes, sessions, refresh tokens, request log entries, and the injected delay are configurable at startup. The memory of all request bodies follows from the largest one.
 
 | Limit | Default | When it is reached |
 | --- | --- | --- |
 | Request body, emulated endpoints | 64 KiB | HTTP 413, or the usual answer if the endpoint does not use the body. Then the connection closes. |
+| Form of the login page or the consent page | Four times the limit of the row above or of a query, whichever is more, and 1 KiB, because it repeats the request in an encoding | HTTP 413 |
 | Request body, control API and seed file | 4 MiB | HTTP 413, or the start fails |
+| All request bodies above 64 KiB together | 64 MiB, or the largest body if that is more | HTTP 503, with the error `temporarily_unavailable` at an OAuth endpoint. Then the connection closes. |
+| Open connections | 1,024 | Another client waits until a connection closes |
 | Tenants, and directory objects in a tenant | 1,000, and 10,000 | The control API returns an error |
 | Path and query of a request | 8 KiB | HTTP 414 |
 | Header of a request | 100 fields, and about 400 KiB | HTTP 431 |
 | Handshake of TLS | 10 s, and 1,024 at once | The connection closes, or waits for a place |
 | Wait for the header of a request, which includes an idle connection | 60 s | The connection closes |
+| Wait for a client that does not read an answer | 60 s | The connection closes |
 | Wait for the body of a request | 30 s | HTTP 408, or the usual answer if the endpoint does not use the body. Then the connection closes. |
 | Open requests at the shutdown | 5 s | The connection closes |
+| Members of all groups in a tenant | 100,000 | The control API returns an error |
+| `userPrincipalName` | 1,024 bytes, so that `login_hint` reaches every user | The control API returns an error, or the start fails |
+| Slashes in the value of a scope | 15, because a request does not show where the resource ends. The value cannot end with `/.default` either, which names all scopes of an API. | The control API returns an error, or the start fails |
 | Domains of a tenant | 1,000 | The control API returns an error |
 | Names and scopes in a log entry | 20 recognized names, 20 others, and 10 scopes | The rest is counted in `omittedParameters` and `omittedScopes` |
 | Text in a log entry | 256 bytes for each path, scope, or other value | The text is cut and ends in `...` |
-| Unexpired codes, sessions, and refresh tokens in a tenant | 10,000 each | The request fails with HTTP 400 |
+| Unexpired codes, and unexpired refresh tokens, in a tenant | 10,000 each | The request fails with HTTP 400. Consent also fails like this at the limit of directory objects. |
+| Sessions in a tenant | 10,000 | The least recently used session ends, and its browser gets the login page |
 | Request log entries in a tenant | 1,000 | The oldest entry is dropped, and a counter records it |
 | Lines that wait for the process log | 1,024 | The line is lost |
-| Injected delay | 30 s | The control API rejects the fault |
+| Injected delay | 30 s, and at most 4,294,967 s | The control API rejects the fault |
 | Faults in a tenant | 1,000 | The control API returns an error |
 | Text in a fault, such as `message` or `claims` | 8 KiB | The control API rejects the fault |
 | Values of `claims` that faults returned, in a tenant | 100 | The oldest value is forgotten |
@@ -363,19 +428,37 @@ These defaults are proposed and have not been measured. The rows for bodies, ten
 | Exchanges in a run report | 10,000 | The rest are left out, and the report says so |
 | Response body from a provisioning target | 1 MiB | A transport failure, as Section 11 of `docs/design/provisioning.md` says |
 
-No limit applies to a client that sends requests and never reads the answers. Its connection holds the answers until the client closes it or the server stops.
+At the limit of connections, everything waits, including `/health`. A connection whose client does nothing closes after 60 s, so this is how long idle clients can hold up another one.
 
-Expired codes, sessions, and refresh tokens are removed before a limit is applied. A limit response states that it comes from the emulator and carries no AADSTS code.
+A body stays in memory if it has the method POST or PATCH and the content type of its API, also at a path that does not exist. The server reads any other body and discards it, so that the connection can serve the next request.
+
+A body takes memory only as its bytes arrive, so a client that announces a large body and sends nothing takes none. No body waits for memory, because several bodies that have arrived in part could wait for each other.
+
+After a body exceeds its limit or finds no memory, the server still reads and discards up to 64 MiB of it for up to 5 s, so that a client that writes its whole request first gets the answer. A client that still writes after that can find the connection closed without an answer. A client that sent `Expect: 100-continue` with a length above the limit gets the answer at once.
+
+Expired codes and refresh tokens are removed before a limit is applied. A session costs nobody a failure at its limit, because an application that starts each sign-in without a cookie would otherwise block its tenant for a day (a design choice). One startup setting covers codes, sessions, and refresh tokens, each up to that number.
+
+Up to 10,000 codes with their parameters can therefore stay in memory, and nearly all of a request body can be in one of them. A limit response states that it comes from the emulator and carries no AADSTS code.
 
 ## 14. Contract Tests
 
 Contract tests drive the emulator with real client libraries: MSAL Python in `contract/python/` and MSAL Go in `contract/go/`. CI runs them against the emulator on every change, which shows that the libraries accept its responses. `uv.lock` pins every Python package by hash, and `go.sum` every Go module.
 
-Each run covers mode A and mode B. The tests, the libraries, and the emulator share one container that has no network, so no request can reach the real service. For mode B, the hosts file of the container maps the login host to the loopback address. The suite resolves the login host before it starts the emulator, and it fails unless mode B finds only that address and mode A finds none.
+Each run covers mode A and mode B. The tests, the libraries, and the emulator share one container that has no network, so no request can reach the real service.
 
-A person who holds credentials for a test tenant can run the same suite by hand against the real service, which shows that its expectations are true. Tests of faults, the clock, and other emulator features are marked emulator-only and are left out. The mark is `emulator_only` in Python and a name that starts with `TestEmulatorOnly` in Go. A test that uses the emulator itself and lacks the mark fails.
+For mode B, the hosts file of the container maps the login host to the loopback address. The suite resolves the login host before it starts the emulator, and it fails unless mode B finds only that address and mode A finds none.
 
-Such a run writes recordings to `contract/recordings/`. The recorder replaces every identifier and secret before it writes, and a person reviews the result before a commit. Comparison ignores values that change between runs, such as GUIDs, times, and signatures. Recordings from other projects sit in the same directory, each with its origin, revision, and licence file.
+Both libraries tolerate wrong content in the instance discovery document, so the suite proves only that the emulator serves it. The metadata tests of the crate `fakedoor-server` check its content.
+
+The run also fails when a test is skipped, or when fewer tests pass than the file `minimum-tests` in the directory of the suite says. Both suites register the applications in `contract/registration.json`.
+
+A person who holds credentials for a test tenant can run the same suite by hand against the real service, which shows that its expectations are true. Tests of faults, the clock, and other emulator features are marked emulator-only and are left out.
+
+The mark is `emulator_only` in Python and a name that starts with `TestEmulatorOnly` in Go. A test that uses the emulator itself and lacks the mark fails.
+
+A run against the real service writes recordings to `contract/recordings/`. The recorder replaces every identifier and secret before it writes, and a person reviews the result before a commit. Comparison ignores values that change between runs, such as GUIDs, times, and signatures.
+
+Recordings from other projects sit in the same directory, each with its origin, revision, and licence file.
 
 When sources conflict, the design records the conflict and follows the first of these that exists: a capture by this project, a recent capture by others, Microsoft's documentation, the behaviour of a client library, or an assumption.
 
@@ -400,17 +483,22 @@ The emulator assumes that everyone who can reach it is trusted. It defends its h
 | Forged tokens. The signing keys are public. | The start page says so. The default v2.0 issuer names the emulator's host. | v1.0 tokens carry the real `sts.windows.net` issuer, and mode B uses the real v2.0 issuer. A system that skips signature checks, or trusts the public keys, accepts them. |
 | Anyone who reaches the control API controls the emulator. | The default bind address is loopback. | A container binds a wider address. |
 | A web page sends requests to the control API. | The control API requires the JSON content type and sends no cross-origin headers. | A local program is not stopped. |
+| A page of another site answers the login page or the consent page. | The emulator refuses the form if `Sec-Fetch-Site` is present and is not `same-origin`, or if only `Origin` is present and names another origin. No page can remove these headers. Other sites cannot show either page in a frame (`X-Frame-Options: DENY`). | A client that sends neither header is accepted, because it is no browser. |
+| A session is stolen or guessed. | The cookie holds 32 random bytes, which no token, log, or page shows. It is `Secure` and `HttpOnly`, and its name has the prefix `__Host-`. `SameSite` is `None`, because a client can open the authorize endpoint in a frame or by a form post from its own site. | Any site can start a silent sign-in, as with Entra ID, but the response goes only to a registered redirect URI. |
+| A request injects a script or an open redirect. | Every text on a page is escaped. Before the redirect URI is known to be registered, an error shows a page. | None known |
 | A real secret arrives by mistake. | SECRET-1 and SECRET-2 of the coding standard, and Section 12. | The secret was still sent over the network, so its owner should replace it. A secret that contains `&` and is sent without escapes falls apart into two parameters. If an equals sign and more text follow the `&`, the log records the text between them as a name. The log also records the scopes as they were sent. |
 | A test reaches the real service, as Section 7.3 describes. | Tests use invented secrets and tenants. | The emulator cannot log or stop requests that it never sees. |
 | Outbound provisioning is pointed at an internal address. | Only the control API and the seed file set targets. | The emulator can call any address that its host can reach. |
 | The generated CA stays trusted on a developer's computer. | The CA key is never written, as Section 7.1 says. The name of the CA tells a person who finds it where it came from. | A supplied CA is the user's responsibility. |
-| Oversized or malformed input. | Section 13, and errors in place of panics. | A flood of requests slows the emulator, because signing uses CPU time. |
+| Oversized or malformed input. | Section 13, and errors in place of panics. | A flood of requests slows the emulator, because signing uses CPU time. A client that opens every connection and keeps them busy keeps others out. A client that sends more than 32 MiB in unfinished bodies can make other bodies above 64 KiB fail with HTTP 503 until its own time out after 30 s. |
 
 Dependencies follow Section 12 of the coding standard. `aws-lc-sys` compiles native code in a build script, so building the emulator runs code from that dependency.
 
 ## 18. Operational Considerations
 
-At startup, the program reads its configuration and the seed file, binds the address, creates the tenants of the seed, prepares the certificates, and writes the CA file. It binds before the last three steps, because the default base URL needs the port, and because a second start on the same address then fails before it replaces the CA file of the first. It then prints the base URL on standard output and accepts connections. Port 0 selects a free port, which the default base URL uses.
+At startup, the program reads its configuration and the seed file, binds the address, creates the tenants of the seed, prepares the certificates, and writes the CA file. It binds before the last three steps, because the default base URL needs the port, and because a second start on the same address then fails before it replaces the CA file of the first.
+
+It then prints the base URL on standard output and accepts connections. Port 0 selects a free port, which the default base URL uses.
 
 An open port does not mean that the emulator is ready, because connections wait until the start is complete. A script waits for that line, or for HTTP 200 from `/_fakedoor/v1/health`. On `SIGTERM` or `SIGINT`, the server stops accepting connections, finishes open requests within a short limit, and exits with status 0.
 
@@ -429,9 +517,10 @@ No crate has a Cargo feature. Linux on x86-64 and ARM64 is proposed for the bina
 
 ## 19. References
 
-All pages were read on 2026-12-24.
+All pages were read on 2026-12-24 unless an entry says otherwise.
 
 - [APP-SP] Microsoft, "Apps and service principals", <https://learn.microsoft.com/en-us/entra/identity-platform/app-objects-and-service-principals>.
+- [ASSIGN] Microsoft, "appRoleAssignment resource type", Microsoft Graph, read on 2026-12-25, <https://learn.microsoft.com/en-us/graph/api/resources/approleassignment>.
 - [CERT] Microsoft, "Certificate credentials", <https://learn.microsoft.com/en-us/entra/identity-platform/certificate-credentials>.
 - [MSAL-GO] Microsoft, MSAL Go, `apps/confidential/confidential.go` at v1.10.1, <https://github.com/AzureAD/microsoft-authentication-library-for-go/blob/v1.10.1/apps/confidential/confidential.go>.
 - [MSAL-JAVA] Microsoft, "Instance discovery", MSAL Java, <https://learn.microsoft.com/en-us/entra/msal/java/advanced/instance-discovery>.

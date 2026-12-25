@@ -13,11 +13,11 @@ use crate::id::Guid;
 
 /// Every request compares itself with the faults of its tenant.
 const MOST_FAULTS: usize = 1000;
-const LONGEST_DELAY_MS: u32 = 30_000;
 const LONGEST_TEXT_BYTES: usize = 8 * 1024;
 const ERROR_STATUS: std::ops::RangeInclusive<u16> = 400..=599;
 const DEFAULT_MESSAGE: &str = "Injected outcome.";
 const TOO_MANY_REQUESTS: u16 = 429;
+const BAD_REQUEST: u16 = 400;
 
 /// An endpoint that a fault can name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -26,6 +26,9 @@ pub(crate) enum Endpoint {
     Discovery,
     Keys,
     Token,
+    /// The authorize endpoint, and the forms of the pages that it shows.
+    Authorize,
+    Userinfo,
 }
 
 #[derive(Debug, Deserialize)]
@@ -93,13 +96,32 @@ enum Outcome {
 
 /// What the faults of a tenant are compared with.
 #[derive(Debug)]
-pub(crate) struct Traits<'a> {
+pub(crate) struct Traits {
     pub(crate) endpoint: Endpoint,
-    pub(crate) grant_type: Option<&'a str>,
+    pub(crate) grant_type: Option<String>,
     pub(crate) app_id: Option<Guid>,
-    pub(crate) scope: Option<&'a str>,
+    pub(crate) user_id: Option<Guid>,
+    pub(crate) scope: Option<String>,
     /// The requested resource, by its client ID or by a URI.
-    pub(crate) resource: Option<&'a str>,
+    pub(crate) resource: Option<String>,
+    pub(crate) reply_address: Option<String>,
+    pub(crate) response_type: Option<String>,
+}
+
+impl Traits {
+    /// The traits of a request that has nothing but its endpoint.
+    pub(crate) fn of(endpoint: Endpoint) -> Self {
+        Self {
+            endpoint,
+            grant_type: None,
+            app_id: None,
+            user_id: None,
+            scope: None,
+            resource: None,
+            reply_address: None,
+            response_type: None,
+        }
+    }
 }
 
 #[derive(Serialize)]
@@ -152,45 +174,58 @@ impl AppliedFault {
 
     /// The text of `claims` in the response.
     pub(crate) fn claims(&self) -> Option<&str> {
-        match self.failure()? {
-            Failure::Injected(error) => error.claims.as_deref(),
-            _ => None,
-        }
+        let Some(Failure::Injected(error)) = self.failure() else {
+            return None;
+        };
+        error.claims.as_deref()
     }
 }
 
 /// The faults of one tenant, oldest first.
 #[derive(Default)]
-pub(crate) struct Faults(VecDeque<Fault>);
+pub(crate) struct Faults {
+    entries: VecDeque<Fault>,
+    longest_delay: Duration,
+}
 
 impl Faults {
+    pub(crate) const fn new(longest_delay: Duration) -> Self {
+        Self {
+            entries: VecDeque::new(),
+            longest_delay,
+        }
+    }
+
     pub(crate) fn add(
         &mut self,
         spec: FaultSpec,
-        is_known_grant: impl Fn(&str) -> bool,
         generator: &mut Generator,
     ) -> Result<&Fault, ControlError> {
-        let fault = Fault::from_spec(spec, is_known_grant, generator)?;
-        if self.0.len() >= MOST_FAULTS {
+        let fault = Fault::from_spec(spec, self.longest_delay, generator)?;
+        if self.entries.len() >= MOST_FAULTS {
             return Err(ControlError::new(
                 ControlErrorCode::LimitExceeded,
                 format!("the tenant holds the limit of {MOST_FAULTS} faults"),
             ));
         }
-        if self.0.iter().any(|other| other.id == fault.id) {
+        if self.entries.iter().any(|other| other.id == fault.id) {
             return Err(ControlError::conflict("id", "another fault has this ID"));
         }
-        Ok(self.0.push_back_mut(fault))
+        Ok(self.entries.push_back_mut(fault))
     }
 
     pub(crate) fn view(&self) -> List<&Fault> {
         List {
-            value: self.0.iter().collect(),
+            value: self.entries.iter().collect(),
         }
     }
 
+    pub(crate) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
     pub(crate) fn clear(&mut self) {
-        self.0.clear();
+        self.entries.clear();
     }
 
     /// Takes one application of the oldest fault that matches `traits`.
@@ -199,72 +234,65 @@ impl Faults {
     /// the values for the message of an error.
     pub(crate) fn take(
         &mut self,
-        traits: &Traits<'_>,
+        traits: &Traits,
         is_same_resource: impl Fn(&str, &str) -> bool,
         values: impl FnOnce() -> Vec<(&'static str, String)>,
     ) -> Option<AppliedFault> {
         let index = self
-            .0
+            .entries
             .iter()
-            .position(|fault| fault.criteria.match_traits(traits, &is_same_resource))?;
-        let fault = self.0.get_mut(index)?;
+            .position(|fault| fault.applies_to(traits, &is_same_resource))?;
+        let fault = self.entries.get_mut(index)?;
         fault.count = fault.count.saturating_sub(1);
         let applied = AppliedFault {
             id: fault.id,
             effect: fault.outcome.effect(values),
         };
         if fault.count == 0 {
-            self.0.remove(index);
+            self.entries.remove(index);
         }
         Some(applied)
     }
 }
 
 impl Criteria {
-    /// Compares the conditions with a request. No request belongs to a user yet,
-    /// so a condition on the user never holds.
-    fn match_traits(
-        &self,
-        traits: &Traits<'_>,
-        is_same_resource: impl Fn(&str, &str) -> bool,
-    ) -> bool {
+    fn match_traits(&self, traits: &Traits, is_same_resource: impl Fn(&str, &str) -> bool) -> bool {
         self.endpoint.is_none_or(|wanted| wanted == traits.endpoint)
-            && (self.grant_type.is_none() || self.grant_type.as_deref() == traits.grant_type)
+            && (self.grant_type.is_none() || self.grant_type == traits.grant_type)
             && (self.app_id.is_none() || self.app_id == traits.app_id)
-            && self.user_id.is_none()
+            && (self.user_id.is_none() || self.user_id == traits.user_id)
             && self.resource.as_ref().is_none_or(|wanted| {
                 traits
                     .resource
+                    .as_deref()
                     .is_some_and(|sent| is_same_resource(wanted, sent))
             })
     }
 }
 
 impl Fault {
+    /// Whether the fault applies to a request. An error of the endpoints for
+    /// tokens has no meaning in the format of `UserInfo`.
+    fn applies_to(&self, traits: &Traits, is_same_resource: impl Fn(&str, &str) -> bool) -> bool {
+        let is_possible = traits.endpoint != Endpoint::Userinfo || self.spec.aadsts.is_none();
+        is_possible && self.criteria.match_traits(traits, is_same_resource)
+    }
+
     fn from_spec(
         spec: FaultSpec,
-        is_known_grant: impl Fn(&str) -> bool,
+        longest_delay: Duration,
         generator: &mut Generator,
     ) -> Result<Self, ControlError> {
         let criteria = spec
             .criteria
             .map_or_else(Criteria::default, |Object(criteria)| criteria);
-        if criteria
-            .grant_type
-            .as_ref()
-            .is_some_and(|grant| !is_known_grant(grant))
-        {
-            return Err(ControlError::invalid(
-                "match.grantType",
-                "expected a grant type of Entra ID",
-            ));
-        }
-        if criteria
-            .resource
-            .as_ref()
-            .is_some_and(|resource| !is_text(resource))
-        {
-            return Err(unusable_text("match.resource"));
+        for (field, text) in [
+            ("match.grantType", &criteria.grant_type),
+            ("match.resource", &criteria.resource),
+        ] {
+            if text.as_ref().is_some_and(|text| !is_text(text)) {
+                return Err(unusable_text(field));
+            }
         }
         if criteria
             .resource
@@ -281,11 +309,14 @@ impl Fault {
             return Err(ControlError::invalid("count", "expected at least 1"));
         }
         let Object(outcome) = spec.outcome;
+        let endpoint = criteria.endpoint;
         Ok(Self {
             id: spec.id.unwrap_or_else(|| generator.guid()),
             criteria,
             count,
-            outcome: outcome.check().map_err(|error| error.within("outcome"))?,
+            outcome: outcome
+                .check(endpoint, longest_delay)
+                .map_err(|error| error.within("outcome"))?,
             spec: outcome,
         })
     }
@@ -304,7 +335,11 @@ fn unusable_text(field: &str) -> ControlError {
 
 impl OutcomeSpec {
     /// Refuses a combination of fields of which one would have no effect.
-    fn check(&self) -> Result<Outcome, ControlError> {
+    fn check(
+        &self,
+        endpoint: Option<Endpoint>,
+        longest_delay: Duration,
+    ) -> Result<Outcome, ControlError> {
         if self
             .status
             .is_some_and(|status| !ERROR_STATUS.contains(&status))
@@ -321,7 +356,7 @@ impl OutcomeSpec {
                 delay_ms: None,
                 drop_connection: None,
                 ..
-            } => self.error(*code),
+            } => self.error(*code, endpoint),
             Self {
                 aadsts: None,
                 error: None,
@@ -345,12 +380,18 @@ impl OutcomeSpec {
                 delay_ms: Some(delay),
                 drop_connection: None,
             } => {
-                if (1..=LONGEST_DELAY_MS).contains(delay) {
+                let longest = u32::try_from(longest_delay.as_millis()).unwrap_or(u32::MAX);
+                if (1..=longest).contains(delay) {
                     Ok(Outcome::Delay(Duration::from_millis(u64::from(*delay))))
+                } else if longest == 0 {
+                    Err(ControlError::invalid(
+                        "delayMs",
+                        "the server allows no delay",
+                    ))
                 } else {
                     Err(ControlError::invalid(
                         "delayMs",
-                        format!("expected a number from 1 to {LONGEST_DELAY_MS}"),
+                        format!("expected a number from 1 to {longest}"),
                     ))
                 }
             }
@@ -371,7 +412,27 @@ impl OutcomeSpec {
         }
     }
 
-    fn error(&self, code: u32) -> Result<Outcome, ControlError> {
+    fn error(&self, code: u32, endpoint: Option<Endpoint>) -> Result<Outcome, ControlError> {
+        if endpoint == Some(Endpoint::Userinfo) {
+            return Err(ControlError::invalid(
+                "aadsts",
+                "expected none, because the errors of `userinfo` have no such code",
+            ));
+        }
+        let is_browser_error = endpoint == Some(Endpoint::Authorize);
+        if is_browser_error {
+            for (field, is_set) in [
+                ("status", self.status.is_some()),
+                ("claims", self.claims.is_some()),
+            ] {
+                if is_set {
+                    return Err(ControlError::invalid(
+                        field,
+                        "expected none, because the authorize endpoint shows a page or redirects",
+                    ));
+                }
+            }
+        }
         for (field, text) in [
             ("error", &self.error),
             ("message", &self.message),
@@ -405,6 +466,7 @@ impl OutcomeSpec {
                 status: self
                     .status
                     .or_else(|| known?.status)
+                    .or(is_browser_error.then_some(BAD_REQUEST))
                     .ok_or_else(|| unrecorded("status"))?,
                 has_uri: known.is_some_and(|known| known.has_uri),
                 message: self.message.clone().unwrap_or_else(|| {

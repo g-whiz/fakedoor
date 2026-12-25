@@ -1,0 +1,10 @@
+# Errors
+
+| Placeholder | Fixed value |
+| --- | --- |
+| `{term}` | `redirect URI` |
+| `{detail}` | empty |
+
+| Code | `error`, `suberror` | HTTP | Message | Marks |
+| --- | --- | --- | --- | --- |
+| 100 | `invalid_grant` | 400 | `Same.` |

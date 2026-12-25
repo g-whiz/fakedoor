@@ -31,18 +31,21 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "S
 
 ## Project Status
 
-As of 2026-12-25, the owner has approved the design, and milestone M1 in `docs/design/roadmap.md` is built.
+As of 2026-12-25, the owner has approved the design, and milestone M1 in `docs/design/roadmap.md` is built. The first part of milestone M2 is built: the directory, and the sign-in with an authorization code.
 
 | Area | What exists |
 | --- | --- |
 | Server | HTTPS with a generated or a supplied certificate, the seed file, graceful shutdown, and the limits on sizes, counts, and waiting times |
 | Metadata | Discovery, the key set with two published keys, and instance discovery |
-| Token endpoint | Client credentials with a secret, in the body or in HTTP Basic, or with a signed assertion, and app-only tokens of version 1.0 and 2.0 |
-| Control API | Health, tenants, applications, service principals, app role assignments, the clock, faults, and the request log |
-| Contract tests | MSAL Python and MSAL Go against the built binary, in mode A and mode B, in a container without a network |
+| Authorize endpoint | The authorization code flow with PKCE, the login page with a consent page, auto-approve, sessions, and every response mode |
+| Token endpoint | Client credentials and authorization codes, for public clients and for clients with a secret, in the body or in HTTP Basic, or with a signed assertion. Access tokens of version 1.0 and 2.0, and ID tokens. |
+| UserInfo | The name and the email address of the user of an access token for Microsoft Graph |
+| Control API | Health, tenants, users, groups, applications, service principals, app role assignments, permission grants, the clock, faults, and the request log |
+| Contract tests | MSAL Python and MSAL Go against the built binary, with app-only tokens and with sign-ins on the login page and through auto-approve, in mode A and mode B, in a container without a network |
+| Missing from milestone M2 | Refresh tokens with rotation and revocation, `revokeSignInSessions`, resource switching, `groupMembershipClaims` with the `groups` claim and its overage, logout, and the container image. A granted `offline_access` has no effect yet. |
 | Everything else that the design lists | The unmodelled response at the protocol endpoints, and an unknown path or field in the control API and the seed file |
 
-The start page at the base URL does not exist yet. The contract tests cannot run against a real tenant yet, although each test that uses the emulator itself is marked. The emulator rejects the seed in Section 9 of `docs/design/architecture.md`, because users, redirect URIs, and permission scopes arrive with M2.
+The start page at the base URL does not exist yet and belongs to M5. The contract tests cannot run against a real tenant yet, although each test that uses the emulator itself is marked.
 
 An agent MUST NOT assume that a planned crate feature, recipe, file, or tool exists, because code built on something absent cannot work. The change that alters what exists updates this section and its date.
 

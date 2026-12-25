@@ -1,0 +1,1 @@
+check-error-catalogue: docs/errors.md:10: the row has another number of cells than its header

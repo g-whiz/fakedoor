@@ -8,17 +8,34 @@ use serde::{Deserialize, Serialize};
 use crate::certificate::{ClientCertificate, Thumbprint};
 use crate::control::{ControlError, Object, Property};
 use crate::entropy::Generator;
-use crate::id::{ClientId, Guid, ObjectId, RoleId};
+use crate::id::{ClientId, Guid, ObjectId, RoleId, ScopeId};
+use crate::permission::{
+    PermissionScope, PermissionScopeSpec, PreAuthorizedApplication, RequiredResourceAccess,
+    RequiredResourceAccessSpec, validate_scopes,
+};
+use crate::redirect_uri::{Platform, PlatformSpec, RedirectUris};
 use crate::secret::Secret;
 use crate::time::UnixTime;
 
+/// The Application ID URI of Microsoft Graph.
+pub(crate) const GRAPH_URI: &str = "https://graph.microsoft.com";
+
 const TOKEN_LIFETIME_SECONDS: std::ops::RangeInclusive<u32> = 600..=86_399;
 
-/// Whether a response may show the client secrets of an application.
-#[derive(Clone, Copy, PartialEq, Eq)]
+/// The client secrets of an application that a response may show.
 pub(crate) enum Secrets {
-    Shown,
     Hidden,
+    /// All but those whose credentials have these IDs, which existed before.
+    New(Vec<Guid>),
+}
+
+impl Secrets {
+    fn show(&self, key_id: Guid) -> bool {
+        match self {
+            Self::Hidden => false,
+            Self::New(kept) => !kept.contains(&key_id),
+        }
+    }
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -31,10 +48,15 @@ pub(crate) struct ApplicationSpec {
     sign_in_audience: Property<SignInAudience>,
     password_credentials: Property<Vec<Object<PasswordCredentialSpec>>>,
     key_credentials: Property<Vec<Object<KeyCredentialSpec>>>,
+    web: Property<Object<PlatformSpec>>,
+    public_client: Property<Object<PlatformSpec>>,
+    spa: Property<Object<PlatformSpec>>,
+    required_resource_access: Property<Vec<Object<RequiredResourceAccessSpec>>>,
     api: Property<Object<ApiSpec>>,
     app_roles: Property<Vec<Object<AppRoleSpec>>>,
     optional_claims: Property<Object<OptionalClaimsSpec>>,
     access_token_lifetime_seconds: Property<u32>,
+    auto_approve_user: Property<String>,
 }
 
 /// The accounts that can sign in. Only accounts of the own tenant exist.
@@ -48,6 +70,7 @@ enum SignInAudience {
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase", default)]
 struct PasswordCredentialSpec {
+    key_id: Option<Guid>,
     secret_text: Option<Secret>,
     end_date_time: Option<String>,
 }
@@ -57,7 +80,10 @@ struct PasswordCredentialSpec {
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct KeyCredentialSpec {
-    key: Secret,
+    key: Option<Secret>,
+    x5t: Option<String>,
+    #[serde(rename = "x5t#S256")]
+    x5t_s256: Option<String>,
     end_date_time: Option<String>,
 }
 
@@ -65,12 +91,16 @@ struct KeyCredentialSpec {
 #[serde(deny_unknown_fields, rename_all = "camelCase", default)]
 struct ApiSpec {
     requested_access_token_version: Property<u8>,
+    #[serde(rename = "oauth2PermissionScopes")]
+    permission_scopes: Property<Vec<Object<PermissionScopeSpec>>>,
+    pre_authorized_applications: Property<Vec<Object<PreAuthorizedApplication>>>,
 }
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase", default)]
 struct OptionalClaimsSpec {
-    access_token: Property<Vec<Object<OptionalClaim>>>,
+    access_token: Property<Vec<Object<OptionalClaim<AccessTokenClaim>>>>,
+    id_token: Property<Vec<Object<OptionalClaim<IdTokenClaim>>>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -85,8 +115,9 @@ struct AppRoleSpec {
 }
 
 /// The kind of principal that an app role can be assigned to.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
-enum MemberType {
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
+pub(crate) enum MemberType {
+    /// A user or a group.
     User,
     Application,
 }
@@ -94,7 +125,7 @@ enum MemberType {
 /// The claims that an application can ask for in access tokens to it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum OptionalClaimName {
+pub(crate) enum AccessTokenClaim {
     Email,
     FamilyName,
     GivenName,
@@ -104,17 +135,32 @@ pub(crate) enum OptionalClaimName {
     XmsCc,
 }
 
+/// The claims that an application can ask for in ID tokens to it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum IdTokenClaim {
+    AuthTime,
+    Email,
+    FamilyName,
+    GivenName,
+    Ipaddr,
+    LoginHint,
+    Sid,
+    Upn,
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum AdditionalProperty {
+    /// Puts `idtyp` into the tokens of users too.
     IncludeUserToken,
 }
 
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
-struct OptionalClaim {
-    name: OptionalClaimName,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+struct OptionalClaim<N> {
+    name: N,
+    #[serde(default = "Vec::new", skip_serializing_if = "Vec::is_empty")]
     additional_properties: Vec<AdditionalProperty>,
 }
 
@@ -128,6 +174,7 @@ pub(crate) enum TokenVersion {
 
 #[derive(Clone, Debug)]
 struct PasswordCredential {
+    key_id: Guid,
     secret: Secret,
     end: Option<UnixTime>,
 }
@@ -168,11 +215,18 @@ pub(crate) struct Application {
     sign_in_audience: SignInAudience,
     password_credentials: Vec<PasswordCredential>,
     key_credentials: Vec<KeyCredential>,
+    pub(crate) redirect_uris: RedirectUris,
+    pub(crate) required_resource_access: Vec<RequiredResourceAccess>,
     pub(crate) token_version: TokenVersion,
+    pub(crate) permission_scopes: Vec<PermissionScope>,
+    pre_authorized_applications: Vec<PreAuthorizedApplication>,
     pub(crate) app_roles: Vec<AppRole>,
-    roles_for_applications: HashSet<RoleId>,
-    optional_access_token_claims: Vec<OptionalClaim>,
+    assignable_roles: HashSet<(RoleId, MemberType)>,
+    optional_access_token_claims: Vec<OptionalClaim<AccessTokenClaim>>,
+    optional_id_token_claims: Vec<OptionalClaim<IdTokenClaim>>,
     pub(crate) token_lifetime_seconds: Option<u32>,
+    /// The user whom the authorize endpoint signs in without a page.
+    pub(crate) auto_approve_user: Option<ObjectId>,
 }
 
 impl Application {
@@ -196,24 +250,26 @@ impl Application {
             sign_in_audience: SignInAudience::default(),
             password_credentials: Vec::new(),
             key_credentials: Vec::new(),
+            redirect_uris: RedirectUris::default(),
+            required_resource_access: Vec::new(),
             token_version: TokenVersion::default(),
+            permission_scopes: Vec::new(),
+            pre_authorized_applications: Vec::new(),
             app_roles: Vec::new(),
-            roles_for_applications: HashSet::new(),
+            assignable_roles: HashSet::new(),
             optional_access_token_claims: Vec::new(),
+            optional_id_token_claims: Vec::new(),
             token_lifetime_seconds: None,
+            auto_approve_user: None,
         }
     }
 
-    /// An API of Microsoft that exists outside the tenant.
-    pub(crate) fn external(
-        app_id: ClientId,
-        id: ObjectId,
-        display_name: &str,
-        identifier_uri: &str,
-    ) -> Self {
+    /// Microsoft Graph, which exists outside the tenant.
+    pub(crate) fn graph(app_id: ClientId, id: ObjectId) -> Self {
         Self {
-            display_name: display_name.to_owned(),
-            identifier_uris: vec![identifier_uri.to_owned()],
+            display_name: "Microsoft Graph".to_owned(),
+            identifier_uris: vec![GRAPH_URI.to_owned()],
+            permission_scopes: PermissionScope::of_graph(),
             ..Self::empty(app_id, id)
         }
     }
@@ -244,37 +300,51 @@ impl Application {
             Property::Absent => {}
             Property::Null => self.password_credentials.clear(),
             Property::Set(credentials) => {
+                let current = std::mem::take(&mut self.password_credentials);
                 self.password_credentials =
                     each("passwordCredentials", credentials, |Object(credential)| {
-                        PasswordCredential::from_spec(credential, generator)
+                        PasswordCredential::from_spec(credential, &current, generator)
                     })?;
+                validate_password_credentials(&self.password_credentials)?;
             }
         }
         match spec.key_credentials {
             Property::Absent => {}
             Property::Null => self.key_credentials.clear(),
             Property::Set(credentials) => {
+                let current = std::mem::take(&mut self.key_credentials);
                 self.key_credentials =
                     each("keyCredentials", credentials, |Object(credential)| {
-                        KeyCredential::from_spec(&credential)
+                        KeyCredential::from_spec(&credential, &current)
                     })?;
-                validate_key_credentials(&self.key_credentials)?;
+            }
+        }
+        self.redirect_uris.apply(Platform::Web, spec.web)?;
+        self.redirect_uris
+            .apply(Platform::PublicClient, spec.public_client)?;
+        self.redirect_uris.apply(Platform::Spa, spec.spa)?;
+        self.redirect_uris.check()?;
+        match spec.required_resource_access {
+            Property::Absent => {}
+            Property::Null => self.required_resource_access.clear(),
+            Property::Set(accesses) => {
+                self.required_resource_access =
+                    each("requiredResourceAccess", accesses, |Object(access)| {
+                        RequiredResourceAccess::from_spec(access)
+                    })?;
             }
         }
         match spec.api {
             Property::Absent => {}
-            Property::Null => self.token_version = TokenVersion::default(),
-            Property::Set(Object(api)) => match api.requested_access_token_version {
-                Property::Absent => {}
-                Property::Null | Property::Set(1) => self.token_version = TokenVersion::V1,
-                Property::Set(2) => self.token_version = TokenVersion::V2,
-                Property::Set(_) => {
-                    return Err(ControlError::invalid(
-                        "api.requestedAccessTokenVersion",
-                        "expected 1, 2, or null",
-                    ));
-                }
-            },
+            Property::Null => self.apply_api(
+                ApiSpec {
+                    requested_access_token_version: Property::Null,
+                    permission_scopes: Property::Null,
+                    pre_authorized_applications: Property::Null,
+                },
+                generator,
+            )?,
+            Property::Set(Object(api)) => self.apply_api(api, generator)?,
         }
         match spec.app_roles {
             Property::Absent => {}
@@ -288,15 +358,15 @@ impl Application {
         }
         match spec.optional_claims {
             Property::Absent => {}
-            Property::Null => self.optional_access_token_claims.clear(),
-            Property::Set(Object(claims)) => match claims.access_token {
-                Property::Absent => {}
-                Property::Null => self.optional_access_token_claims.clear(),
-                Property::Set(claims) => {
-                    self.optional_access_token_claims =
-                        claims.into_iter().map(|Object(claim)| claim).collect();
-                }
-            },
+            Property::Null => {
+                self.optional_access_token_claims.clear();
+                self.optional_id_token_claims.clear();
+            }
+            Property::Set(Object(claims)) => {
+                replace_all(&mut self.optional_access_token_claims, claims.access_token);
+                replace_all(&mut self.optional_id_token_claims, claims.id_token);
+                self.check_optional_claims()?;
+            }
         }
         spec.access_token_lifetime_seconds
             .apply_to_option(&mut self.token_lifetime_seconds);
@@ -312,20 +382,117 @@ impl Application {
         Ok(())
     }
 
+    fn apply_api(&mut self, spec: ApiSpec, generator: &mut Generator) -> Result<(), ControlError> {
+        match spec.requested_access_token_version {
+            Property::Absent => {}
+            Property::Null | Property::Set(1) => self.token_version = TokenVersion::V1,
+            Property::Set(2) => self.token_version = TokenVersion::V2,
+            Property::Set(_) => {
+                return Err(ControlError::invalid(
+                    "api.requestedAccessTokenVersion",
+                    "expected 1, 2, or null",
+                ));
+            }
+        }
+        match spec.permission_scopes {
+            Property::Absent => {}
+            Property::Null => self.permission_scopes.clear(),
+            Property::Set(scopes) => {
+                self.permission_scopes =
+                    each("api.oauth2PermissionScopes", scopes, |Object(scope)| {
+                        PermissionScope::from_spec(scope, generator)
+                    })?;
+                validate_scopes(&self.permission_scopes)?;
+            }
+        }
+        replace_all(
+            &mut self.pre_authorized_applications,
+            spec.pre_authorized_applications,
+        );
+        let known: HashSet<_> = self
+            .permission_scopes
+            .iter()
+            .map(|scope| scope.id)
+            .collect();
+        for (index, client) in self.pre_authorized_applications.iter().enumerate() {
+            let mut ids = client.delegated_permission_ids.iter();
+            if let Some(position) = ids.position(|id| !known.contains(&ScopeId(*id))) {
+                return Err(ControlError::invalid(
+                    format!(
+                        "api.preAuthorizedApplications[{index}].delegatedPermissionIds[{position}]"
+                    ),
+                    "the application has no scope with this ID",
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    /// Refuses `include_user_token` where it has no effect.
+    fn check_optional_claims(&self) -> Result<(), ControlError> {
+        let without_effect = |index: usize, token: &str| {
+            Err(ControlError::invalid(
+                format!("optionalClaims.{token}[{index}].additionalProperties"),
+                "expected none, because only idtyp in an access token has one",
+            ))
+        };
+        for (index, claim) in self.optional_access_token_claims.iter().enumerate() {
+            if claim.name != AccessTokenClaim::Idtyp && !claim.additional_properties.is_empty() {
+                return without_effect(index, "accessToken");
+            }
+        }
+        for (index, claim) in self.optional_id_token_claims.iter().enumerate() {
+            if !claim.additional_properties.is_empty() {
+                return without_effect(index, "idToken");
+            }
+        }
+        Ok(())
+    }
+
     fn set_app_roles(&mut self, roles: Vec<AppRole>) -> Result<(), ControlError> {
         validate_app_roles(&roles)?;
-        self.roles_for_applications = roles
+        self.assignable_roles = roles
             .iter()
-            .filter(|role| role.allowed_member_types.contains(&MemberType::Application))
-            .map(|role| role.id)
+            .flat_map(|role| {
+                role.allowed_member_types
+                    .iter()
+                    .map(|kind| (role.id, *kind))
+            })
             .collect();
         self.app_roles = roles;
         Ok(())
     }
 
-    /// Whether the app role `id` exists and can be assigned to an application.
-    pub(crate) fn has_role_for_applications(&self, id: RoleId) -> bool {
-        self.roles_for_applications.contains(&id)
+    /// Whether the app role `id` exists and can be assigned to `member`.
+    ///
+    /// An application without roles has the default role for every kind of
+    /// member. It gives access and no value in a token.
+    pub(crate) fn has_role_for(&self, member: MemberType, id: RoleId) -> bool {
+        self.assignable_roles.contains(&(id, member))
+            || (id == RoleId::DEFAULT && self.app_roles.is_empty())
+    }
+
+    /// The scope whose value is `value`.
+    pub(crate) fn permission_scope(&self, value: &str) -> Option<&PermissionScope> {
+        self.permission_scopes
+            .iter()
+            .find(|scope| scope.value == value)
+    }
+
+    /// The scopes that `client` has without consent.
+    pub(crate) fn pre_authorized_scopes(
+        &self,
+        client: ClientId,
+    ) -> impl Iterator<Item = &PermissionScope> {
+        let ids: HashSet<_> = self
+            .pre_authorized_applications
+            .iter()
+            .filter(|application| application.app_id == client.0)
+            .flat_map(|application| &application.delegated_permission_ids)
+            .collect();
+        self.permission_scopes
+            .iter()
+            .filter(move |scope| ids.contains(&scope.id.0))
     }
 
     pub(crate) fn check_secret(&self, sent: &str, now: UnixTime) -> SecretCheck {
@@ -359,13 +526,32 @@ impl Application {
             .find(|certificate| thumbprints.iter().all(|sent| certificate.has(*sent)))
     }
 
-    pub(crate) fn wants_claim(&self, name: OptionalClaimName) -> bool {
+    pub(crate) fn has_identifier_uri(&self, uri: &str) -> bool {
+        self.identifier_uris.iter().any(|known| known == uri)
+    }
+
+    /// Whether access tokens to the application have the claim `name`.
+    pub(crate) fn wants_claim(&self, name: AccessTokenClaim) -> bool {
         self.optional_access_token_claims
             .iter()
             .any(|claim| claim.name == name)
     }
 
-    pub(crate) fn view(&self, secrets: Secrets) -> ApplicationView<'_> {
+    /// Whether `idtyp` is also in access tokens of users.
+    pub(crate) fn wants_idtyp_of_users(&self) -> bool {
+        self.optional_access_token_claims.iter().any(|claim| {
+            claim.name == AccessTokenClaim::Idtyp && !claim.additional_properties.is_empty()
+        })
+    }
+
+    /// Whether ID tokens to the application have the claim `name`.
+    pub(crate) fn wants_id_token_claim(&self, name: IdTokenClaim) -> bool {
+        self.optional_id_token_claims
+            .iter()
+            .any(|claim| claim.name == name)
+    }
+
+    pub(crate) fn view(&self, secrets: &Secrets) -> ApplicationView<'_> {
         ApplicationView {
             app_id: self.app_id,
             id: self.id,
@@ -376,10 +562,10 @@ impl Application {
                 .password_credentials
                 .iter()
                 .map(|credential| PasswordCredentialView {
-                    secret_text: match secrets {
-                        Secrets::Shown => Some(credential.secret.reveal()),
-                        Secrets::Hidden => None,
-                    },
+                    key_id: credential.key_id,
+                    secret_text: secrets
+                        .show(credential.key_id)
+                        .then(|| credential.secret.reveal()),
                     end_date_time: credential.end.map(UnixTime::to_rfc3339),
                 })
                 .collect(),
@@ -395,41 +581,74 @@ impl Application {
                     }
                 })
                 .collect(),
+            redirect_uris: &self.redirect_uris,
+            required_resource_access: &self.required_resource_access,
             api: ApiView {
                 requested_access_token_version: match self.token_version {
                     TokenVersion::V1 => 1,
                     TokenVersion::V2 => 2,
                 },
+                permission_scopes: &self.permission_scopes,
+                pre_authorized_applications: &self.pre_authorized_applications,
             },
             app_roles: &self.app_roles,
             optional_claims: OptionalClaimsView {
                 access_token: &self.optional_access_token_claims,
+                id_token: &self.optional_id_token_claims,
             },
             access_token_lifetime_seconds: self.token_lifetime_seconds,
+            auto_approve_user: self.auto_approve_user,
         }
     }
 }
 
 impl ApplicationSpec {
-    /// Whether the change sets new credentials, so that its response may show
-    /// them.
-    pub(crate) fn sets_credentials(&self) -> bool {
-        matches!(self.password_credentials, Property::Set(_))
+    /// The secrets that the change creates, which its response may show.
+    pub(crate) fn new_secrets(&self) -> Secrets {
+        let Property::Set(credentials) = &self.password_credentials else {
+            return Secrets::Hidden;
+        };
+        let kept = credentials
+            .iter()
+            .filter(|Object(credential)| credential.secret_text.is_none())
+            .filter_map(|Object(credential)| credential.key_id);
+        Secrets::New(kept.collect())
+    }
+
+    /// Takes the name of the user for auto-approve out, because only the
+    /// tenant can find the user.
+    pub(crate) fn take_auto_approve_user(&mut self) -> Property<String> {
+        std::mem::take(&mut self.auto_approve_user)
     }
 }
 
 impl PasswordCredential {
+    /// A credential with a new secret, or with the secret of the credential in
+    /// `current` that `spec` names by its ID alone.
     fn from_spec(
         spec: PasswordCredentialSpec,
+        current: &[Self],
         generator: &mut Generator,
     ) -> Result<Self, ControlError> {
-        let secret = spec
-            .secret_text
-            .unwrap_or_else(|| Secret::new(generator.text::<30>()));
-        if secret.is_empty() {
-            return Err(ControlError::invalid("secretText", "expected text"));
-        }
+        let secret = match (spec.secret_text, spec.key_id) {
+            (Some(secret), _) if secret.is_empty() => {
+                return Err(ControlError::invalid("secretText", "expected text"));
+            }
+            (Some(secret), _) => secret,
+            (None, Some(id)) => current
+                .iter()
+                .find(|credential| credential.key_id == id)
+                .map(|credential| credential.secret.clone())
+                .ok_or_else(|| {
+                    ControlError::invalid(
+                        "keyId",
+                        "the application has no secret with this ID, and secretText is absent",
+                    )
+                })?,
+            (None, None) => Secret::new(generator.text::<30>()),
+        };
         Ok(Self {
+            key_id: spec.key_id.unwrap_or_else(|| generator.guid()),
             secret,
             end: parse_end(spec.end_date_time.as_deref())?,
         })
@@ -437,10 +656,47 @@ impl PasswordCredential {
 }
 
 impl KeyCredential {
-    fn from_spec(spec: &KeyCredentialSpec) -> Result<Self, ControlError> {
-        Ok(Self {
-            certificate: ClientCertificate::parse(spec.key.reveal())
+    /// A credential with a new certificate, or with the certificate in `current`
+    /// that `spec` names by its SHA-256 thumbprint alone.
+    fn from_spec(spec: &KeyCredentialSpec, current: &[Self]) -> Result<Self, ControlError> {
+        let certificate = match (&spec.key, &spec.x5t_s256) {
+            (Some(key), _) => ClientCertificate::parse(key.reveal())
                 .map_err(|reason| ControlError::invalid("key", reason))?,
+            (None, Some(thumbprint)) => Thumbprint::sha256(thumbprint)
+                .and_then(|sent| {
+                    current
+                        .iter()
+                        .map(|credential| &credential.certificate)
+                        .find(|certificate| certificate.has(sent))
+                })
+                .cloned()
+                .ok_or_else(|| {
+                    ControlError::invalid(
+                        "x5t#S256",
+                        "the application has no certificate with this thumbprint, and key is absent",
+                    )
+                })?,
+            (None, None) => {
+                return Err(ControlError::invalid(
+                    "key",
+                    "expected a certificate, or the x5t#S256 of one that the application has",
+                ));
+            }
+        };
+        let [x5t, x5t_s256] = certificate.thumbprints();
+        for (field, sent, actual) in [
+            ("x5t", &spec.x5t, x5t),
+            ("x5t#S256", &spec.x5t_s256, x5t_s256),
+        ] {
+            if sent.as_ref().is_some_and(|sent| *sent != actual) {
+                return Err(ControlError::invalid(
+                    field,
+                    "expected the thumbprint of the certificate, or none",
+                ));
+            }
+        }
+        Ok(Self {
+            certificate,
             end: parse_end(spec.end_date_time.as_deref())?,
         })
     }
@@ -448,23 +704,19 @@ impl KeyCredential {
 
 fn parse_end(text: Option<&str>) -> Result<Option<UnixTime>, ControlError> {
     text.map(|text| {
-        UnixTime::parse_rfc3339(text).ok_or_else(|| {
-            ControlError::invalid(
-                "endDateTime",
-                "expected a time such as 2026-12-24T20:22:05Z",
-            )
-        })
+        UnixTime::parse_rfc3339(text)
+            .map_err(|reason| ControlError::invalid("endDateTime", reason.to_string()))
     })
     .transpose()
 }
 
-fn validate_key_credentials(credentials: &[KeyCredential]) -> Result<(), ControlError> {
-    let mut seen = HashSet::new();
+fn validate_password_credentials(credentials: &[PasswordCredential]) -> Result<(), ControlError> {
+    let mut ids = HashSet::new();
     for (index, credential) in credentials.iter().enumerate() {
-        if !seen.insert(credential.certificate.id()) {
+        if !ids.insert(credential.key_id) {
             return Err(ControlError::conflict(
-                format!("keyCredentials[{index}].key"),
-                "the certificate appears twice",
+                format!("passwordCredentials[{index}].keyId"),
+                "another secret of the application has it",
             ));
         }
     }
@@ -559,8 +811,21 @@ fn each<S, T>(
         .collect()
 }
 
+/// Replaces the list `target` if the change names it.
+fn replace_all<T>(target: &mut Vec<T>, change: Property<Vec<Object<T>>>) {
+    match change {
+        Property::Absent => {}
+        Property::Null => target.clear(),
+        Property::Set(items) => *target = items.into_iter().map(|Object(item)| item).collect(),
+    }
+}
+
 /// Refuses an identifier in a change unless it repeats the current one.
-fn refuse_change(field: &str, sent: Option<Guid>, current: Guid) -> Result<(), ControlError> {
+pub(crate) fn refuse_change(
+    field: &str,
+    sent: Option<Guid>,
+    current: Guid,
+) -> Result<(), ControlError> {
     if sent.is_none_or(|sent| sent == current) {
         Ok(())
     } else {
@@ -578,15 +843,20 @@ pub(crate) struct ApplicationView<'a> {
     sign_in_audience: SignInAudience,
     password_credentials: Vec<PasswordCredentialView<'a>>,
     key_credentials: Vec<KeyCredentialView>,
-    api: ApiView,
+    #[serde(flatten)]
+    redirect_uris: &'a RedirectUris,
+    required_resource_access: &'a [RequiredResourceAccess],
+    api: ApiView<'a>,
     app_roles: &'a [AppRole],
     optional_claims: OptionalClaimsView<'a>,
     access_token_lifetime_seconds: Option<u32>,
+    auto_approve_user: Option<ObjectId>,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct PasswordCredentialView<'a> {
+    key_id: Guid,
     #[serde(skip_serializing_if = "Option::is_none")]
     secret_text: Option<&'a str>,
     end_date_time: Option<String>,
@@ -603,14 +873,18 @@ struct KeyCredentialView {
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct ApiView {
+struct ApiView<'a> {
     requested_access_token_version: u8,
+    #[serde(rename = "oauth2PermissionScopes")]
+    permission_scopes: &'a [PermissionScope],
+    pre_authorized_applications: &'a [PreAuthorizedApplication],
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 struct OptionalClaimsView<'a> {
-    access_token: &'a [OptionalClaim],
+    access_token: &'a [OptionalClaim<AccessTokenClaim>],
+    id_token: &'a [OptionalClaim<IdTokenClaim>],
 }
 
 #[derive(Debug, Default, Deserialize)]

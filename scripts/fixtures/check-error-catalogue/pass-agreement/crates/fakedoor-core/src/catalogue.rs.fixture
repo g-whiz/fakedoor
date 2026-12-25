@@ -1,3 +1,6 @@
+/* Entry::new(1, "a", 400, "Old.") */
+impl From<Entry> for Known {}
+
 pub(crate) const FIRST: Entry = Entry::new(
     100,
     "invalid_grant",
@@ -7,7 +10,7 @@ pub(crate) const FIRST: Entry = Entry::new(
 
 const JSON_ERRORS: [Entry; 3] = [
     FIRST,
-    Entry::with_uri(200_000, "invalid_client", 401, "Wrong \"client\"."),
+    Entry::with_uri(200_000, "invalid_client", 401, "Wrong \"client\"."), // Entry::new(2, "b", 400, "Older."),
     Entry::with_suberror(300, ["invalid_grant", "basic_action"], 400, "Again."),
 ];
 

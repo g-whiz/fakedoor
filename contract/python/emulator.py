@@ -2,11 +2,13 @@
 
 import dataclasses
 import datetime
+import json
 import os
 import socket
 import subprocess
 import threading
 import uuid
+from pathlib import Path
 
 import msal
 import requests
@@ -18,6 +20,8 @@ LOGIN_HOST = "login.microsoftonline.com"
 CLIENT = "11111111-2222-3333-4444-555555555555"
 API = "66666666-7777-8888-9999-aaaaaaaaaaaa"
 SCOPE = "api://orders/.default"
+REDIRECT_URI = "https://app.example/callback"
+USER = "ada@alpha.test"
 START_SECONDS = 20
 
 
@@ -33,6 +37,9 @@ def refuse_the_real_service(mode):
 
 
 class Emulator:
+    # Whether the test that runs has no mark that lets it use the control API.
+    is_closed = False
+
     def __init__(self, mode, directory):
         refuse_the_real_service(mode)
         self.mode = mode
@@ -59,16 +66,27 @@ class Emulator:
     def stop(self):
         """Stops the process and returns everything that it wrote."""
         self.process.terminate()
-        self.process.wait(timeout=START_SECONDS)
+        try:
+            self.process.wait(timeout=START_SECONDS)
+            has_stopped = True
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            self.process.wait()
+            has_stopped = False
         self._reader.join(timeout=START_SECONDS)
         output = self.process.stdout.read() + "".join(self._lines)
         self.process.stdout.close()
         self.process.stderr.close()
+        if not has_stopped:
+            raise RuntimeError(f"the emulator did not stop in {START_SECONDS} s: {output}")
         return output
 
     def control(self, method, path, body=None):
+        if self.is_closed:
+            raise RuntimeError(f"{method} {path} uses the emulator itself, and the test is not marked emulator_only")
         response = requests.request(method, f"{self.base}/_fakedoor/v1{path}", json=body, timeout=10)
-        response.raise_for_status()
+        if not response.ok:
+            raise RuntimeError(f"{method} {path}: {response.status_code}: {response.text}")
         return response.json() if response.content else None
 
 
@@ -126,26 +144,13 @@ class Tenant:
         self.id = str(uuid.uuid4())
         self.secret = f"secret-{uuid.uuid4()}"
         emulator.secrets.append(self.secret)
-        api = {
-            "appId": API,
-            "displayName": "Orders API",
-            "identifierUris": ["api://orders"],
-            "appRoles": [{"id": str(uuid.uuid4()), "value": "Orders.Read.All", "allowedMemberTypes": ["Application"]}],
-            "api": {"requestedAccessTokenVersion": 2},
-            "optionalClaims": {"accessToken": [{"name": "idtyp"}, {"name": "email"}]},
-            "accessTokenLifetimeSeconds": 3600,
-        }
-        client = {
-            "appId": CLIENT,
-            "displayName": "Orders Web",
+        body = json.loads((Path(__file__).parent.parent / "registration.json").read_text())
+        body["id"] = self.id
+        body["applications"][0] |= {
             "passwordCredentials": [{"secretText": self.secret, "endDateTime": secret_end}],
             "keyCredentials": [{"key": certificate.pem}],
         }
-        self.created = emulator.control(
-            "POST",
-            "/tenants",
-            {"id": self.id, "applications": [client, api], "servicePrincipals": [{"appId": CLIENT}, {"appId": API}]},
-        )
+        self.created = emulator.control("POST", "/tenants", body)
         self.registration = Registration(
             authority=f"{emulator.base}/{self.id}",
             instance_discovery=False if emulator.mode == "a" else None,
@@ -164,8 +169,21 @@ class Tenant:
         fault = {"match": {"endpoint": "token"}, "count": count, "outcome": outcome}
         self.control("POST", "/faults", fault)
 
+    @property
+    def principals(self):
+        """The object ID of each service principal by its client ID."""
+        return {p["appId"]: p["id"] for p in self.created["servicePrincipals"]}
+
+    def auto_approve(self):
+        self.control("PATCH", f"/applications/{CLIENT}", {"autoApproveUser": USER})
+
+    def grant(self, resource, scope):
+        """Grants the client a permission for every user."""
+        parties = {"clientId": self.principals[CLIENT], "resourceId": self.principals[resource]}
+        self.control("POST", "/oauth2PermissionGrants", {**parties, "consentType": "AllPrincipals", "scope": scope})
+
     def assign_role(self):
-        principals = {p["appId"]: p["id"] for p in self.created["servicePrincipals"]}
+        principals = self.principals
         role = next(app for app in self.created["applications"] if app["appId"] == API)["appRoles"][0]
         assignment = {"principalId": principals[CLIENT], "resourceId": principals[API], "appRoleId": role["id"]}
         self.control("POST", "/appRoleAssignments", assignment)

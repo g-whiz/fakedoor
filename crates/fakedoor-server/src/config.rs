@@ -1,7 +1,8 @@
 //! The settings of a server.
 
 use std::fmt;
-use std::net::{Ipv4Addr, SocketAddr};
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
+use std::num::NonZeroUsize;
 use std::path::PathBuf;
 use std::time::Duration;
 
@@ -50,6 +51,7 @@ pub struct Config {
     pub(crate) limits: Limits,
     pub(crate) protocol_body_bytes: usize,
     pub(crate) control_body_bytes: usize,
+    pub(crate) connections: NonZeroUsize,
     pub(crate) idle_timeout: Duration,
     pub(crate) body_timeout: Duration,
 }
@@ -57,13 +59,14 @@ pub struct Config {
 impl Default for Config {
     fn default() -> Self {
         Self {
-            address: SocketAddr::from((Ipv4Addr::LOCALHOST, 8443)),
+            address: Self::DEFAULT_ADDRESS,
             base_url: None,
             certificates: Certificates::Generated { ca_file: None },
             seed: None,
             limits: Limits::default(),
-            protocol_body_bytes: 64 * 1024,
-            control_body_bytes: 4 * 1024 * 1024,
+            protocol_body_bytes: Self::DEFAULT_PROTOCOL_BODY_BYTES,
+            control_body_bytes: Self::DEFAULT_CONTROL_BODY_BYTES,
+            connections: Self::DEFAULT_CONNECTIONS,
             idle_timeout: Duration::from_secs(60),
             body_timeout: Duration::from_secs(30),
         }
@@ -71,6 +74,15 @@ impl Default for Config {
 }
 
 impl Config {
+    /// The address that the server binds by default.
+    pub const DEFAULT_ADDRESS: SocketAddr = SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 8443);
+    /// The default of [`Config::with_protocol_body_bytes`].
+    pub const DEFAULT_PROTOCOL_BODY_BYTES: usize = 64 * 1024;
+    /// The default of [`Config::with_control_body_bytes`].
+    pub const DEFAULT_CONTROL_BODY_BYTES: usize = 4 * 1024 * 1024;
+    /// The default of [`Config::with_connections`].
+    pub const DEFAULT_CONNECTIONS: NonZeroUsize = NonZeroUsize::MIN.saturating_add(1023);
+
     /// Sets the address to bind. Port 0 selects a free port.
     #[must_use]
     pub const fn with_address(mut self, address: SocketAddr) -> Self {
@@ -108,7 +120,9 @@ impl Config {
     }
 
     /// Sets the largest request body of the emulated endpoints in bytes,
-    /// 64 KiB by default.
+    /// 64 KiB by default. The limit for a form of the login page or the consent
+    /// page is 1 KiB more than four times the larger of this size and 8 KiB,
+    /// because the form repeats a request in an encoding.
     #[must_use]
     pub const fn with_protocol_body_bytes(mut self, bytes: usize) -> Self {
         self.protocol_body_bytes = bytes;
@@ -123,8 +137,19 @@ impl Config {
         self
     }
 
-    /// Sets how long a connection may wait for the complete header of its next
-    /// request, 60 s by default. The server then closes it.
+    /// Sets the largest number of open connections, 1,024 by default. Another
+    /// client waits until one of them closes.
+    #[must_use]
+    pub const fn with_connections(mut self, connections: NonZeroUsize) -> Self {
+        self.connections = connections;
+        self
+    }
+
+    /// Sets how long a connection may wait for its client, 60 s by default. The
+    /// server then closes it.
+    ///
+    /// The limit applies to the wait for the complete header of the next
+    /// request, and to the wait for a client that does not read an answer.
     #[must_use]
     pub const fn with_idle_timeout(mut self, limit: Duration) -> Self {
         self.idle_timeout = limit;
@@ -151,6 +176,7 @@ impl fmt::Debug for Config {
             .field("limits", &self.limits)
             .field("protocol_body_bytes", &self.protocol_body_bytes)
             .field("control_body_bytes", &self.control_body_bytes)
+            .field("connections", &self.connections)
             .field("idle_timeout", &self.idle_timeout)
             .field("body_timeout", &self.body_timeout)
             .finish_non_exhaustive()

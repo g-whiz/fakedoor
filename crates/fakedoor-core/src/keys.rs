@@ -5,10 +5,16 @@
 
 use aws_lc_rs::digest;
 use aws_lc_rs::rand::SystemRandom;
-use aws_lc_rs::signature::{KeyPair, RSA_PKCS1_SHA256, RsaKeyPair};
+use aws_lc_rs::signature::{
+    KeyPair, RSA_PKCS1_2048_8192_SHA256, RSA_PKCS1_SHA256, RsaKeyPair, UnparsedPublicKey,
+};
 use base64::Engine;
 use base64::prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD};
-use serde::Serialize;
+use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
+
+use crate::assertion::part;
+use crate::model::TokenVersion;
 
 struct PublicTestKey {
     private_key: &'static [u8],
@@ -46,6 +52,13 @@ struct Header<'a> {
     kid: &'a str,
 }
 
+/// The fields of a header that differ between the tokens of one key.
+#[derive(Deserialize)]
+struct ReceivedHeader {
+    nonce: Option<String>,
+    x5t: Option<String>,
+}
+
 /// One RSA key that signs tokens, with its public values in the encodings of
 /// the key set.
 pub(crate) struct SigningKey {
@@ -79,9 +92,32 @@ impl SigningKey {
         }
     }
 
+    /// The encoded header of a token.
+    #[expect(clippy::expect_used, reason = "a header holds only texts")]
+    fn header(&self, version: TokenVersion, nonce: Option<&str>) -> String {
+        BASE64_URL_SAFE_NO_PAD.encode(
+            serde_json::to_vec(&Header {
+                typ: "JWT",
+                nonce,
+                alg: "RS256",
+                x5t: (version == TokenVersion::V1).then_some(&self.key_id),
+                kid: &self.key_id,
+            })
+            .expect("the header serializes"),
+        )
+    }
+
+    /// The header that the signature covers, with the hash of the nonce.
+    fn signed_header(&self, version: TokenVersion, nonce: Option<&str>) -> String {
+        let hash = nonce
+            .map(|nonce| digest::digest(&digest::SHA256, nonce.as_bytes()))
+            .map(|hash| BASE64_URL_SAFE_NO_PAD.encode(hash));
+        self.header(version, hash.as_deref())
+    }
+
     /// Signs `claims` as a JSON Web Token (JWT) with RS256.
     ///
-    /// With `x5t`, the header repeats the key ID under that name. With a
+    /// Only the header of a version 1.0 token repeats the key ID as `x5t`. With a
     /// `nonce`, the signature covers a header that holds the hash of the value
     /// in place of the value, so a normal validation of the token fails.
     ///
@@ -89,27 +125,17 @@ impl SigningKey {
     /// for a source of them.
     #[expect(
         clippy::expect_used,
-        reason = "the key is a valid RSA key, and headers and claims serialize to JSON objects"
+        reason = "the key is a valid RSA key, and claims serialize to JSON objects"
     )]
-    pub(crate) fn sign(&self, claims: &impl Serialize, x5t: bool, nonce: Option<&str>) -> String {
-        let header = |nonce: Option<&str>| {
-            BASE64_URL_SAFE_NO_PAD.encode(
-                serde_json::to_vec(&Header {
-                    typ: "JWT",
-                    nonce,
-                    alg: "RS256",
-                    x5t: x5t.then_some(&self.key_id),
-                    kid: &self.key_id,
-                })
-                .expect("the header serializes"),
-            )
-        };
+    pub(crate) fn sign(
+        &self,
+        claims: &impl Serialize,
+        version: TokenVersion,
+        nonce: Option<&str>,
+    ) -> String {
         let claims = serde_json::to_vec(claims).expect("the claims serialize");
         let claims = BASE64_URL_SAFE_NO_PAD.encode(claims);
-        let hash = nonce
-            .map(|nonce| digest::digest(&digest::SHA256, nonce.as_bytes()))
-            .map(|hash| BASE64_URL_SAFE_NO_PAD.encode(hash));
-        let signed = format!("{}.{claims}", header(hash.as_deref()));
+        let signed = format!("{}.{claims}", self.signed_header(version, nonce));
         let mut signature = vec![0; self.key.public_modulus_len()];
         self.key
             .sign(
@@ -121,7 +147,7 @@ impl SigningKey {
             .expect("the buffer has the length of the signature");
         format!(
             "{}.{claims}.{}",
-            header(nonce),
+            self.header(version, nonce),
             BASE64_URL_SAFE_NO_PAD.encode(signature)
         )
     }
@@ -141,6 +167,29 @@ impl KeyRing {
         [active, previous]
     }
 
+    /// Reads the claims of a token that a published key signed, also if its
+    /// header has a nonce. The caller checks the claims.
+    pub(crate) fn verify<T: DeserializeOwned>(&self, token: &str) -> Option<T> {
+        let (rest, signature) = token.rsplit_once('.')?;
+        let (sent_header, claims) = rest.split_once('.')?;
+        let header: ReceivedHeader = part(sent_header)?;
+        let nonce = header.nonce.as_deref();
+        let version = match header.x5t {
+            Some(_) => TokenVersion::V1,
+            None => TokenVersion::V2,
+        };
+        let key = self
+            .published()
+            .into_iter()
+            .find(|key| key.header(version, nonce) == sent_header)?;
+        let signed = format!("{}.{claims}", key.signed_header(version, nonce));
+        let signature = BASE64_URL_SAFE_NO_PAD.decode(signature).ok()?;
+        UnparsedPublicKey::new(&RSA_PKCS1_2048_8192_SHA256, key.key.public_key())
+            .verify(signed.as_bytes(), &signature)
+            .ok()?;
+        part(claims)
+    }
+
     pub(crate) fn active(&self) -> &SigningKey {
         let [active, _] = self.published();
         active
@@ -154,7 +203,38 @@ mod tests {
     use base64::Engine;
     use base64::prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD};
 
+    use proptest::prelude::*;
+    use serde_json::{Value, json};
+
     use super::KeyRing;
+    use crate::model::TokenVersion;
+
+    #[test]
+    fn token_verifies_only_as_it_was_signed_and_with_a_published_key() {
+        let ring = KeyRing::load();
+        let claims = json!({"sub": "x"});
+        for (version, nonce) in [(TokenVersion::V2, None), (TokenVersion::V1, Some("n"))] {
+            let [active, unpublished, ..] = &ring.0;
+            let token = active.sign(&claims, version, nonce);
+            assert_eq!(ring.verify::<Value>(&token), Some(claims.clone()));
+            let unknown = unpublished.sign(&claims, version, nonce);
+            assert_eq!(ring.verify::<Value>(&unknown), None);
+            for index in 0..token.len() {
+                let mut changed = token.clone().into_bytes();
+                changed[index] = if changed[index] == b'A' { b'B' } else { b'A' };
+                let changed = String::from_utf8(changed).expect("ASCII");
+                assert_eq!(ring.verify::<Value>(&changed), None, "{index}");
+                assert_eq!(ring.verify::<Value>(&token[..index]), None, "{index}");
+            }
+        }
+    }
+
+    proptest! {
+        #[test]
+        fn arbitrary_token_never_panics(text: String) {
+            prop_assert_eq!(KeyRing::load().verify::<Value>(&text), None);
+        }
+    }
 
     #[test]
     fn every_committed_key_loads_and_has_its_own_key_id() {

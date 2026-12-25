@@ -1,0 +1,2 @@
+const JSON_ERRORS: [Entry; 1] = [Entry::new(100, "invalid_grant", 400, "Same.")];
+const OTHER: Entry = Entry { code: 200 };

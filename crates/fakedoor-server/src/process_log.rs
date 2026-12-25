@@ -67,3 +67,31 @@ impl PendingLines {
         Ok(written)
     }
 }
+
+#[cfg(test)]
+impl PendingLines {
+    /// The lines that wait, without the thread that writes them.
+    pub(crate) fn into_text(mut self) -> String {
+        let mut lines = Vec::new();
+        while let Ok(Item::Line(line)) = self.0.try_recv() {
+            lines.push(line);
+        }
+        lines.join("\n")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{PENDING_LINES, process_log};
+
+    #[test]
+    fn line_that_finds_no_space_is_lost_without_a_wait() {
+        let (log, lines) = process_log();
+        for number in 0..=PENDING_LINES {
+            log.add(&number.to_string());
+        }
+        let text = lines.into_text();
+        assert_eq!(text.lines().count(), PENDING_LINES);
+        assert!(text.starts_with("0\n"));
+    }
+}

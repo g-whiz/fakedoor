@@ -11,7 +11,8 @@ usage() {
         "Without that entry the name does not resolve, and the tests fail." "" \
         "Needs Linux on x86_64 or aarch64, cargo, uv, go, and docker. Building needs a" \
         "network. Everything that it writes is under target/contract/." \
-        "Exits 1 when a test fails, and 2 when a tool is missing."
+        "Exits 1 when a test fails or is skipped, or when fewer tests pass than the" \
+        "file minimum-tests beside them says. Exits 2 when a tool is missing."
 }
 
 modes=("$@")
@@ -47,7 +48,16 @@ login_host="login.microsoftonline.com"
 image="ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd"
 mkdir -p "${output}"
 
-(cd "${root}" && CARGO_BUILD_WARNINGS=deny cargo build --locked --package fakedoor-cli --target-dir "${root}/target")
+binary="$(
+    cd "${root}"
+    CARGO_BUILD_WARNINGS=deny cargo build --locked --package fakedoor-cli --target-dir "${root}/target" \
+        --message-format=json-render-diagnostics |
+        sed -n 's/.*"executable":"\([^"]*\)".*/\1/p'
+)"
+if [[ ! -x "${binary}" ]]; then
+    printf 'contract-tests: cargo built no executable, but "%s"\n' "${binary}" >&2
+    exit 1
+fi
 
 UV_PYTHON_INSTALL_DIR="${output}/python" UV_PROJECT_ENVIRONMENT="${output}/venv" UV_MANAGED_PYTHON=1 \
     uv sync --locked --no-build --project "${root}/contract/python"
@@ -62,31 +72,91 @@ go_version="$(awk '$1 == "go" { print $2 }' "${root}/contract/go/go.mod")"
         exit 1
     fi
     go vet ./...
+    rm -f "${output}/go.test"
     go test -c -o "${output}/go.test" .
 )
 
-run() {
+# The session of its own keeps a signal to the process group away from the client.
+# The container then exists for certain before a trap removes it.
+create_container() {
     local mode="$1"
     shift
     local redirection=()
     [[ "${mode}" == "a" ]] || redirection=(--add-host "${login_host}:127.0.0.1")
-    docker run --rm --init --network none "${redirection[@]}" \
+    setsid --wait docker create --pull never --rm --name "${container}" --init --network none "${redirection[@]}" \
         --sysctl net.ipv4.ip_unprivileged_port_start=0 \
         --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges \
         --read-only --tmpfs /tmp \
-        --volume "${root}/target/debug/fakedoor:/usr/local/bin/fakedoor:ro" \
+        --volume "${binary}:/usr/local/bin/fakedoor:ro" \
         --volume "${root}/contract:${root}/contract:ro" \
         --volume "${output}:${output}:ro" \
+        --workdir "${root}/contract/go" \
         --env HOME=/tmp --env PYTHONDONTWRITEBYTECODE=1 \
         --env FAKEDOOR_BINARY=/usr/local/bin/fakedoor --env "CONTRACT_MODE=${mode}" \
-        "${image}" "$@"
+        "${image}" timeout --kill-after=10 "${time_limit}" "$@" >/dev/null
 }
+
+# Bash runs a trap only between commands, but it interrupts "wait" for one.
+suite() {
+    local mode="$1" language="$2" summary="$3" minimum passed copy printer start ended=0
+    shift 3
+    minimum="$(<"${root}/contract/${language}/minimum-tests")" || return 1
+    if [[ ! "${minimum}" =~ ^[1-9][0-9]*$ ]]; then
+        printf 'contract-tests: contract/%s/minimum-tests has to hold a number from 1\n' "${language}" >&2
+        return 1
+    fi
+    printf 'contract-tests: mode %s, %s\n' "${mode}" "${language}"
+    create_container "${mode}" "$@" || return 1
+    start="${SECONDS}"
+    exec {copy}> >(exec tee "${output}/run.log")
+    printer="$!"
+    docker start --attach "${container}" >&"${copy}" {copy}>&- &
+    exec {copy}>&-
+    wait "$!" || ended="$?"
+    wait "${printer}" || return 1
+    if ((ended != 0 && SECONDS - start >= time_limit)); then
+        printf 'contract-tests: the %s tests did not end within %s s\n' "${language}" "${time_limit}" >&2
+    fi
+    ((ended == 0)) || return 1
+    passed="$(sed -nE "${summary}" "${output}/run.log" | awk '{ sum += $1 } END { print sum + 0 }')"
+    if ((passed < minimum)) || grep -Eq '^ *--- SKIP|[0-9]+ (skipped|xfailed|deselected)' "${output}/run.log"; then
+        printf 'contract-tests: %s of the %s tests passed, and some are missing or skipped\n' "${passed}" "${language}" >&2
+        return 1
+    fi
+}
+
+# The function ends the docker client itself, because the client could still ask
+# for the start of the container. A second signal to the process group does not
+# reach the removal in its own session.
+clean_up() {
+    local status="${1:-$?}" client
+    trap '' INT TERM
+    trap - EXIT
+    client="$(jobs -p)"
+    if [[ -n "${client}" ]] && kill -KILL "${client}" 2>/dev/null; then
+        wait "${client}" 2>/dev/null || true
+    fi
+    setsid --wait docker rm --force "${container}" >/dev/null 2>&1 || true
+    exit "${status}"
+}
+
+time_limit=600
+container="fakedoor-contract-$$"
+trap clean_up EXIT
+# These call clean_up and not exit, because exit does not run the EXIT trap again
+# when the signal arrives just as that trap starts.
+trap 'clean_up 130' INT
+trap 'clean_up 143' TERM
+
+if ! docker image inspect "${image}" >/dev/null 2>&1; then
+    docker pull "${image}" &
+    wait "$!"
+fi
 
 status=0
 for mode in "${modes[@]}"; do
-    printf 'contract-tests: mode %s, Python\n' "${mode}"
-    run "${mode}" "${output}/venv/bin/python" -m pytest --rootdir "${root}/contract/python" "${root}/contract/python" || status=1
-    printf 'contract-tests: mode %s, Go\n' "${mode}"
-    run "${mode}" "${output}/go.test" -test.v || status=1
+    suite "${mode}" python 's/^=* ?([0-9]+) passed.*/\1/p' \
+        "${output}/venv/bin/python" -m pytest --rootdir "${root}/contract/python" "${root}/contract/python" || status=1
+    suite "${mode}" go 's/^--- PASS: .*/1/p' "${output}/go.test" -test.v -test.timeout=300s || status=1
 done
-exit "${status}"
+((status == 0))

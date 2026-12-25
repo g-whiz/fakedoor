@@ -24,16 +24,6 @@ pub enum ControlErrorCode {
     Conflict,
     /// The change would exceed a limit of the emulator.
     LimitExceeded,
-    /// The input is too large.
-    PayloadTooLarge,
-    /// The address of the resource is too long.
-    UriTooLong,
-    /// The input did not arrive in time.
-    RequestTimeout,
-    /// The operating system failed the emulator.
-    Internal,
-    /// The input is not declared as JSON.
-    UnsupportedMediaType,
 }
 
 impl ControlErrorCode {
@@ -46,11 +36,6 @@ impl ControlErrorCode {
             Self::MethodNotAllowed => "methodNotAllowed",
             Self::Conflict => "conflict",
             Self::LimitExceeded => "limitExceeded",
-            Self::PayloadTooLarge => "payloadTooLarge",
-            Self::UriTooLong => "uriTooLong",
-            Self::RequestTimeout => "requestTimeout",
-            Self::Internal => "internalError",
-            Self::UnsupportedMediaType => "unsupportedMediaType",
         }
     }
 }
@@ -120,8 +105,7 @@ impl ControlError {
     /// The JSON form, `{"error":{"code":"...","message":"..."}}`.
     #[must_use]
     pub fn to_json(&self) -> String {
-        serde_json::json!({"error": {"code": self.code.as_str(), "message": self.to_string()}})
-            .to_string()
+        error_json(self.code.as_str(), &self.to_string())
     }
 }
 
@@ -136,6 +120,22 @@ impl fmt::Display for ControlError {
 
 impl std::error::Error for ControlError {}
 
+/// The JSON form of an error of the control API that has no [`ControlError`],
+/// because the caller found it before it called this crate.
+#[must_use]
+pub fn error_json(code: &str, message: &str) -> String {
+    serde_json::json!({"error": {"code": code, "message": message}}).to_string()
+}
+
+/// The JSON text of `value`.
+#[expect(
+    clippy::expect_used,
+    reason = "the types of this crate serialize without a map key that is no string"
+)]
+pub(crate) fn json_text(value: &impl Serialize) -> String {
+    serde_json::to_string(value).expect("the value serializes")
+}
+
 /// JSON that answers a request to the control API.
 ///
 /// It can hold a client secret, so its `Debug` output hides the text.
@@ -143,12 +143,8 @@ impl std::error::Error for ControlError {}
 pub struct ControlBody(String);
 
 impl ControlBody {
-    #[expect(
-        clippy::expect_used,
-        reason = "the types of this crate serialize without a map key that is no string"
-    )]
     pub(crate) fn new(value: &impl Serialize) -> Self {
-        Self(serde_json::to_string(value).expect("the value serializes"))
+        Self(json_text(value))
     }
 
     /// The JSON text.

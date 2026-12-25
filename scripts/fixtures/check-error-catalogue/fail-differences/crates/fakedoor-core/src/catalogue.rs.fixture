@@ -1,10 +1,11 @@
-const JSON_ERRORS: [Entry; 9] = [
+const JSON_ERRORS: [Entry; 10] = [
     Entry::new(100, "invalid_client", 400, "Same."),
     Entry::new(101, "invalid_grant", 400, "Same."),
     Entry::new(102, "invalid_grant", 401, "Same."),
     Entry::new(103, "invalid_grant", 400, "Same."),
     Entry::new(104, "invalid_grant", 400, "Text of it."),
     Entry::new(105, "invalid_grant", 400, "{client} and {tenant}."),
+    Entry::new(109, "invalid_grant", 400, "Text of {tenant}."),
     Entry::new(106, "invalid_grant", 400, "Same."),
     Entry::new(108, "invalid_grant", 400, "Extra."),
     Entry::new(108, "invalid_grant", 400, "Extra."),

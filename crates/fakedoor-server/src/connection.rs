@@ -1,20 +1,27 @@
 //! Serves accepted connections until the server stops.
 
 use std::fmt;
-use std::pin::pin;
+use std::io;
+use std::net::IpAddr;
+use std::num::NonZeroUsize;
+use std::pin::{Pin, pin};
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::task::{Context, Poll};
 use std::time::Duration;
 
 use axum::response::{IntoResponse, Response};
 use axum::{Extension, Router};
+use hyper::Request;
+use hyper::body::Incoming;
 use hyper::server::conn::http1;
 use hyper::service::{Service, service_fn};
 use hyper_util::rt::{TokioIo, TokioTimer};
 use hyper_util::service::TowerToHyperService;
+use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::TcpStream;
 use tokio::sync::watch;
 use tokio::task::JoinSet;
-use tokio::time::timeout;
+use tokio::time::{Sleep, sleep, timeout};
 use tokio_rustls::server::TlsStream;
 
 /// The time that open requests get to finish after the shutdown began.
@@ -23,25 +30,39 @@ const SHUTDOWN_LIMIT: Duration = Duration::from_secs(5);
 /// The open connections, which close when this value is dropped.
 pub(crate) struct Connections {
     router: Router,
+    limit: NonZeroUsize,
     idle_timeout: Duration,
     stop: watch::Sender<bool>,
     tasks: JoinSet<()>,
 }
 
 impl Connections {
-    /// `idle_timeout` limits the wait for the complete header of a request. It
-    /// starts when the connection opens or the response before it ends.
-    pub(crate) fn new(router: Router, idle_timeout: Duration) -> Self {
+    /// Creates an empty set of at most `limit` connections that `router`
+    /// serves.
+    ///
+    /// `idle_timeout` limits the wait for the complete header of a request,
+    /// which starts when the connection opens or the response before it ends,
+    /// and the wait for a client that does not read its answer.
+    pub(crate) fn new(router: Router, limit: NonZeroUsize, idle_timeout: Duration) -> Self {
         Self {
             router,
+            limit,
             idle_timeout,
             stop: watch::Sender::new(false),
             tasks: JoinSet::new(),
         }
     }
 
-    pub(crate) fn serve(&mut self, stream: TlsStream<TcpStream>) {
+    /// Waits until there is a place for another connection. Dropping the future
+    /// loses nothing.
+    pub(crate) async fn place(&mut self) {
         while self.tasks.try_join_next().is_some() {}
+        while self.tasks.len() >= self.limit.get() {
+            self.tasks.join_next().await;
+        }
+    }
+
+    pub(crate) fn serve(&mut self, stream: TlsStream<TcpStream>) {
         self.tasks.spawn(serve(
             stream,
             self.router.clone(),
@@ -58,6 +79,10 @@ impl Connections {
         drop(timeout(SHUTDOWN_LIMIT, all).await);
     }
 }
+
+/// The address of the client, which every request of a connection carries.
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct ClientAddress(pub(crate) IpAddr);
 
 /// A response that is never sent, because the connection closes in its place.
 #[derive(Clone, Copy, Debug)]
@@ -77,6 +102,65 @@ impl fmt::Display for DropConnection {
 
 impl std::error::Error for DropConnection {}
 
+/// A stream that fails when its client reads nothing for a time, because such a
+/// connection would keep its place for good.
+struct WriteLimit<S> {
+    stream: S,
+    limit: Duration,
+    /// Runs while a write waits for the client.
+    timer: Option<Pin<Box<Sleep>>>,
+}
+
+impl<S> WriteLimit<S> {
+    fn check<T>(
+        &mut self,
+        context: &mut Context<'_>,
+        written: Poll<io::Result<T>>,
+    ) -> Poll<io::Result<T>> {
+        if written.is_ready() {
+            self.timer = None;
+            return written;
+        }
+        let limit = self.limit;
+        let timer = self.timer.get_or_insert_with(|| Box::pin(sleep(limit)));
+        timer
+            .as_mut()
+            .poll(context)
+            .map(|()| Err(io::ErrorKind::TimedOut.into()))
+    }
+}
+
+impl<S: AsyncRead + Unpin> AsyncRead for WriteLimit<S> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        buffer: &mut ReadBuf<'_>,
+    ) -> Poll<io::Result<()>> {
+        Pin::new(&mut self.stream).poll_read(context, buffer)
+    }
+}
+
+impl<S: AsyncWrite + Unpin> AsyncWrite for WriteLimit<S> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        context: &mut Context<'_>,
+        bytes: &[u8],
+    ) -> Poll<io::Result<usize>> {
+        let written = Pin::new(&mut self.stream).poll_write(context, bytes);
+        self.check(context, written)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+        let flushed = Pin::new(&mut self.stream).poll_flush(context);
+        self.check(context, flushed)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, context: &mut Context<'_>) -> Poll<io::Result<()>> {
+        let closed = Pin::new(&mut self.stream).poll_shutdown(context);
+        self.check(context, closed)
+    }
+}
+
 /// Serves one connection until it ends or the server stops.
 ///
 /// At the stop, hyper itself closes a connection that waits between two
@@ -89,7 +173,12 @@ async fn serve(
 ) {
     let router = TowerToHyperService::new(router);
     let had_request = AtomicBool::new(false);
-    let service = service_fn(|request| {
+    let address = stream.get_ref().0.peer_addr().ok();
+    let service = service_fn(|mut request: Request<Incoming>| {
+        if let Some(address) = address {
+            let address = ClientAddress(address.ip().to_canonical());
+            request.extensions_mut().insert(address);
+        }
         had_request.store(true, Ordering::Relaxed);
         let response = router.call(request);
         async move {
@@ -100,6 +189,11 @@ async fn serve(
             }
         }
     });
+    let stream = WriteLimit {
+        stream,
+        limit: idle_timeout,
+        timer: None,
+    };
     let connection = http1::Builder::new()
         .timer(TokioTimer::new())
         .header_read_timeout(idle_timeout)

@@ -4,16 +4,28 @@ use hyper::{Method, StatusCode};
 use serde_json::{Value, json};
 use tokio::task::JoinSet;
 
+use crate::browser::{Browser, code, parameter};
 use crate::support::{
-    API, Answer, CLIENT, FORM, SECRET, TENANT, TestServer, read_to_the_end, seed,
+    API, Answer, CLIENT, FORM, REDIRECT, SECRET, TENANT, TestServer, encode_form, read_to_the_end,
+    seed,
 };
 
+const ADA: &str = "a0000000-0000-4000-8000-000000000001";
+const BEN: &str = "a0000000-0000-4000-8000-000000000002";
 const OTHER: &str = "22222222-2222-4222-8222-222222222222";
 
 fn grant() -> String {
     format!(
         "grant_type=client_credentials&client_id={CLIENT}&client_secret={SECRET}&scope=api://orders/.default"
     )
+}
+
+/// The seed with object IDs for the users.
+fn seed_with_ids() -> Value {
+    let mut seed = seed();
+    seed["tenants"][0]["users"][0]["id"] = json!(ADA);
+    seed["tenants"][0]["users"][1]["id"] = json!(BEN);
+    seed
 }
 
 fn faults_path() -> String {
@@ -231,7 +243,7 @@ async fn retry_with_the_claims_of_a_fault_succeeds_also_after_a_client_changed_t
         ),
         (
             json!({"id_token": {"acr": null}, "access_token": {}}),
-            json!({"id_token": {"acr": null}, "access_token": {"xms_cc": capability}}),
+            json!({"id_token": {"acr": null}, "access_token": {"XMS_CC": capability}}),
         ),
     ] {
         for claims in [&challenge, &merged] {
@@ -279,6 +291,13 @@ async fn delayed_request_is_answered_normally_after_the_delay() {
     assert!(start.elapsed() >= Duration::from_millis(300));
 }
 
+async fn wait_until_no_fault_is_left(server: &TestServer) {
+    let applied = async { while list(server, "faults").await != json!([]) {} };
+    tokio::time::timeout(Duration::from_secs(20), applied)
+        .await
+        .expect("the requests arrive");
+}
+
 #[tokio::test]
 async fn delayed_requests_hold_up_no_other() {
     let server = TestServer::seeded(&seed()).await;
@@ -289,7 +308,7 @@ async fn delayed_requests_hold_up_no_other() {
         let client = server.client.clone();
         delayed.spawn(async move { client.token(TENANT, &grant()).await.status });
     }
-    while list(&server, "faults").await != json!([]) {}
+    wait_until_no_fault_is_left(&server).await;
     let other = server.client.token(TENANT, &grant()).await;
     assert_eq!(other.status, StatusCode::OK);
     assert!(delayed.try_join_next().is_none());
@@ -298,10 +317,12 @@ async fn delayed_requests_hold_up_no_other() {
 #[tokio::test(flavor = "multi_thread")]
 async fn delayed_request_whose_client_gave_up_still_reaches_the_log() {
     let server = TestServer::seeded(&seed()).await;
-    let fault = inject(&server, &json!({"outcome": {"delayMs": 200}})).await;
+    let fault = inject(&server, &json!({"outcome": {"delayMs": 2_000}})).await;
     let connection = server.client.send_raw(raw_request().as_bytes());
-    while list(&server, "faults").await != json!([]) {}
+    wait_until_no_fault_is_left(&server).await;
     drop(connection);
+    let early = list(&server, "requests").await;
+    assert_eq!(early, json!([]), "the client got its answer");
     let logged = async {
         loop {
             let log = list(&server, "requests").await;
@@ -333,6 +354,77 @@ async fn parallel_requests_use_a_count_exactly() {
 }
 
 #[tokio::test]
+async fn fault_for_a_user_applies_once_that_user_signs_in() {
+    let server = TestServer::seeded(&seed_with_ids()).await;
+    let fault = json!({"match": {"endpoint": "authorize", "userId": BEN, "appId": CLIENT},
+        "outcome": {"aadsts": 53003}});
+    inject(&server, &fault).await;
+    let mut browser = Browser::new(&server);
+    let login = browser.open(&[]).await;
+    let ada = browser.submit(&login, Some("Ada"), "sign-in").await;
+    assert!(ada.text.contains("id=\"accept\""), "{}", ada.text);
+    let ben = browser.submit(&login, Some("Ben"), "sign-in").await;
+    assert_eq!(parameter(&ben, "error").as_deref(), Some("invalid_grant"));
+    let description = parameter(&ben, "error_description").expect("there is a text");
+    assert!(description.starts_with("AADSTS53003: "), "{description}");
+    assert_eq!(parameter(&ben, "state").as_deref(), Some("a state"));
+    assert_eq!(ben.header("set-cookie"), None);
+    assert_eq!(list(&server, "faults").await, json!([]));
+}
+
+#[tokio::test]
+async fn injected_error_goes_to_no_address_that_is_not_registered() {
+    let server = TestServer::seeded(&seed()).await;
+    let mut browser = Browser::new(&server);
+    let error = json!({"match": {"endpoint": "authorize"}, "outcome": {"aadsts": 53003}});
+    inject(&server, &error).await;
+    let evil = [("redirect_uri", "https://evil.example/")];
+    let answer = browser.open(&evil).await;
+    assert_eq!(answer.status, StatusCode::OK);
+    assert_eq!(answer.header("location"), None);
+    assert!(answer.text.contains("AADSTS53003: "), "{}", answer.text);
+
+    let status = json!({"match": {"endpoint": "authorize"}, "outcome": {"status": 503}});
+    inject(&server, &status).await;
+    let answer = browser.open(&[]).await;
+    assert_eq!(answer.status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(answer.header("location"), None);
+    assert!(answer.text.contains("Injected outcome."), "{}", answer.text);
+}
+
+#[tokio::test]
+async fn claims_challenge_at_the_token_endpoint_is_met_by_a_new_sign_in() {
+    let server = TestServer::seeded(&seed_with_ids()).await;
+    let challenge = r#"{"access_token":{"capolids":{"essential":true,"values":["x"]}}}"#;
+    let fault = json!({"match": {"endpoint": "token", "userId": ADA, "resource": "api://orders"},
+        "outcome": {"aadsts": 50076, "claims": challenge}});
+    let id = inject(&server, &fault).await["id"].clone();
+    let mut browser = Browser::new(&server);
+    let mut redeem = async |changes: &[(&str, &str)]| {
+        let code = code(&browser.sign_in(changes, "Ada").await);
+        let body = encode_form(&[
+            ("grant_type", "authorization_code"),
+            ("client_id", CLIENT),
+            ("client_secret", SECRET),
+            ("code", &code),
+            ("redirect_uri", REDIRECT),
+        ]);
+        server.client.token(TENANT, &body).await
+    };
+    let refused = redeem(&[]).await;
+    assert_eq!(refused.json()["error_codes"], json!([50076]));
+    assert_eq!(refused.json()["claims"], challenge);
+    assert_eq!(refused.json()["suberror"], "basic_action");
+    let changes = [("claims", challenge), ("prompt", "login")];
+    let answer = redeem(&changes).await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.text);
+    let log = list(&server, "requests").await;
+    let applied = log.as_array().expect("a list").iter();
+    let applied = applied.filter(|entry| entry["fault"] == id).count();
+    assert_eq!(applied, 1);
+}
+
+#[tokio::test]
 async fn fault_that_cannot_have_an_effect_is_refused() {
     let server = TestServer::seeded(&seed()).await;
     let options = "outcome: expected `aadsts` with `error`,";
@@ -353,6 +445,10 @@ async fn fault_that_cannot_have_an_effect_is_refused() {
         ),
         (
             json!({"outcome": {"aadsts": 50076, "message": ""}}),
+            "outcome.message: expected a text of 1 to 8192 bytes",
+        ),
+        (
+            json!({"outcome": {"aadsts": 50076, "message": "x".repeat(8193)}}),
             "outcome.message: expected a text of 1 to 8192 bytes",
         ),
         (
@@ -380,12 +476,24 @@ async fn fault_that_cannot_have_an_effect_is_refused() {
             "count: expected at least 1",
         ),
         (
-            json!({"match": {"grantType": "client_credential"}, "outcome": {"status": 500}}),
-            "match.grantType: expected a grant type of Entra ID",
+            json!({"match": {"resource": ""}, "outcome": {"status": 500}}),
+            "match.resource: expected a text of 1 to 8192 bytes",
         ),
         (
-            json!({"match": {"endpoint": "authorize"}, "outcome": {"status": 500}}),
-            "match.endpoint: expected one of `discovery`, `keys`, `token`",
+            json!({"match": {"endpoint": "authorize"}, "outcome": {"aadsts": 50076, "status": 400}}),
+            "outcome.status: expected none",
+        ),
+        (
+            json!({"match": {"endpoint": "authorize"}, "outcome": {"aadsts": 50076, "claims": "{}"}}),
+            "outcome.claims: expected none",
+        ),
+        (
+            json!({"match": {"endpoint": "userinfo"}, "outcome": {"aadsts": 50076}}),
+            "outcome.aadsts: expected none",
+        ),
+        (
+            json!({"match": {"endpoint": "logout"}, "outcome": {"status": 500}}),
+            "match.endpoint: expected one of `discovery`, `keys`, `token`, `authorize`, `userinfo`",
         ),
     ] {
         let answer = server

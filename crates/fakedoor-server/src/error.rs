@@ -18,6 +18,11 @@ pub enum StartError {
         /// The error of the operating system.
         source: io::Error,
     },
+    /// The seed exceeds the limit of a body of the control API.
+    SeedTooLarge {
+        /// The limit in bytes.
+        limit: usize,
+    },
     /// The seed file is not valid. The error names the field at fault.
     Seed(ControlError),
     /// A certificate or key file cannot be used.
@@ -38,6 +43,10 @@ pub enum StartError {
     Tls(String),
     /// The operating system gave no entropy.
     Entropy,
+    /// The `tokio` runtime cannot use the bound address.
+    Listener(io::Error),
+    /// The thread that writes the process log cannot start.
+    ProcessLog(io::Error),
 }
 
 impl StartError {
@@ -55,6 +64,9 @@ impl fmt::Display for StartError {
             Self::Bind { address, source } => {
                 write!(formatter, "cannot bind the address {address}: {source}")
             }
+            Self::SeedTooLarge { limit } => {
+                write!(formatter, "the seed file exceeds {limit} bytes")
+            }
             Self::Seed(source) => write!(formatter, "the seed file is invalid: {source}"),
             Self::Certificate { path, reason } => {
                 write!(
@@ -70,6 +82,15 @@ impl fmt::Display for StartError {
             ),
             Self::Tls(reason) => write!(formatter, "cannot set up TLS: {reason}"),
             Self::Entropy => formatter.write_str("the operating system gave no entropy"),
+            Self::Listener(source) => {
+                write!(formatter, "cannot accept connections: {source}")
+            }
+            Self::ProcessLog(source) => {
+                write!(
+                    formatter,
+                    "cannot start the thread of the process log: {source}"
+                )
+            }
         }
     }
 }
@@ -77,9 +98,14 @@ impl fmt::Display for StartError {
 impl std::error::Error for StartError {
     fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
         match self {
-            Self::Bind { source, .. } | Self::CaFile { source, .. } => Some(source),
+            Self::Bind { source, .. }
+            | Self::CaFile { source, .. }
+            | Self::Listener(source)
+            | Self::ProcessLog(source) => Some(source),
             Self::Seed(source) => Some(source),
-            Self::Certificate { .. } | Self::Tls(_) | Self::Entropy => None,
+            Self::SeedTooLarge { .. } | Self::Certificate { .. } | Self::Tls(_) | Self::Entropy => {
+                None
+            }
         }
     }
 }

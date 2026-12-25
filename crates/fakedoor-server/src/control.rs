@@ -8,18 +8,22 @@ use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use axum::http::{HeaderValue, StatusCode};
 use axum::middleware::{Next, from_fn};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
-use fakedoor_core::{Collection, ControlBody, ControlError, ControlErrorCode};
+use axum::routing::{delete, get, post};
+use fakedoor_core::{Collection, ControlBody, ControlError, ControlErrorCode, error_json};
 use percent_encoding::percent_decode_str;
 
-use crate::server::{App, BodyError, draw_entropy, has_media_type, real_time, received_body};
+use crate::body::BodyError;
+use crate::server::{App, JSON_MEDIA_TYPE, draw_entropy, has_media_type, real_time, received_body};
 
 type Answer = Result<ControlBody, ControlError>;
 
-const COLLECTIONS: [(&str, Collection); 3] = [
+const COLLECTIONS: [(&str, Collection); 6] = [
+    ("users", Collection::Users),
+    ("groups", Collection::Groups),
     ("applications", Collection::Applications),
     ("servicePrincipals", Collection::ServicePrincipals),
     ("appRoleAssignments", Collection::AppRoleAssignments),
+    ("oauth2PermissionGrants", Collection::PermissionGrants),
 ];
 
 pub(crate) fn router() -> Router<Arc<App>> {
@@ -31,10 +35,7 @@ pub(crate) fn router() -> Router<Arc<App>> {
             get(get_tenant).patch(update_tenant).delete(delete_tenant),
         )
         .route("/tenants/{tenant}/clock", get(get_clock))
-        .route(
-            "/tenants/{tenant}/clock/advance",
-            axum::routing::post(advance_clock),
-        )
+        .route("/tenants/{tenant}/clock/advance", post(advance_clock))
         .route(
             "/tenants/{tenant}/requests",
             get(list_requests).delete(clear_requests),
@@ -42,6 +43,22 @@ pub(crate) fn router() -> Router<Arc<App>> {
         .route(
             "/tenants/{tenant}/faults",
             get(list_faults).post(create_fault).delete(clear_faults),
+        )
+        .route(
+            "/tenants/{tenant}/directory/deletedItems/{id}",
+            get(get_deleted_user).delete(purge_user),
+        )
+        .route(
+            "/tenants/{tenant}/directory/deletedItems/{id}/restore",
+            post(restore_user),
+        )
+        .route(
+            "/tenants/{tenant}/groups/{id}/members",
+            get(list_members).post(add_member),
+        )
+        .route(
+            "/tenants/{tenant}/groups/{id}/members/{member}",
+            delete(delete_member),
         );
     for (name, collection) in COLLECTIONS {
         router = router
@@ -104,9 +121,9 @@ async fn refuse_broken_path(request: HttpRequest, next: Next) -> Response {
 }
 
 pub(crate) fn uri_too_long() -> Response {
-    refuse(
-        ControlErrorCode::UriTooLong,
-        "the path and the query are too long",
+    json(
+        StatusCode::URI_TOO_LONG,
+        error_json("uriTooLong", "the path and the query are too long"),
     )
 }
 
@@ -120,9 +137,9 @@ async fn list_tenants(State(app): State<Arc<App>>) -> Response {
 
 async fn create_tenant(State(app): State<Arc<App>>, request: HttpRequest) -> Response {
     let Ok(entropy) = draw_entropy() else {
-        return refuse(
-            ControlErrorCode::Internal,
-            "the operating system gave no entropy",
+        return json(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            error_json("internalError", "the operating system gave no entropy"),
         );
     };
     with_json(&app, &request, StatusCode::CREATED, |json| {
@@ -188,6 +205,54 @@ async fn clear_faults(State(app): State<Arc<App>>, Path(tenant): Path<String>) -
     respond_deleted(app.emulator.clear_faults(&tenant))
 }
 
+async fn get_deleted_user(
+    State(app): State<Arc<App>>,
+    Path((tenant, id)): Path<(String, String)>,
+) -> Response {
+    respond(StatusCode::OK, app.emulator.deleted_user(&tenant, &id))
+}
+
+async fn purge_user(
+    State(app): State<Arc<App>>,
+    Path((tenant, id)): Path<(String, String)>,
+) -> Response {
+    respond_deleted(app.emulator.purge_user(&tenant, &id))
+}
+
+async fn restore_user(
+    State(app): State<Arc<App>>,
+    Path((tenant, id)): Path<(String, String)>,
+    request: HttpRequest,
+) -> Response {
+    with_json(&app, &request, StatusCode::OK, |json| {
+        app.emulator.restore_user(&tenant, &id, json)
+    })
+}
+
+async fn list_members(
+    State(app): State<Arc<App>>,
+    Path((tenant, group)): Path<(String, String)>,
+) -> Response {
+    respond(StatusCode::OK, app.emulator.members(&tenant, &group))
+}
+
+async fn add_member(
+    State(app): State<Arc<App>>,
+    Path((tenant, group)): Path<(String, String)>,
+    request: HttpRequest,
+) -> Response {
+    with_json(&app, &request, StatusCode::CREATED, |json| {
+        app.emulator.add_member(&tenant, &group, json)
+    })
+}
+
+async fn delete_member(
+    State(app): State<Arc<App>>,
+    Path((tenant, group, member)): Path<(String, String, String)>,
+) -> Response {
+    respond_deleted(app.emulator.delete_member(&tenant, &group, &member))
+}
+
 async fn unknown_path() -> Response {
     refuse(
         ControlErrorCode::NotFound,
@@ -214,21 +279,34 @@ fn with_json(
     success: StatusCode,
     run: impl FnOnce(&[u8]) -> Answer,
 ) -> Response {
-    if !has_media_type(request.headers(), "application/json") {
-        return refuse(
-            ControlErrorCode::UnsupportedMediaType,
-            "the header Content-Type has to be application/json",
+    if !has_media_type(request.headers(), JSON_MEDIA_TYPE) {
+        return json(
+            StatusCode::UNSUPPORTED_MEDIA_TYPE,
+            error_json(
+                "unsupportedMediaType",
+                "the header Content-Type has to be application/json",
+            ),
         );
     }
     match received_body(request.extensions()) {
         Ok(body) => respond(success, run(&body)),
-        Err(BodyError::TooLarge) => refuse(
-            ControlErrorCode::PayloadTooLarge,
-            &format!("the body exceeds {} bytes", app.control_body_bytes),
+        Err(BodyError::TooLarge) => json(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            error_json(
+                "payloadTooLarge",
+                &format!("the body exceeds {} bytes", app.control_body_bytes),
+            ),
         ),
-        Err(BodyError::TimedOut) => refuse(
-            ControlErrorCode::RequestTimeout,
-            "the body did not arrive in time",
+        Err(BodyError::TimedOut) => json(
+            StatusCode::REQUEST_TIMEOUT,
+            error_json("requestTimeout", "the body did not arrive in time"),
+        ),
+        Err(BodyError::NoMemory) => json(
+            StatusCode::SERVICE_UNAVAILABLE,
+            error_json(
+                "serviceUnavailable",
+                "the bodies of other requests take the memory for this one",
+            ),
         ),
         Err(BodyError::Interrupted) => {
             refuse(ControlErrorCode::InvalidRequest, "the body is incomplete")
@@ -258,11 +336,6 @@ const fn status_of(code: ControlErrorCode) -> StatusCode {
         ControlErrorCode::NotFound => StatusCode::NOT_FOUND,
         ControlErrorCode::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
         ControlErrorCode::Conflict => StatusCode::CONFLICT,
-        ControlErrorCode::UriTooLong => StatusCode::URI_TOO_LONG,
-        ControlErrorCode::RequestTimeout => StatusCode::REQUEST_TIMEOUT,
-        ControlErrorCode::Internal => StatusCode::INTERNAL_SERVER_ERROR,
-        ControlErrorCode::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
-        ControlErrorCode::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
     }
 }
 

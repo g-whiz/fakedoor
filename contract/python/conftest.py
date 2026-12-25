@@ -16,6 +16,19 @@ def pytest_collection_modifyitems(items):
             raise pytest.UsageError(f"{item.nodeid} uses {sorted(used)} and is not marked emulator_only")
 
 
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_call(item):
+    """Closes the control API to a test without the marker, however the test got the emulator.
+
+    Its fixtures ran before, so they could register what the test needs.
+    """
+    Emulator.is_closed = item.get_closest_marker("emulator_only") is None
+    try:
+        return (yield)
+    finally:
+        Emulator.is_closed = False
+
+
 @pytest.fixture(scope="session")
 def emulator(tmp_path_factory):
     started = Emulator(os.environ["CONTRACT_MODE"], tmp_path_factory.mktemp("emulator"))

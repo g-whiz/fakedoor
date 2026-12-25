@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Approved |
-| Date | 2026-12-24 |
+| Date | 2026-12-25 |
 | Applies to | The order in which the emulator is built |
 
 ## Abstract
@@ -43,7 +43,7 @@ Scope: the server, TLS, tenants, control API, seed file, emulated clock, request
 Exit criteria:
 
 - The contract suite passes in mode A and in mode B. In each mode, MSAL Python and MSAL Go obtain an app-only token with a secret and with a certificate.
-- An app-only token for the API application in the seed of Section 9 of `docs/design/architecture.md`, with its `api://orders`, `optionalClaims`, version, and lifetime, has the `idtyp`, version, issuer, and lifetime that the section promises. The whole seed loads from M2, which brings its users, redirect URI, and permission scope.
+- An app-only token for the API in the seed of Section 9 of `docs/design/architecture.md` has the `idtyp`, version, issuer, and lifetime that the section promises.
 - A standard JWT library validates a version 2.0 token of that kind from the discovery document alone. The v2.0 document does not name the issuer of a version 1.0 token.
 - `roles` lists the assigned app roles and is absent when there are none.
 - Two tenants with the same client ID accept only their own secrets.
@@ -58,7 +58,7 @@ Scope: authorization code with PKCE, login page with a consent step, consent err
 
 Exit criteria:
 
-- MSAL Python completes a sign-in through the login page and one through auto-approve. With the seed of M1, the delegated access token has `email`.
+- MSAL Python completes a sign-in through the login page and one through auto-approve. With the seed of Section 9 of `docs/design/architecture.md`, the delegated access token has `email`.
 - A second redemption of a code fails, as does a redemption after the clock passes the lifetime of the code.
 - A refresh token obtains a token for a second resource, and fails after its sessions are revoked.
 - A scope without a grant returns AADSTS65001 with auto-approve. Accepting consent on the login page creates the grant.
@@ -102,12 +102,13 @@ Exit criteria:
 
 Depends on: M1 to M4, a test tenant, and the owner's go-ahead to publish.
 
-Scope: the injected outcomes in Section 11.1 of `docs/design/protocol.md`, a test of every error code, parallel load, a full contract run against a real tenant, and the first release.
+Scope: the injected outcomes in Section 11.1 of `docs/design/protocol.md`, a test of every error code, parallel load, a full contract run against a real tenant, the start page at the base URL, and the first release.
 
 Exit criteria:
 
 - Every AADSTS code in Section 11 of `docs/design/protocol.md` has a test for its body and status.
 - With 100 tenants under parallel sign-in, no response or log entry holds an identifier of another tenant.
+- The start page names the emulator and says that its signing keys are public.
 - Reaching each limit in Section 13 of `docs/design/architecture.md` has the effect that the table states, and the next valid request succeeds.
 - Manual step: the contract suite passes against a real tenant, except for tests marked emulator-only.
 - Every "Assumed" record that the run covered is now "Observed" or corrected.
@@ -157,7 +158,8 @@ The full contract run in M5 covers the rows not marked "Early", ordered by how m
 | 12 | SCIM request headers, and the reaction to 409, 429, and 5xx | M4 | Error handling in SCIM servers |
 | 13 | When the same code returns `invalid_grant` or `interaction_required` | M5 | Injected Conditional Access outcomes |
 | 14 | Body and headers of a 429 response | M1 | Tests of client retries |
-| 15 | Values of `xms_idrel` and the facet claims beyond the documented ones | M3 | Agent identity tokens |
+| 15 | The outcome of a sign-in with `offline_access` as the only scope | M2 | Clients that ask for a refresh token alone |
+| 16 | Values of `xms_idrel` and the facet claims beyond the documented ones | M3 | Agent identity tokens |
 
 `docs/design/protocol.md` and `docs/design/provisioning.md` hold the evidence record of each behaviour.
 
@@ -166,6 +168,7 @@ The full contract run in M5 covers the rows not marked "Early", ordered by how m
 | Question | What decides it |
 | --- | --- |
 | Who provides the test tenant? It has to allow assigning groups for provisioning. | The owner |
+| What does the start page say, beyond the name of the emulator and its public signing keys? | The owner, before M5 |
 
 ## 9. Security Considerations
 

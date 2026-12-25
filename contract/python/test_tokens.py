@@ -8,8 +8,8 @@ import requests
 from emulator import API, Tenant
 
 
-def validated(registration, result):
-    """Validates the token with nothing but the discovery document."""
+def validated(registration, result, audience=None):
+    """Validates the token, by default one for the API, with nothing but the discovery document."""
     assert "access_token" in result, result
     url = f"{registration.authority}/v2.0/.well-known/openid-configuration"
     discovery = requests.get(url, timeout=10).json()
@@ -20,7 +20,7 @@ def validated(registration, result):
         token,
         keys.get_signing_key_from_jwt(token).key,
         algorithms=["RS256"],
-        audience=registration.api_id,
+        audience=audience or registration.api_id,
         issuer=discovery["issuer"],
         options={"require": ["aud", "exp", "iat", "iss", "nbf"]},
     )

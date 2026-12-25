@@ -47,10 +47,10 @@ impl Entry {
     }
 }
 
-/// What is known about a code that a fault names.
+/// What is known about a code, also if its error never appears as JSON.
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Known {
-    code: u32,
+    pub(crate) code: u32,
     pub(crate) error: Option<&'static str>,
     pub(crate) suberror: Option<&'static str>,
     pub(crate) status: Option<u16>,
@@ -289,6 +289,146 @@ pub(crate) const MALFORMED_REQUEST: Entry = Entry::with_uri(
     "Invalid request. Request is malformed or invalid.",
 );
 
+pub(crate) const SEVERAL_RESOURCES: Entry = Entry::new(
+    28000,
+    "invalid_request",
+    400,
+    "Provided value for the input parameter scope is not valid because it contains more than one resource. Scope {scope} is not valid.",
+);
+
+pub(crate) const EMPTY_SCOPE: Entry = Entry::new(
+    28003,
+    "invalid_request",
+    400,
+    "Provided value for the input parameter scope cannot be empty when requesting an access token using the provided authorization code. Please specify a valid scope.",
+);
+
+pub(crate) const USER_DISABLED: Entry = Entry::with_suberror(
+    50057,
+    ["invalid_grant", "bad_token"],
+    400,
+    "The user account is disabled.",
+);
+
+pub(crate) const WRONG_REPLY_ADDRESS: Entry = Entry::new(
+    500_112,
+    "invalid_client",
+    400,
+    "The reply address '{actual}' does not match the reply address '{provided}' provided when requesting Authorization code.",
+);
+
+pub(crate) const WRONG_CODE_VERIFIER: Entry = Entry::new(
+    501_481,
+    "invalid_grant",
+    400,
+    "The Code_Verifier does not match the code_challenge supplied in the authorization request.",
+);
+
+pub(crate) const CODE_ALREADY_REDEEMED: Entry = Entry::new(
+    54005,
+    "invalid_grant",
+    400,
+    "OAuth2 Authorization code was already redeemed, please retry with a new valid code or use an existing refresh token.",
+);
+
+pub(crate) const CONSENT_MISSING: Entry = Entry::with_suberror(
+    65001,
+    ["invalid_grant", "consent_required"],
+    400,
+    "The user or administrator has not consented to use the application with ID '{client}' named '{client_name}'. Send an interactive authorization request for this user and resource.",
+);
+
+pub(crate) const INVALID_GRANT: Entry = Entry::new(
+    70000,
+    "invalid_grant",
+    400,
+    "Provided grant is invalid or malformed.",
+);
+
+pub(crate) const GRANT_EXPIRED: Entry = Entry::new(
+    70008,
+    "invalid_grant",
+    400,
+    "The provided authorization code or refresh token has expired due to inactivity. Send a new interactive authorization request for this user and resource.",
+);
+
+pub(crate) const CREDENTIAL_OF_PUBLIC_CLIENT: Entry = Entry::new(
+    700_025,
+    "invalid_client",
+    401,
+    "Client is public so neither 'client_assertion' nor 'client_secret' should be presented.",
+);
+
+pub(crate) const TOKEN_FOR_ITSELF: Entry = Entry::new(
+    90009,
+    "invalid_request",
+    400,
+    "Application '{client}'({client_name}) is requesting a token for itself. This scenario is supported only if resource is specified using the GUID based App Identifier.",
+);
+
+pub(crate) const CREDENTIAL_PARAMETER_MISSING: Entry = Entry::new(
+    7_000_218,
+    "invalid_client",
+    401,
+    "The request body must contain the following parameter: 'client_assertion' or 'client_secret'.",
+);
+
+pub(crate) const CROSS_ORIGIN_REDEMPTION: Entry = Entry::new(
+    9_002_326,
+    "invalid_request",
+    400,
+    "Cross-origin token redemption is permitted only for the 'Single-Page Application' client-type. Request origin: '{origin}'.",
+);
+
+pub(crate) const UNREGISTERED_REPLY_ADDRESS: Known = Known::elsewhere(
+    50011,
+    None,
+    false,
+    "The redirect URI '{reply_address}' specified in the request does not match the redirect URIs configured for the application '{client}'. Make sure the redirect URI sent in the request matches one added to your application in the Azure portal. Navigate to https://learn.microsoft.com/en-us/entra/identity-platform/reply-url to learn more about how to fix this.",
+);
+
+pub(crate) const NOT_SIGNED_IN: Known = Known::elsewhere(
+    50058,
+    Some("login_required"),
+    false,
+    "A silent sign-in request was sent but no user is signed in. The cookies used to represent the user's session were not sent in the request to Azure AD. This can happen if the user is using Internet Explorer or Edge, and the web app sending the silent sign-in request is in different IE security zone than the Azure AD endpoint (login.microsoftonline.com).",
+);
+
+pub(crate) const USER_NOT_ASSIGNED: Known = Known::elsewhere(
+    50105,
+    Some("interaction_required"),
+    false,
+    "Your administrator has configured the application {client_name} ('{client}') to block users unless they are specifically granted ('assigned') access to the application. The signed in user '{user}' is blocked because they are not a direct member of a group with access, nor had access directly assigned by an administrator. Please contact your administrator to assign access to this application.",
+);
+
+pub(crate) const INVALID_CHALLENGE_METHOD: Known = Known::elsewhere(
+    50149,
+    Some("invalid_request"),
+    false,
+    "Invalid Code_Challenge_method parameter.",
+);
+
+pub(crate) const INVALID_CHALLENGE_SIZE: Known = Known::elsewhere(
+    501_491,
+    Some("invalid_request"),
+    false,
+    "Invalid size of Code_Challenge parameter.",
+);
+
+pub(crate) const CONSENT_DECLINED: Known = Known::elsewhere(
+    65004,
+    Some("consent_required"),
+    true,
+    "User declined to consent to access the app.",
+);
+
+pub(crate) const RESPONSE_TYPE_NOT_ENABLED: Known = Known::elsewhere(
+    700_051,
+    Some("unsupported_response_type"),
+    false,
+    "response_type '{response_type}' is not enabled for the application.",
+);
+
 /// The errors with a JSON response.
 const JSON_ERRORS: [Entry; 51] = [
     MALFORMED_ASSERTION,
@@ -316,42 +456,22 @@ const JSON_ERRORS: [Entry; 51] = [
     SECRET_EXPIRED,
     SERVICE_PRINCIPAL_MISSING,
     MALFORMED_REQUEST,
-    Entry::new(
-        28000,
-        "invalid_request",
-        400,
-        "Provided value for the input parameter scope is not valid because it contains more than one resource. Scope {scope} is not valid.",
-    ),
-    Entry::new(
-        28003,
-        "invalid_request",
-        400,
-        "Provided value for the input parameter scope cannot be empty when requesting an access token using the provided authorization code. Please specify a valid scope.",
-    ),
+    SEVERAL_RESOURCES,
+    EMPTY_SCOPE,
     Entry::new(
         50013,
         "invalid_grant",
         400,
         "Assertion failed signature validation. Possibly because the token issuer doesn't match the API version within its valid time range, it's expired or malformed, or the refresh token in the assertion is not a primary refresh token.",
     ),
-    Entry::with_suberror(
-        50057,
-        ["invalid_grant", "bad_token"],
-        400,
-        "The user account is disabled.",
-    ),
+    USER_DISABLED,
     Entry::new(
         50173,
         "invalid_grant",
         400,
         "The provided grant has expired due to it being revoked, a fresh auth token is needed. The user might have changed or reset their password. The grant was issued on '{auth_time}' and the TokensValidFrom date (before which tokens are not valid) for this user is '{valid_date}'.",
     ),
-    Entry::new(
-        500_112,
-        "invalid_client",
-        400,
-        "The reply address '{actual}' does not match the reply address '{provided}' provided when requesting Authorization code.",
-    ),
+    WRONG_REPLY_ADDRESS,
     Entry::new(
         500_131,
         "invalid_grant",
@@ -364,54 +484,19 @@ const JSON_ERRORS: [Entry; 51] = [
         400,
         "Assertion is not within its valid time range. Ensure that the access token is not expired before using it for user assertion, or request a new token. Current time: {now}, expiry time of assertion {exp_time}.",
     ),
-    Entry::new(
-        501_481,
-        "invalid_grant",
-        400,
-        "The Code_Verifier does not match the code_challenge supplied in the authorization request.",
-    ),
-    Entry::new(
-        54005,
-        "invalid_grant",
-        400,
-        "OAuth2 Authorization code was already redeemed, please retry with a new valid code or use an existing refresh token.",
-    ),
-    Entry::with_suberror(
-        65001,
-        ["invalid_grant", "consent_required"],
-        400,
-        "The user or administrator has not consented to use the application with ID '{client}' named '{client_name}'. Send an interactive authorization request for this user and resource.",
-    ),
-    Entry::new(
-        70000,
-        "invalid_grant",
-        400,
-        "Provided grant is invalid or malformed.",
-    ),
-    Entry::new(
-        70008,
-        "invalid_grant",
-        400,
-        "The provided authorization code or refresh token has expired due to inactivity. Send a new interactive authorization request for this user and resource.",
-    ),
-    Entry::new(
-        700_025,
-        "invalid_client",
-        401,
-        "Client is public so neither 'client_assertion' nor 'client_secret' should be presented.",
-    ),
+    WRONG_CODE_VERIFIER,
+    CODE_ALREADY_REDEEMED,
+    CONSENT_MISSING,
+    INVALID_GRANT,
+    GRANT_EXPIRED,
+    CREDENTIAL_OF_PUBLIC_CLIENT,
     Entry::new(
         700_082,
         "invalid_grant",
         400,
         "The refresh token has expired due to inactivity. The token was issued on {issue_date} and was inactive for 90.00:00:00.",
     ),
-    Entry::new(
-        90009,
-        "invalid_request",
-        400,
-        "Application '{client}'({client_name}) is requesting a token for itself. This scenario is supported only if resource is specified using the GUID based App Identifier.",
-    ),
+    TOKEN_FOR_ITSELF,
     Entry::new(
         240_002,
         "invalid_request",
@@ -424,18 +509,8 @@ const JSON_ERRORS: [Entry; 51] = [
         400,
         "Application '{client}' is not allowed to make application on-behalf-of calls.",
     ),
-    Entry::new(
-        7_000_218,
-        "invalid_client",
-        401,
-        "The request body must contain the following parameter: 'client_assertion' or 'client_secret'.",
-    ),
-    Entry::new(
-        9_002_326,
-        "invalid_request",
-        400,
-        "Cross-origin token redemption is permitted only for the 'Single-Page Application' client-type. Request origin: '{origin}'.",
-    ),
+    CREDENTIAL_PARAMETER_MISSING,
+    CROSS_ORIGIN_REDEMPTION,
     Entry::with_suberror(
         50076,
         ["invalid_grant", "basic_action"],
@@ -474,57 +549,24 @@ const JSON_ERRORS: [Entry; 51] = [
     ),
 ];
 
+pub(crate) const TOKEN_METHOD: Known = Known::elsewhere(
+    900_561,
+    None,
+    false,
+    "The endpoint only accepts POST, OPTIONS requests. Received a {method} request.",
+);
+
 /// The errors that are recorded only as a page or a redirect, so that no HTTP
 /// status for JSON is known.
 const ELSEWHERE: [Known; 8] = [
-    Known::elsewhere(
-        50011,
-        None,
-        false,
-        "The redirect URI '{reply_address}' specified in the request does not match the redirect URIs configured for the application '{client}'. Make sure the redirect URI sent in the request matches one added to your application in the Azure portal. Navigate to https://learn.microsoft.com/en-us/entra/identity-platform/reply-url to learn more about how to fix this.",
-    ),
-    Known::elsewhere(
-        50058,
-        Some("login_required"),
-        false,
-        "A silent sign-in request was sent but no user is signed in. The cookies used to represent the user's session were not sent in the request to Azure AD. This can happen if the user is using Internet Explorer or Edge, and the web app sending the silent sign-in request is in different IE security zone than the Azure AD endpoint (login.microsoftonline.com).",
-    ),
-    Known::elsewhere(
-        50105,
-        Some("interaction_required"),
-        false,
-        "Your administrator has configured the application {client_name} ('{client}') to block users unless they are specifically granted ('assigned') access to the application. The signed in user '{user}' is blocked because they are not a direct member of a group with access, nor had access directly assigned by an administrator. Please contact your administrator to assign access to this application.",
-    ),
-    Known::elsewhere(
-        50149,
-        Some("invalid_request"),
-        false,
-        "Invalid Code_Challenge_method parameter.",
-    ),
-    Known::elsewhere(
-        501_491,
-        Some("invalid_request"),
-        false,
-        "Invalid size of Code_Challenge parameter.",
-    ),
-    Known::elsewhere(
-        65004,
-        Some("consent_required"),
-        true,
-        "User declined to consent to access the app.",
-    ),
-    Known::elsewhere(
-        700_051,
-        Some("unsupported_response_type"),
-        false,
-        "response_type '{response_type}' is not enabled for the application.",
-    ),
-    Known::elsewhere(
-        900_561,
-        None,
-        false,
-        "The endpoint only accepts POST, OPTIONS requests. Received a {method} request.",
-    ),
+    UNREGISTERED_REPLY_ADDRESS,
+    NOT_SIGNED_IN,
+    USER_NOT_ASSIGNED,
+    INVALID_CHALLENGE_METHOD,
+    INVALID_CHALLENGE_SIZE,
+    CONSENT_DECLINED,
+    RESPONSE_TYPE_NOT_ENABLED,
+    TOKEN_METHOD,
 ];
 
 #[cfg(test)]

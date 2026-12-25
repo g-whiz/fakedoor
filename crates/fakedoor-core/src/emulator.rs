@@ -1,28 +1,31 @@
 //! The emulator as a whole: its tenants, its limits, and the entry points of
 //! the control API.
 
+mod objects;
+
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
+use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
+use std::time::Duration;
 
 use crate::base_url::BaseUrl;
 use crate::control::{ControlBody, ControlError, ControlErrorCode, List, Object, parse};
 use crate::entropy::{Entropy, Generator};
 use crate::error::{Aadsts, Failure, Ids, Presentation};
 use crate::fault::{AppliedFault, FaultSpec, Traits};
-use crate::id::{ClientId, Guid, ObjectId, TenantId};
+use crate::id::{Guid, TenantId};
 use crate::keys::KeyRing;
 use crate::log::{Entry, Parameters};
-use crate::model::{
-    AppRoleAssignmentSpec, Application, ApplicationSpec, Secrets, ServicePrincipalSpec,
+use crate::reply::{Body, Outcome, Reply, Request};
+use crate::tenant::{
+    ClockAdvance, RESERVED_SEGMENTS, SeedSpec, Tenant, TenantPatch, TenantSpec, domain_conflict,
 };
-use crate::reply::{Body, Reply, Request};
-use crate::tenant::{ClockAdvance, SeedSpec, Tenant, TenantPatch, TenantSpec, domain_conflict};
 use crate::time::UnixTime;
 
-const RESERVED_SEGMENTS: [&str; 3] = ["common", "organizations", "consumers"];
+pub use self::objects::Collection;
 
-/// The largest numbers of objects that an [`Emulator`] stores.
+/// The limits on what an [`Emulator`] stores and on the delays of faults.
 ///
 /// # Examples
 ///
@@ -38,6 +41,8 @@ pub struct Limits {
     tenants: usize,
     objects_per_tenant: usize,
     log_entries_per_tenant: usize,
+    sign_ins_per_tenant: NonZeroUsize,
+    injected_delay: Duration,
 }
 
 impl Default for Limits {
@@ -46,6 +51,8 @@ impl Default for Limits {
             tenants: 1000,
             objects_per_tenant: 10_000,
             log_entries_per_tenant: 1000,
+            sign_ins_per_tenant: const { NonZeroUsize::new(10_000).unwrap() },
+            injected_delay: Duration::from_secs(30),
         }
     }
 }
@@ -73,6 +80,23 @@ impl Limits {
         self
     }
 
+    /// Sets the number of unexpired codes and the number of sessions in a
+    /// tenant, 10,000 each by default.
+    #[must_use]
+    pub const fn with_sign_ins_per_tenant(mut self, sign_ins: NonZeroUsize) -> Self {
+        self.sign_ins_per_tenant = sign_ins;
+        self
+    }
+
+    /// Sets the longest delay that a fault can ask for, 30 seconds by default.
+    /// A limit below one millisecond allows no delay, and one above [`u32::MAX`]
+    /// milliseconds has no further effect.
+    #[must_use]
+    pub const fn with_injected_delay(mut self, delay: Duration) -> Self {
+        self.injected_delay = delay;
+        self
+    }
+
     /// The number of tenants.
     #[must_use]
     pub const fn tenants(self) -> usize {
@@ -90,18 +114,18 @@ impl Limits {
     pub const fn log_entries_per_tenant(self) -> usize {
         self.log_entries_per_tenant
     }
-}
 
-/// A kind of directory object that the control API manages in a tenant.
-#[non_exhaustive]
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Collection {
-    /// Applications, addressed by `appId`.
-    Applications,
-    /// Service principals, addressed by `appId`.
-    ServicePrincipals,
-    /// App role assignments, addressed by `id`. They cannot be updated.
-    AppRoleAssignments,
+    /// The number of unexpired codes and the number of sessions in a tenant.
+    #[must_use]
+    pub const fn sign_ins_per_tenant(self) -> NonZeroUsize {
+        self.sign_ins_per_tenant
+    }
+
+    /// The longest delay that a fault can ask for.
+    #[must_use]
+    pub const fn injected_delay(self) -> Duration {
+        self.injected_delay
+    }
 }
 
 /// The index of all tenants.
@@ -196,7 +220,12 @@ pub(crate) struct Exchange<T> {
     log_line: Option<String>,
 }
 
-impl<T> Exchange<T> {
+/// The failure that an injected fault puts in place of the usual outcome.
+pub(crate) fn injected_failure(request: &Request<'_>) -> Option<Failure> {
+    request.fault.and_then(AppliedFault::failure).cloned()
+}
+
+impl<T: Outcome> Exchange<T> {
     pub(crate) fn into_reply(self, body: impl FnOnce(T) -> Body) -> Reply {
         Reply::new(
             self.ids,
@@ -247,13 +276,35 @@ impl Emulator {
         directory.tenants.get(&id).map(Arc::clone)
     }
 
+    /// Runs `decide` for one request, unless an injected fault replaces the
+    /// outcome, and records it.
+    pub(crate) fn exchange<T: Outcome>(
+        &self,
+        request: &Request<'_>,
+        parameters: Parameters,
+        client_request_id: Option<&str>,
+        decide: impl FnOnce(Option<&mut Tenant>, UnixTime) -> Result<T, Failure>,
+    ) -> Exchange<T> {
+        self.exchange_in(
+            request.tenant,
+            request,
+            parameters,
+            client_request_id,
+            |tenant, now| match injected_failure(request) {
+                Some(failure) => Err(failure),
+                None => decide(tenant, now),
+            },
+        )
+    }
+
     /// Runs `decide` for one request and records the outcome.
     ///
-    /// `decide` gets the tenant that the request names, if it exists, and the
-    /// emulated time. The lock of the tenant is released before this function
-    /// returns.
-    pub(crate) fn exchange<T>(
+    /// `decide` gets the tenant that `segment` names, if it exists, and the
+    /// emulated time. It also has to carry out the failure of an injected
+    /// fault. The lock of the tenant is released before this function returns.
+    pub(crate) fn exchange_in<T: Outcome>(
         &self,
+        segment: &str,
         request: &Request<'_>,
         parameters: Parameters,
         client_request_id: Option<&str>,
@@ -261,20 +312,17 @@ impl Emulator {
     ) -> Exchange<T> {
         let client_request_id = request
             .client_request_id
-            .or(client_request_id)
-            .and_then(Guid::parse);
+            .and_then(Guid::parse)
+            .or_else(|| client_request_id.and_then(Guid::parse));
         let draw = |generator: &mut Generator| Ids {
             trace: generator.guid(),
             correlation: client_request_id.unwrap_or_else(|| generator.guid()),
         };
-        if let Some(tenant) = self.find_tenant(request.tenant) {
+        if let Some(tenant) = self.find_tenant(segment) {
             let mut tenant = lock(&tenant);
             let now = tenant.now(request.now);
             let ids = draw(&mut tenant.generator);
-            let outcome = match request.fault.and_then(AppliedFault::failure) {
-                Some(failure) => Err(failure.clone()),
-                None => decide(Some(&mut tenant), now),
-            };
+            let outcome = decide(Some(&mut tenant), now);
             tenant
                 .log
                 .push(Entry::new(request, parameters, ids, now, &outcome));
@@ -286,7 +334,10 @@ impl Emulator {
                 log_line: None,
             };
         }
-        let ids = draw(&mut lock(&self.generator));
+        let ids = {
+            let mut generator = lock(&self.generator);
+            draw(&mut generator)
+        };
         let outcome = decide(None, request.now);
         let entry = Entry::new(request, parameters, ids, request.now, &outcome);
         Exchange {
@@ -298,13 +349,21 @@ impl Emulator {
         }
     }
 
+    /// Takes the oldest fault of the tenant `segment` that matches the traits,
+    /// which `traits` reads only if the tenant has a fault.
     pub(crate) fn take_matching_fault(
         &self,
+        segment: &str,
         request: &Request<'_>,
-        traits: &Traits<'_>,
+        traits: impl FnOnce(&Tenant) -> Option<Traits>,
     ) -> Option<AppliedFault> {
-        let tenant = self.find_tenant(request.tenant)?;
-        lock(&tenant).take_fault(request, traits)
+        let tenant = self.find_tenant(segment)?;
+        let mut tenant = lock(&tenant);
+        if tenant.faults.is_empty() {
+            return None;
+        }
+        let traits = traits(&tenant)?;
+        tenant.take_fault(request, &traits)
     }
 
     fn fail(&self, request: &Request<'_>, failure: Failure) -> Reply {
@@ -323,12 +382,14 @@ impl Emulator {
     /// does not, with an error that names the path.
     #[must_use]
     pub fn unmodelled_path(&self, request: &Request<'_>, presentation: Presentation) -> Reply {
-        let failure = Failure::Unmodelled {
-            error: "invalid_request",
-            feature: path_feature(request),
-            presentation,
-        };
-        self.fail(request, failure)
+        let failure = Failure::unmodelled("invalid_request", path_feature(request));
+        self.fail(
+            request,
+            match presentation {
+                Presentation::Json => failure,
+                Presentation::Page => failure.on_page(),
+            },
+        )
     }
 
     /// Answers a request to a path that no endpoint has.
@@ -436,7 +497,10 @@ impl Emulator {
         let base = self.base_url.to_string();
         let value = tenants
             .iter()
-            .map(|tenant| serde_json::json!(lock(tenant).view(&base)))
+            .map(|tenant| {
+                let tenant = lock(tenant);
+                tenant.view(&base)
+            })
             .collect();
         ControlBody::new(&List { value })
     }
@@ -511,144 +575,6 @@ impl Emulator {
         let tenant = self.shared_tenant(tenant)?;
         let mut tenant = lock(&tenant);
         run(&mut tenant)
-    }
-
-    /// Lists the objects of one kind in a tenant, without client secrets.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the tenant does not exist.
-    pub fn list(&self, tenant: &str, collection: Collection) -> Result<ControlBody, ControlError> {
-        self.with_tenant(tenant, |tenant| {
-            Ok(match collection {
-                Collection::Applications => ControlBody::new(&tenant.applications()),
-                Collection::ServicePrincipals => ControlBody::new(&tenant.service_principals()),
-                Collection::AppRoleAssignments => ControlBody::new(&tenant.assignments()),
-            })
-        })
-    }
-
-    /// Creates an object in a tenant and returns it with its client secrets.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the tenant does not exist, for an invalid object or
-    /// one that contradicts another, and for a reached limit.
-    pub fn create(
-        &self,
-        tenant: &str,
-        collection: Collection,
-        json: &[u8],
-    ) -> Result<ControlBody, ControlError> {
-        match collection {
-            Collection::Applications => {
-                let spec: ApplicationSpec = parse(json)?;
-                self.with_tenant(tenant, |tenant| {
-                    let application = tenant.create_application(spec)?;
-                    Ok(ControlBody::new(&application.view(Secrets::Shown)))
-                })
-            }
-            Collection::ServicePrincipals => {
-                let spec: ServicePrincipalSpec = parse(json)?;
-                self.with_tenant(tenant, |tenant| {
-                    Ok(ControlBody::new(tenant.create_service_principal(&spec)?))
-                })
-            }
-            Collection::AppRoleAssignments => {
-                let spec: AppRoleAssignmentSpec = parse(json)?;
-                self.with_tenant(tenant, |tenant| {
-                    Ok(ControlBody::new(tenant.create_assignment(&spec)?))
-                })
-            }
-        }
-    }
-
-    /// Returns one object of a tenant, without client secrets.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the tenant or the object does not exist.
-    pub fn get(
-        &self,
-        tenant: &str,
-        collection: Collection,
-        id: &str,
-    ) -> Result<ControlBody, ControlError> {
-        self.with_tenant(tenant, |tenant| {
-            Ok(match collection {
-                Collection::Applications => ControlBody::new(&Application::view(
-                    tenant.application(client_id(id)?)?,
-                    Secrets::Hidden,
-                )),
-                Collection::ServicePrincipals => {
-                    ControlBody::new(tenant.service_principal(client_id(id)?)?)
-                }
-                Collection::AppRoleAssignments => {
-                    ControlBody::new(tenant.assignment(object_id(id)?)?)
-                }
-            })
-        })
-    }
-
-    /// Changes the properties of an object that `json` names, and returns the
-    /// object. The response shows client secrets only if the change sets them.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the tenant or the object does not exist, for a
-    /// change that is invalid, and for a kind of object that cannot change.
-    /// The object is unchanged then.
-    pub fn update(
-        &self,
-        tenant: &str,
-        collection: Collection,
-        id: &str,
-        json: &[u8],
-    ) -> Result<ControlBody, ControlError> {
-        match collection {
-            Collection::Applications => {
-                let spec: ApplicationSpec = parse(json)?;
-                let secrets = if spec.sets_credentials() {
-                    Secrets::Shown
-                } else {
-                    Secrets::Hidden
-                };
-                self.with_tenant(tenant, |tenant| {
-                    let application = tenant.update_application(client_id(id)?, spec)?;
-                    Ok(ControlBody::new(&application.view(secrets)))
-                })
-            }
-            Collection::ServicePrincipals => {
-                let spec: ServicePrincipalSpec = parse(json)?;
-                self.with_tenant(tenant, |tenant| {
-                    let principal = tenant.update_service_principal(client_id(id)?, &spec)?;
-                    Ok(ControlBody::new(principal))
-                })
-            }
-            Collection::AppRoleAssignments => Err(ControlError::new(
-                ControlErrorCode::MethodNotAllowed,
-                "an app role assignment cannot change",
-            )),
-        }
-    }
-
-    /// Deletes an object with the role assignments from and to it. Deleting an
-    /// application also deletes its service principal.
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the tenant or the object does not exist.
-    pub fn delete(
-        &self,
-        tenant: &str,
-        collection: Collection,
-        id: &str,
-    ) -> Result<(), ControlError> {
-        self.with_tenant(tenant, |tenant| match collection {
-            Collection::Applications => tenant.delete_application(client_id(id)?),
-            Collection::ServicePrincipals => tenant.delete_service_principal(client_id(id)?),
-            Collection::AppRoleAssignments => tenant.delete_assignment(object_id(id)?),
-        })
     }
 
     /// Returns the emulated time of a tenant at the real time `now`, and its
@@ -738,18 +664,6 @@ impl Emulator {
             Ok(())
         })
     }
-}
-
-fn client_id(text: &str) -> Result<ClientId, ControlError> {
-    Guid::parse(text)
-        .map(ClientId)
-        .ok_or_else(|| ControlError::not_found("object"))
-}
-
-fn object_id(text: &str) -> Result<ObjectId, ControlError> {
-    Guid::parse(text)
-        .map(ObjectId)
-        .ok_or_else(|| ControlError::not_found("object"))
 }
 
 fn path_feature(request: &Request<'_>) -> String {

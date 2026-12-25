@@ -17,7 +17,7 @@ use serde::de::{DeserializeOwned, IgnoredAny};
 use serde_json::{Map, Number, Value};
 
 use crate::certificate::Thumbprint;
-use crate::control::Object;
+use crate::control::{Object, Property};
 use crate::error::{Aadsts, Failure};
 use crate::model::Application;
 use crate::time::UnixTime;
@@ -40,6 +40,8 @@ pub(crate) struct Assertion<'a> {
 /// What an assertion has to match.
 pub(crate) struct Expected<'a> {
     pub(crate) application: &'a Application,
+    /// The client ID as the request writes it.
+    pub(crate) client_id: &'a str,
     /// Whether a text is the address of the token endpoint of the tenant.
     pub(crate) is_audience: &'a dyn Fn(&str) -> bool,
     /// The real time, which the client also uses, and not the emulated one.
@@ -54,7 +56,8 @@ struct Header {
     x5t_s256: Option<String>,
     kid: Option<String>,
     /// The names of extensions that the reader of the assertion must support.
-    crit: Option<IgnoredAny>,
+    #[serde(default)]
+    crit: Property<IgnoredAny>,
 }
 
 struct Jwt<'a> {
@@ -73,7 +76,7 @@ impl Assertion<'_> {
             .into());
         }
         let jwt = Jwt::parse(self.token).ok_or(Aadsts::MalformedAssertion)?;
-        if jwt.header.crit.is_some() {
+        if !matches!(jwt.header.crit, Property::Absent) {
             return Err(Failure::unmodelled(
                 "invalid_request",
                 "client_assertion with the header crit",
@@ -116,9 +119,7 @@ impl<'a> Jwt<'a> {
 
     fn check_claims(&self, expected: &Expected<'_>) -> Result<(), Aadsts> {
         let text = |name| self.claims.get(name).and_then(Value::as_str);
-        let client = expected.application.app_id.to_string();
-        let names_client = |name| text(name).is_some_and(|id| id.eq_ignore_ascii_case(&client));
-        if !names_client("iss") || !names_client("sub") {
+        if ["iss", "sub"].map(text) != [Some(expected.client_id); 2] {
             return Err(Aadsts::AssertionOfOtherClient);
         }
         if !text("aud").is_some_and(expected.is_audience) {
@@ -180,7 +181,7 @@ fn algorithm(name: &str) -> Option<&'static RsaParameters> {
 }
 
 /// Reads one part of a JWT, a JSON object in base64url.
-fn part<T: DeserializeOwned>(encoded: &str) -> Option<T> {
+pub(crate) fn part<T: DeserializeOwned>(encoded: &str) -> Option<T> {
     let json = BASE64_URL_SAFE_NO_PAD.decode(encoded).ok()?;
     let Object(value) = serde_json::from_slice(&json).ok()?;
     Some(value)

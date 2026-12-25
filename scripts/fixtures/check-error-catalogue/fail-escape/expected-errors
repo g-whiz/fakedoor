@@ -1,0 +1,1 @@
+check-error-catalogue: crates/fakedoor-core/src/catalogue.rs: "It\'s." has an escape that this checker does not read

@@ -10,7 +10,7 @@ use rcgen::{
 };
 use rustls::ServerConfig;
 use rustls::crypto::aws_lc_rs;
-use rustls::pki_types::pem::PemObject;
+use rustls::pki_types::pem::{self, PemObject};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use time::{Duration, OffsetDateTime};
 
@@ -47,8 +47,48 @@ pub(crate) fn server_config(
     let config = ServerConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
         .with_safe_default_protocol_versions()
         .and_then(|builder| builder.with_no_client_auth().with_single_cert(chain, key))
-        .map_err(|error| StartError::Tls(error.to_string()))?;
+        .map_err(|error| unusable_pair(certificates, &error))?;
     Ok(Arc::new(config))
+}
+
+/// Names the supplied file that caused `error`. The text of the library blames
+/// the certificate of a peer, and there is none.
+fn unusable_pair(certificates: &Certificates, error: &rustls::Error) -> StartError {
+    let Certificates::Supplied {
+        certificate_file,
+        key_file,
+    } = certificates
+    else {
+        return StartError::Tls(error.to_string());
+    };
+    match error {
+        rustls::Error::InvalidCertificate(rustls::CertificateError::BadEncoding) => {
+            StartError::certificate(
+                certificate_file,
+                "its first certificate is no valid X.509 certificate",
+            )
+        }
+        rustls::Error::InvalidCertificate(rustls::CertificateError::Other(reason))
+            if reason.to_string() == "UnsupportedCertVersion" =>
+        {
+            StartError::certificate(
+                certificate_file,
+                "its first certificate has to be X.509 version 3",
+            )
+        }
+        rustls::Error::InvalidCertificate(_) => StartError::certificate(
+            certificate_file,
+            "the server does not support its first certificate",
+        ),
+        rustls::Error::InconsistentKeys(_) => StartError::certificate(
+            key_file,
+            format!(
+                "its key does not belong to the certificate in {}",
+                certificate_file.display()
+            ),
+        ),
+        _ => StartError::certificate(key_file, "the server cannot use its private key"),
+    }
 }
 
 struct Generated {
@@ -101,7 +141,7 @@ fn params(
 fn read_chain(path: &Path) -> Result<Vec<CertificateDer<'static>>, StartError> {
     let chain = CertificateDer::pem_file_iter(path)
         .and_then(Iterator::collect::<Result<Vec<_>, _>>)
-        .map_err(|error| StartError::certificate(path, error))?;
+        .map_err(|error| StartError::certificate(path, describe(&error)))?;
     if chain.is_empty() {
         return Err(StartError::certificate(path, "it holds no PEM certificate"));
     }
@@ -109,5 +149,40 @@ fn read_chain(path: &Path) -> Result<Vec<CertificateDer<'static>>, StartError> {
 }
 
 fn read_key(path: &Path) -> Result<PrivateKeyDer<'static>, StartError> {
-    PrivateKeyDer::from_pem_file(path).map_err(|error| StartError::certificate(path, error))
+    let text = fs::read(path).map_err(|error| StartError::certificate(path, error.to_string()))?;
+    PrivateKeyDer::from_pem_slice(&text).map_err(|error| match error {
+        _ if is_encrypted(&text) => StartError::certificate(
+            path,
+            "its private key is encrypted, and the server reads only one without a password",
+        ),
+        pem::Error::NoItemsFound => StartError::certificate(path, "it holds no PEM private key"),
+        error => StartError::certificate(path, describe(&error)),
+    })
+}
+
+/// Whether a PEM file says that its private key is encrypted.
+fn is_encrypted(text: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(text);
+    [
+        "-----BEGIN ENCRYPTED PRIVATE KEY-----",
+        "Proc-Type: 4,ENCRYPTED",
+    ]
+    .iter()
+    .any(|mark| text.contains(mark))
+}
+
+/// Describes `error` without the text of the library, which repeats lines of
+/// the file. A key file that lost its line breaks is one line.
+fn describe(error: &pem::Error) -> String {
+    match error {
+        pem::Error::Io(error) => error.to_string(),
+        pem::Error::MissingSectionEnd { .. } => {
+            "a PEM section has no END line, or its line breaks are lost".to_owned()
+        }
+        pem::Error::IllegalSectionStart { .. } => {
+            "a PEM section starts with an invalid line, or its line breaks are lost".to_owned()
+        }
+        pem::Error::Base64Decode(_) => "a PEM section is not valid base64".to_owned(),
+        _ => "it is no valid PEM file".to_owned(),
+    }
 }

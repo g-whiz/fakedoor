@@ -1,27 +1,30 @@
 //! The life of a server: preparation, serving, and shutdown.
 
 use std::fmt;
-use std::io::{self, Write};
+use std::io::Write;
 use std::net::{SocketAddr, TcpListener};
+use std::num::NonZeroUsize;
 use std::pin::pin;
 use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use aws_lc_rs::rand;
 use axum::Router;
-use axum::body::{Body, Bytes, to_bytes};
+use axum::body::{Body, Bytes};
 use axum::extract::{Request as HttpRequest, State};
-use axum::http::header::{CONNECTION, CONTENT_TYPE};
-use axum::http::{Extensions, HeaderMap, HeaderValue, StatusCode};
+use axum::http::header::{CONNECTION, CONTENT_TYPE, EXPECT};
+use axum::http::{Extensions, HeaderMap, HeaderValue, Method, StatusCode};
 use axum::middleware::{Next, from_fn, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use fakedoor_core::{BaseUrl, Emulator, Entropy, UnixTime};
-use http_body_util::LengthLimitError;
 use rustls::ServerConfig;
 use time::OffsetDateTime;
-use tokio::time::timeout;
+use tokio::net::TcpStream;
+use tokio::sync::watch;
 use tokio_rustls::TlsAcceptor;
+use tokio_rustls::server::TlsStream;
 
+use crate::body::{BodyError, BodyReader, Wanted};
 use crate::config::Config;
 use crate::connection::Connections;
 use crate::error::StartError;
@@ -32,15 +35,32 @@ use crate::{control, protocol, tls};
 /// Each request log keeps paths, so their length needs a limit.
 const LONGEST_TARGET_BYTES: usize = 8 * 1024;
 
+const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+
 const CONTROL_PATH: &str = "/_fakedoor/v1";
+
+/// The media type of every body that the control API uses.
+pub(crate) const JSON_MEDIA_TYPE: &str = "application/json";
+/// The media type of every body that the emulated endpoints use.
+pub(crate) const FORM_MEDIA_TYPE: &str = "application/x-www-form-urlencoded";
 
 /// What every handler needs.
 pub(crate) struct App {
     pub(crate) emulator: Emulator,
     pub(crate) protocol_body_bytes: usize,
     pub(crate) control_body_bytes: usize,
-    pub(crate) body_timeout: Duration,
+    bodies: BodyReader,
     pub(crate) log: ProcessLog,
+    /// Closes when the server stops, which ends the delays of faults.
+    running: watch::Receiver<()>,
+}
+
+impl App {
+    /// Waits until the server has stopped.
+    pub(crate) async fn stopped(&self) {
+        let mut running = self.running.clone();
+        while running.changed().await.is_ok() {}
+    }
 }
 
 /// The real time. A computer whose clock is before 1970 counts as 1970.
@@ -60,15 +80,6 @@ pub(crate) fn draw_entropy() -> Result<Entropy, StartError> {
     }
 }
 
-/// Why a request body could not be read.
-#[derive(Clone, Copy, Debug)]
-pub(crate) enum BodyError {
-    TooLarge,
-    TimedOut,
-    /// The client closed the connection or broke the HTTP framing.
-    Interrupted,
-}
-
 /// The body of a request, which [`receive_body`] reads before any handler runs.
 #[derive(Clone)]
 struct ReceivedBody(Result<Bytes, BodyError>);
@@ -77,22 +88,6 @@ struct ReceivedBody(Result<Bytes, BodyError>);
 pub(crate) fn received_body(extensions: &Extensions) -> Result<Bytes, BodyError> {
     let received = extensions.get::<ReceivedBody>();
     received.map_or_else(|| Ok(Bytes::new()), |ReceivedBody(body)| body.clone())
-}
-
-impl App {
-    /// Reads a request body of at most `limit` bytes.
-    async fn read_body(&self, body: Body, limit: usize) -> Result<Bytes, BodyError> {
-        let Ok(read) = timeout(self.body_timeout, to_bytes(body, limit)).await else {
-            return Err(BodyError::TimedOut);
-        };
-        read.map_err(|error| {
-            if error.into_inner().is::<LengthLimitError>() {
-                BodyError::TooLarge
-            } else {
-                BodyError::Interrupted
-            }
-        })
-    }
 }
 
 /// Whether the header `Content-Type` names `media_type`, with any parameters.
@@ -124,6 +119,8 @@ pub struct Server {
     tls: Arc<ServerConfig>,
     app: Arc<App>,
     log_lines: PendingLines,
+    running: watch::Sender<()>,
+    connections: NonZeroUsize,
     idle_timeout: Duration,
 }
 
@@ -146,8 +143,8 @@ impl Server {
     ///
     /// # Errors
     ///
-    /// Returns an error if the address is in use, the seed is invalid, or a
-    /// certificate file cannot be read or written.
+    /// Returns an error if the address is in use, the seed is invalid or too
+    /// large, or a certificate file cannot be read or written.
     pub fn bind(config: &Config) -> Result<Self, StartError> {
         let bind_error = |source| StartError::Bind {
             address: config.address,
@@ -162,6 +159,11 @@ impl Server {
             .unwrap_or_else(|| BaseUrl::localhost(address.port()));
         let emulator = Emulator::new(base_url, config.limits, &draw_entropy()?);
         if let Some(seed) = &config.seed {
+            if seed.len() > config.control_body_bytes {
+                return Err(StartError::SeedTooLarge {
+                    limit: config.control_body_bytes,
+                });
+            }
             emulator
                 .load_seed(seed, &draw_entropy()?)
                 .map_err(StartError::Seed)?;
@@ -172,6 +174,7 @@ impl Server {
             OffsetDateTime::from(SystemTime::now()),
         )?;
         let (log, log_lines) = process_log();
+        let (running, is_running) = watch::channel(());
         Ok(Self {
             listener,
             address,
@@ -180,10 +183,16 @@ impl Server {
                 emulator,
                 protocol_body_bytes: config.protocol_body_bytes,
                 control_body_bytes: config.control_body_bytes,
-                body_timeout: config.body_timeout,
+                bodies: BodyReader::new(
+                    config.body_timeout,
+                    login_body_bytes(config.protocol_body_bytes).max(config.control_body_bytes),
+                ),
                 log,
+                running: is_running,
             }),
             log_lines,
+            running,
+            connections: config.connections,
             idle_timeout: config.idle_timeout,
         })
     }
@@ -204,14 +213,16 @@ impl Server {
     /// Serves requests until `shutdown` completes, then finishes the open
     /// ones for at most 5 s.
     ///
-    /// Each connection runs in a task of the current `tokio` runtime. A thread
-    /// writes the process log to `log`: one line of JSON for each request that
-    /// named no existing tenant, without any secret. A failed write is
-    /// ignored, and lines are lost while more than 1,024 of them wait. If a
-    /// write never returns, the thread stays until the process ends, and the
-    /// shutdown waits for it for at most 1 s.
+    /// Each connection runs in a task of the current `tokio` runtime, and so
+    /// does each request that waits for the delay of a fault. A thread writes
+    /// the process log to `log`: one line of JSON for each request that named
+    /// no existing tenant, without any secret, and one when the server begins
+    /// to fail to accept connections. A failed write is ignored, and lines are
+    /// lost while more than 1,024 of them wait. If a write never returns, the
+    /// thread stays until the process ends, and the shutdown waits for it for
+    /// at most 1 s.
     ///
-    /// Dropping the future closes every connection.
+    /// Dropping the future closes every connection and ends every delay.
     ///
     /// # Errors
     ///
@@ -221,26 +232,40 @@ impl Server {
         self,
         shutdown: impl Future<Output = ()>,
         log: impl Write + Send + 'static,
-    ) -> io::Result<()> {
-        let written = self.log_lines.write_to(log)?;
+    ) -> Result<(), StartError> {
+        let written = self
+            .log_lines
+            .write_to(log)
+            .map_err(StartError::ProcessLog)?;
         let process_log = self.app.log.clone();
         let mut listener = TlsListener::new(
-            tokio::net::TcpListener::from_std(self.listener)?,
+            tokio::net::TcpListener::from_std(self.listener).map_err(StartError::Listener)?,
             TlsAcceptor::from(self.tls),
+            HANDSHAKE_TIMEOUT,
+            process_log.clone(),
         );
-        let mut connections = Connections::new(router(self.app), self.idle_timeout);
+        let mut connections =
+            Connections::new(router(self.app), self.connections, self.idle_timeout);
         let mut shutdown = pin!(shutdown);
         loop {
             tokio::select! {
-                stream = listener.accept() => connections.serve(stream),
+                stream = accept(&mut listener, &mut connections) => connections.serve(stream),
                 () = &mut shutdown => break,
             }
         }
         drop(listener);
         connections.finish().await;
+        drop(self.running);
         process_log.finish(written).await;
         Ok(())
     }
+}
+
+/// Waits for a place and then for a client. Dropping the future loses no
+/// connection.
+async fn accept(listener: &mut TlsListener, connections: &mut Connections) -> TlsStream<TcpStream> {
+    connections.place().await;
+    listener.accept().await
 }
 
 fn router(app: Arc<App>) -> Router {
@@ -252,18 +277,44 @@ fn router(app: Arc<App>) -> Router {
         .with_state(app)
 }
 
-/// Reads the body of every request, also where nothing uses it.
+/// Whether `path` is the control API or lies below it.
+fn is_control_path(path: &str) -> bool {
+    path.strip_prefix(CONTROL_PATH)
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with('/'))
+}
+
+/// Whether a handler may use the body of a request. Every handler that does
+/// has one of two methods and requires the media type of its API.
+fn uses_body(request: &HttpRequest, is_control: bool) -> bool {
+    let media_type = if is_control {
+        JSON_MEDIA_TYPE
+    } else {
+        FORM_MEDIA_TYPE
+    };
+    [Method::POST, Method::PATCH].contains(request.method())
+        && has_media_type(request.headers(), media_type)
+}
+
+/// Receives the body of every request, and keeps it only where a handler may
+/// use it.
 ///
 /// The connection can serve another request only after the whole body is read.
 /// If that fails, the response tells the client that the connection closes.
 async fn receive_body(State(app): State<Arc<App>>, request: HttpRequest, next: Next) -> Response {
-    let (mut parts, body) = request.into_parts();
-    let limit = if parts.uri.path().starts_with(CONTROL_PATH) {
-        app.control_body_bytes
-    } else {
-        app.protocol_body_bytes
+    let is_control = is_control_path(request.uri().path());
+    let wanted = Wanted {
+        limit: if is_control {
+            app.control_body_bytes
+        } else if is_login_path(request.uri().path()) {
+            login_body_bytes(app.protocol_body_bytes)
+        } else {
+            app.protocol_body_bytes
+        },
+        is_used: uses_body(&request, is_control),
+        client_waits: request.headers().contains_key(EXPECT),
     };
-    let body = app.read_body(body, limit).await;
+    let (mut parts, body) = request.into_parts();
+    let (body, _permit) = app.bodies.read(body, wanted).await;
     let is_complete = body.is_ok();
     parts.extensions.insert(ReceivedBody(body));
     let mut response = next
@@ -277,10 +328,27 @@ async fn receive_body(State(app): State<Arc<App>>, request: HttpRequest, next: N
     response
 }
 
+/// Whether `path` is that of the endpoint for the forms of the pages.
+fn is_login_path(path: &str) -> bool {
+    path.split('/').skip(2).eq(["login"])
+}
+
+/// The limit for a form of the login page or the consent page.
+///
+/// Such a form repeats an authorize request, which arrives in a body or in the
+/// query. An escape makes a character three times as long, and base64 adds a
+/// third.
+fn login_body_bytes(protocol_body_bytes: usize) -> usize {
+    protocol_body_bytes
+        .max(LONGEST_TARGET_BYTES)
+        .saturating_mul(4)
+        .saturating_add(1024)
+}
+
 async fn refuse_long_target(request: HttpRequest, next: Next) -> Response {
     let target = request.uri().path_and_query();
     if target.is_some_and(|target| target.as_str().len() > LONGEST_TARGET_BYTES) {
-        return if request.uri().path().starts_with(CONTROL_PATH) {
+        return if is_control_path(request.uri().path()) {
             control::uri_too_long()
         } else {
             StatusCode::URI_TOO_LONG.into_response()

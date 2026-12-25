@@ -3,6 +3,8 @@
 
 use std::fmt;
 
+use crate::error::Failure;
+
 const LONGEST_LOGGED_NAME: usize = 64;
 
 /// The decoded parameters of a request body or a query string.
@@ -16,6 +18,50 @@ pub struct Form {
     loggable_names: Vec<LoggableName>,
     invalid_names: u32,
     malformed: bool,
+}
+
+/// The body of a request to an endpoint that reads a form.
+#[derive(Debug)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "these are all outcomes of reading a body with a limit"
+)]
+pub enum FormBody {
+    /// A body with the content type `application/x-www-form-urlencoded`.
+    Form(Form),
+    /// No body, or one with another content type.
+    Other,
+    /// A body that exceeds the limit of the server.
+    TooLarge,
+    /// A body that did not arrive in time.
+    TimedOut,
+    /// A body for which the server has no memory at the moment.
+    NoMemory,
+    /// A body that the client cut off or framed wrongly.
+    Interrupted,
+}
+
+impl FormBody {
+    /// The parameters, or `empty` for a body that holds none.
+    pub(crate) fn form<'a>(&'a self, empty: &'a Form) -> &'a Form {
+        match self {
+            Self::Form(form) => form,
+            Self::Other | Self::TooLarge | Self::TimedOut | Self::NoMemory | Self::Interrupted => {
+                empty
+            }
+        }
+    }
+
+    /// Fails if the server could not read the body.
+    pub(crate) fn check_received(&self) -> Result<(), Failure> {
+        match self {
+            Self::Form(_) | Self::Other => Ok(()),
+            Self::TooLarge => Err(Failure::BodyTooLarge),
+            Self::TimedOut => Err(Failure::BodyTimedOut),
+            Self::NoMemory => Err(Failure::NoMemoryForBody),
+            Self::Interrupted => Err(Failure::BodyInterrupted),
+        }
+    }
 }
 
 /// The name of a parameter that a log may show.
@@ -70,6 +116,24 @@ impl Form {
             .iter()
             .find(|(candidate, value)| candidate == name && !value.is_empty())
             .map(|(_, value)| value.as_str())
+    }
+
+    /// Whether the parameter `name` was sent without a value.
+    pub(crate) fn is_empty(&self, name: &str) -> bool {
+        self.pairs
+            .iter()
+            .any(|(candidate, value)| candidate == name && value.trim().is_empty())
+    }
+
+    /// The parameters in `known`, encoded as a form again.
+    pub(crate) fn encoded(&self, known: &[&str]) -> String {
+        let pairs: Vec<_> = self
+            .pairs
+            .iter()
+            .filter(|(name, _)| known.contains(&name.as_str()))
+            .map(|(name, value)| format!("{}={}", encode(name), encode(value)))
+            .collect();
+        pairs.join("&")
     }
 
     /// Whether the encoding is invalid or one of the `known` parameters

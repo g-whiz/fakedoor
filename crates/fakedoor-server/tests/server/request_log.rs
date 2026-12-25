@@ -2,7 +2,8 @@ use fakedoor_server::{Config, Limits};
 use hyper::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use crate::support::{CLIENT, FORM, SECRET, TENANT, TestServer, seed};
+use crate::browser::{Browser, code};
+use crate::support::{CLIENT, FORM, REDIRECT, SECRET, TENANT, TestServer, encode_form, seed};
 
 #[tokio::test]
 async fn entry_describes_the_request_without_a_secret_or_an_unknown_value() {
@@ -57,10 +58,66 @@ async fn entry_describes_the_request_without_a_secret_or_an_unknown_value() {
 }
 
 #[tokio::test]
-async fn secret_in_the_place_of_the_client_id_stays_out_of_the_log() {
+async fn sign_in_leaves_no_code_cookie_token_or_state_in_the_log() {
+    let server = TestServer::seeded(&seed()).await;
+    let mut browser = Browser::new(&server);
+    let sent = "0f0f0f0f-1111-4222-8333-444444444444";
+    let changes = [
+        ("state", "private-state"),
+        ("nonce", "private-nonce"),
+        ("login_hint", "private-hint"),
+        ("client-request-id", sent),
+    ];
+    let answer = browser.sign_in(&changes, "Ada").await;
+    let code = code(&answer);
+    let body = encode_form(&[
+        ("grant_type", "authorization_code"),
+        ("client_id", CLIENT),
+        ("client_secret", SECRET),
+        ("code", &code),
+        ("redirect_uri", REDIRECT),
+        ("code_verifier", "private-verifier"),
+    ]);
+    server.client.token(TENANT, &body).await;
+    let cookie = browser.cookie.clone().expect("a session started");
+    let (_, cookie) = cookie.rsplit_once('=').expect("the cookie has a value");
+    let path = format!("/_fakedoor/v1/tenants/{TENANT}/requests");
+    let log = server.client.get(&path).await;
+    let process_log = server.stop().await;
+    for text in [&log.text, &process_log] {
+        for hidden in ["private-", code.as_str(), cookie, SECRET] {
+            assert!(!text.contains(hidden), "{hidden}: {text}");
+        }
+    }
+    let log = log.json();
+    let entries = log["value"].as_array().expect("a list");
+    let of = |name: &str| -> Vec<_> { entries.iter().map(|entry| entry[name].clone()).collect() };
+    assert_eq!(of("status"), [200, 200, 302, 400]);
+    let login = format!("/{TENANT}/login");
+    let authorize = format!("/{TENANT}/oauth2/v2.0/authorize");
+    let token = format!("/{TENANT}/oauth2/v2.0/token");
+    assert_eq!(of("path"), [authorize, login.clone(), login, token]);
+    assert_eq!(of("clientId"), [CLIENT; 4]);
+    for entry in &entries[..3] {
+        assert_eq!(entry["correlationId"], sent);
+        assert_eq!(
+            entry["scopes"],
+            json!(["openid", "profile", "api://orders/read"])
+        );
+    }
+    assert_eq!(
+        entries[1]["parameters"],
+        json!(["request", "user", "action"])
+    );
+}
+
+#[tokio::test]
+async fn secret_in_the_place_of_the_client_id_stays_out_of_the_error_and_the_log() {
     let server = TestServer::seeded(&seed()).await;
     let body = format!("grant_type=client_credentials&client_id={SECRET}&client_secret=x&scope=y");
-    server.client.token(TENANT, &body).await;
+    let error = server.client.token(TENANT, &body).await;
+    let expected = "Application with identifier 'unknown' was not found";
+    assert!(error.text.contains(expected), "{}", error.text);
     let log = server
         .client
         .get(&format!("/_fakedoor/v1/tenants/{TENANT}/requests"))

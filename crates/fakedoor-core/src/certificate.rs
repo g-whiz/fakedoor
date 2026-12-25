@@ -21,6 +21,14 @@ pub(crate) enum Thumbprint {
     Sha256([u8; 32]),
 }
 
+impl Thumbprint {
+    /// The SHA-256 thumbprint that `text` holds in base64url.
+    pub(crate) fn sha256(text: &str) -> Option<Self> {
+        let bytes = BASE64_URL_SAFE_NO_PAD.decode(text).ok()?;
+        bytes.try_into().ok().map(Self::Sha256)
+    }
+}
+
 /// The parts of a registered certificate that the emulator uses.
 #[derive(Clone, Debug)]
 pub(crate) struct ClientCertificate {
@@ -80,11 +88,6 @@ impl ClientCertificate {
         }
     }
 
-    /// What no two certificates share.
-    pub(crate) fn id(&self) -> [u8; 32] {
-        self.sha256
-    }
-
     pub(crate) fn is_in_date(&self, real: UnixTime) -> bool {
         (self.not_before..=self.not_after).contains(&real)
     }
@@ -105,7 +108,7 @@ impl ClientCertificate {
 /// The length in bits of a big-endian number that has no leading zero byte.
 fn bit_length(bytes: &[u8]) -> usize {
     let unused = bytes.first().map_or(0, |byte| byte.leading_zeros());
-    bytes.len() * 8 - unused as usize
+    (bytes.len() * 8).saturating_sub(usize::try_from(unused).unwrap_or_default())
 }
 
 #[expect(

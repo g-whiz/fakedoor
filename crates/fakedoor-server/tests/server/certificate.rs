@@ -12,7 +12,10 @@ use hyper::{Method, StatusCode};
 use rcgen::{CertificateParams, KeyPair, PKCS_RSA_SHA256, RsaKeySize};
 use serde_json::{Value, json};
 
-use crate::support::{Answer, CLIENT, Client, SECRET, TENANT, TestServer, seed};
+use crate::support::{API, Answer, CLIENT, Client, SECRET, TENANT, TestServer, seed};
+
+/// A certificate with an RSA key of 1,024 bits, which `rcgen` does not create.
+const SHORT_KEY: &str = "MIIB9jCCAV+gAwIBAgIUGLjHtKPqJ6zLNBxajCYkvQxBjDQwDQYJKoZIhvcNAQELBQAwDDEKMAgGA1UEAwwBYTAgFw0yNjEyMjUwMTU5NTJaGA8yMTI2MTIwMTAxNTk1MlowDDEKMAgGA1UEAwwBYTCBnzANBgkqhkiG9w0BAQEFAAOBjQAwgYkCgYEA2tywKDIzfDAMXErZmL5slv600yx2I5BfvV+/THMl9kmmIYwDxxPx/Jyq5NVWCtoMAbX54jm5b5Xjwtd7T3xFramn7CjFs3UHDuqGnUANet9YBThl1vzd7I3eiOK4IwH8i3CQmsdjTD9w35QIqwEl080rVQyWc+b3aeZ/W01EhVUCAwEAAaNTMFEwHQYDVR0OBBYEFMTbVZpj5Nxmp5N+kVS//FY47bZxMB8GA1UdIwQYMBaAFMTbVZpj5Nxmp5N+kVS//FY47bZxMA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQADgYEAZZK4w9uKrkrELzt4mYTVURvdUwEuZFwP7IbsozXjyLMyETB5Ib1JnVAkXlu+PVSWj02SnTxiqPGii7jN03Y6Z6k69dvC27mnCh1G5hnFcGbxkYKlltmWX0kE3jmFzyfmXaVYowHbvGgb0zDwY+PAOeImfR7YIeBLxEhFXFaXE98=";
 
 const HOUR: u64 = 3600;
 const ASSERTION_TYPE: &str = "urn:ietf:params:oauth:client-assertion-type:jwt-bearer";
@@ -97,9 +100,13 @@ async fn server_with(credentials: Value) -> TestServer {
     TestServer::seeded(&seed).await
 }
 
+fn audience(server: &TestServer, tenant: &str) -> String {
+    format!("{}/{tenant}/oauth2/v2.0/token", server.base)
+}
+
 fn claims(server: &TestServer) -> Value {
     json!({
-        "aud": format!("{}/{TENANT}/oauth2/v2.0/token", server.base),
+        "aud": audience(server, TENANT),
         "iss": CLIENT,
         "sub": CLIENT,
         "exp": now() + 600,
@@ -125,6 +132,7 @@ async fn each_certificate_authenticates_with_every_algorithm_and_form_of_thumbpr
     let [first, second] = [Certificate::valid(), Certificate::valid()];
     let server = server_with(json!([
         {"key": format!("Bag Attributes\n    localKeyID: 01\n{}# end\n", first.pem), "endDateTime": null},
+        {"key": second.pem, "endDateTime": "2026-01-01T00:00:00Z"},
         {"key": BASE64_STANDARD.encode(&second.der), "endDateTime": "9999-01-01T00:00:00Z"},
     ]))
     .await;
@@ -146,11 +154,50 @@ async fn each_certificate_authenticates_with_every_algorithm_and_form_of_thumbpr
 }
 
 #[tokio::test]
+async fn application_with_a_certificate_can_be_sent_back() {
+    let [first, certificate, other] = [(); 3].map(|()| Certificate::valid());
+    let server = server_with(json!([{"key": first.pem}, {"key": certificate.pem}])).await;
+    let path = format!("/applications/{CLIENT}");
+    let mut application = server.client.read(&path).await;
+    application["displayName"] = json!("Renamed");
+    application["keyCredentials"][0]["endDateTime"] = json!("9999-01-01T00:00:00Z");
+    let changed = server
+        .client
+        .change(Method::PATCH, &path, &application)
+        .await;
+    let credentials = &application["keyCredentials"];
+    assert_eq!(changed.json()["keyCredentials"], *credentials);
+    let header = json!({"alg": "RS256", "x5t": certificate.x5t()});
+    let assertion = certificate.sign(&header, &claims(&server));
+    let answer = send(&server.client, &assertion).await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.text);
+
+    let unknown = BASE64_URL_SAFE_NO_PAD.encode(other.sha256());
+    let kept = &credentials[1]["x5t#S256"];
+    let path = format!("/tenants/{TENANT}{path}");
+    for (credential, field) in [
+        (json!({"x5t#S256": unknown}), "x5t#S256: "),
+        (
+            json!({"key": certificate.pem, "x5t#S256": unknown}),
+            "x5t#S256: ",
+        ),
+        (json!({"x5t": other.x5t(), "x5t#S256": kept}), "x5t: "),
+        (json!({"x5t": certificate.x5t()}), "key: "),
+    ] {
+        let body = json!({"keyCredentials": [credential]});
+        let refused = server.client.control(Method::PATCH, &path, &body).await;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.text);
+        let expected = format!("keyCredentials[0].{field}");
+        assert!(refused.text.contains(&expected), "{}", refused.text);
+    }
+}
+
+#[tokio::test]
 async fn token_names_the_certificate_as_the_method_and_an_assertion_works_twice() {
     let certificate = Certificate::valid();
     let server = server_with(json!([{"key": certificate.pem}])).await;
     let mut claims = claims(&server);
-    claims["aud"] = json!(format!("{}/alpha.test/oauth2/v2.0/token", server.base));
+    claims["aud"] = json!(audience(&server, "alpha.test"));
     claims["nbf"] = json!(now() + 200);
     claims["jti"] = json!("same");
     let header = json!({"alg": "RS256", "x5t": certificate.x5t()});
@@ -187,6 +234,7 @@ async fn each_fault_of_an_assertion_gives_its_own_code_and_the_first_check_wins(
         "x5t": certificate.x5t(),
         "x5t#S256": BASE64_STANDARD.encode(other.sha256()),
     });
+    let half_readable = json!({"alg": "RS256", "x5t": certificate.x5t(), "x5t#S256": "?"});
     for (case, assertion, code) in [
         ("no JWT", "x.y".to_owned(), 50027),
         (
@@ -219,6 +267,16 @@ async fn each_fault_of_an_assertion_gives_its_own_code_and_the_first_check_wins(
             certificate.sign(&two_thumbprints, &valid_claims),
             700_027,
         ),
+        (
+            "a key ID that is no thumbprint",
+            certificate.sign(&json!({"alg": "RS256", "kid": "any"}), &valid_claims),
+            700_027,
+        ),
+        (
+            "one of two thumbprints that cannot be read",
+            certificate.sign(&half_readable, &valid_claims),
+            700_027,
+        ),
         ("another issuer", changed("iss", json!("x")), 700_021),
         (
             "another subject, which comes before the audience",
@@ -231,14 +289,6 @@ async fn each_fault_of_an_assertion_gives_its_own_code_and_the_first_check_wins(
             700_023,
         ),
         (
-            "the shared address as the audience",
-            changed(
-                "aud",
-                json!(format!("{}/common/oauth2/v2.0/token", server.base)),
-            ),
-            700_023,
-        ),
-        (
             "an array as the audience",
             changed("aud", json!([valid_claims["aud"]])),
             700_023,
@@ -247,6 +297,11 @@ async fn each_fault_of_an_assertion_gives_its_own_code_and_the_first_check_wins(
         (
             "a start in the future",
             changed("nbf", json!(now() + 400)),
+            700_024,
+        ),
+        (
+            "a start that is no number",
+            changed("nbf", json!("soon")),
             700_024,
         ),
     ] {
@@ -316,11 +371,42 @@ async fn expired_assertion_error_names_the_times_that_it_can_read() {
 async fn assertion_that_requires_an_extension_is_refused() {
     let certificate = Certificate::valid();
     let server = server_with(json!([{"key": certificate.pem}])).await;
-    let header = json!({"alg": "RS256", "x5t": certificate.x5t(), "crit": ["exp"], "exp": 1});
-    let answer = send(&server.client, &certificate.sign(&header, &claims(&server))).await;
-    assert_eq!(answer.status, StatusCode::BAD_REQUEST);
-    let expected = "fakedoor does not emulate client_assertion with the header crit";
-    assert!(answer.text.contains(expected), "{}", answer.text);
+    for critical in [json!(["exp"]), Value::Null] {
+        let header = json!({"alg": "RS256", "x5t": certificate.x5t(), "crit": critical, "exp": 1});
+        let answer = send(&server.client, &certificate.sign(&header, &claims(&server))).await;
+        assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{header}");
+        let expected = "fakedoor does not emulate client_assertion with the header crit";
+        assert!(answer.text.contains(expected), "{}", answer.text);
+    }
+}
+
+#[tokio::test]
+async fn issuer_subject_and_audience_are_compared_with_their_case() {
+    let certificate = Certificate::valid();
+    let server = TestServer::seeded(&seed()).await;
+    let path = format!("/applications/{API}");
+    let keys = json!({"keyCredentials": [{"key": certificate.pem}]});
+    server.client.change(Method::PATCH, &path, &keys).await;
+    let header = json!({"alg": "RS256", "x5t": certificate.x5t()});
+    let uppercase = API.to_ascii_uppercase();
+    let tenant = TENANT.to_ascii_uppercase();
+    for (sent, issuer, subject, segment, codes) in [
+        (API, API, API, TENANT, Value::Null),
+        (&uppercase, &uppercase, &uppercase, TENANT, Value::Null),
+        (API, &uppercase, API, TENANT, json!([700_021])),
+        (API, API, &uppercase, TENANT, json!([700_021])),
+        (API, API, API, &tenant, json!([700_023])),
+        (API, API, API, "ALPHA.test", json!([700_023])),
+        (API, API, API, "common", json!([700_023])),
+    ] {
+        let mut claims = claims(&server);
+        claims["iss"] = json!(issuer);
+        claims["sub"] = json!(subject);
+        claims["aud"] = json!(audience(&server, segment));
+        let body = request(&certificate.sign(&header, &claims)).replace(CLIENT, sent);
+        let answer = server.client.token(TENANT, &body).await;
+        assert_eq!(error_codes(&answer), codes, "{sent} {claims}");
+    }
 }
 
 #[tokio::test]
@@ -428,14 +514,15 @@ async fn text_that_is_no_usable_certificate_is_refused_without_repeating_it() {
                 .to_owned(),
         ),
         (
-            json!([{"key": certificate.pem}, {"key": certificate.pem}]),
-            409,
-            "keyCredentials[1].key: the certificate appears twice".to_owned(),
+            json!([{"key": SHORT_KEY}]),
+            400,
+            "keyCredentials[0].key: expected a certificate with a key of 2048 to 8192 bits and the type rsaEncryption"
+                .to_owned(),
         ),
         (
             json!([{"endDateTime": null}]),
             400,
-            "keyCredentials[0]: missing field `key`".to_owned(),
+            "keyCredentials[0].key: expected a certificate, or the x5t#S256 of one that the application has".to_owned(),
         ),
     ] {
         let application = json!({"keyCredentials": credentials});

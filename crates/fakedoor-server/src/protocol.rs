@@ -7,33 +7,36 @@ use axum::Router;
 use axum::extract::{Request as HttpRequest, State};
 use axum::http::header::{
     ACCESS_CONTROL_ALLOW_METHODS, ACCESS_CONTROL_ALLOW_ORIGIN, ACCESS_CONTROL_EXPOSE_HEADERS,
-    ALLOW, AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, EXPIRES, ORIGIN, PRAGMA, RETRY_AFTER,
-    STRICT_TRANSPORT_SECURITY, X_CONTENT_TYPE_OPTIONS, X_DNS_PREFETCH_CONTROL, X_XSS_PROTECTION,
+    ALLOW, AUTHORIZATION, CACHE_CONTROL, CONTENT_TYPE, COOKIE, EXPIRES, InvalidHeaderValue,
+    LOCATION, ORIGIN, PRAGMA, RETRY_AFTER, SET_COOKIE, STRICT_TRANSPORT_SECURITY, WWW_AUTHENTICATE,
+    X_CONTENT_TYPE_OPTIONS, X_DNS_PREFETCH_CONTROL, X_FRAME_OPTIONS, X_XSS_PROTECTION,
 };
 use axum::http::request::Parts;
 use axum::http::{HeaderMap, HeaderName, HeaderValue, StatusCode};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{MethodRouter, any, get};
+use axum::routing::{MethodRouter, any, get, post};
 use fakedoor_core::{
-    AppliedFault, BasicCredentials, Body, Form, Guid, Operation, Presentation, Reply, Request,
-    TokenBody,
+    AppliedFault, BasicCredentials, BearerToken, Body, Browser, Form, FormBody, Guid, Operation,
+    Presentation, Reply, Request, SessionToken,
 };
 use percent_encoding::percent_decode_str;
 use tokio::time::sleep;
 
-use crate::connection::DropConnection;
-use crate::server::{App, BodyError, has_media_type, real_time, received_body};
+use crate::body::BodyError;
+use crate::connection::{ClientAddress, DropConnection};
+use crate::page;
+use crate::server::{App, FORM_MEDIA_TYPE, has_media_type, real_time, received_body};
 
 const CLIENT_REQUEST_ID: HeaderName = HeaderName::from_static("client-request-id");
+/// The name of the session cookie up to the ID of its tenant.
+const SESSION_COOKIE: &str = "__Host-fakedoor-";
+const JSON: &str = "application/json; charset=utf-8";
+const HTML: &str = "text/html; charset=utf-8";
 const SERVER_NAME: &str = concat!(env!("CARGO_PKG_VERSION"), " - fakedoor");
 
-const AUTHORIZE_PATH: &str = "/{tenant}/oauth2/v2.0/authorize";
-
 /// The endpoints that Entra ID has and the emulator does not.
-const UNMODELLED_PATHS: [(&str, Presentation); 20] = [
-    (AUTHORIZE_PATH, Presentation::Page),
+const UNMODELLED_PATHS: [(&str, Presentation); 18] = [
     ("/{tenant}/oauth2/v2.0/logout", Presentation::Page),
-    ("/oidc/userinfo", Presentation::Json),
     ("/{tenant}/oauth2/v2.0/devicecode", Presentation::Json),
     ("/{tenant}/v2.0/adminconsent", Presentation::Json),
     ("/{tenant}/adminconsent", Presentation::Json),
@@ -83,19 +86,29 @@ pub(crate) fn router() -> Router<Arc<App>> {
             "/{tenant}/oauth2/v2.0/token",
             any(token_method).options(token_preflight).post(token),
         )
+        .route(
+            "/{tenant}/oauth2/v2.0/authorize",
+            get(authorize)
+                .head(authorize_method)
+                .post(authorize_form)
+                .fallback(authorize_method),
+        )
+        .route(
+            "/oidc/userinfo",
+            get(user_info)
+                .head(user_info_method)
+                .post(user_info)
+                .fallback(user_info_method),
+        )
+        .route("/{tenant}/login", post(login).fallback(login_method))
         .fallback(unknown_path);
     for (path, presentation) in UNMODELLED_PATHS {
-        let endpoint = if path == AUTHORIZE_PATH {
-            Endpoint::Authorize
-        } else {
-            Endpoint::Other
-        };
         let handler = async move |State(app): State<Arc<App>>, request: HttpRequest| {
             let (parts, _) = request.into_parts();
             let reply = with_request(&parts, None, |request| {
                 app.emulator.unmodelled_path(request, presentation)
             });
-            respond(&app, reply, endpoint)
+            respond(&app, reply, Endpoint::Other)
         };
         router = router.route(path, any(handler));
     }
@@ -107,12 +120,13 @@ pub(crate) fn router() -> Router<Arc<App>> {
 ///
 /// The wait and the answer run in a task of their own. A client that gives up
 /// then still leaves an entry in the request log, which shows where the count
-/// of the fault went.
+/// of the fault went. The task ends with the server.
 async fn answer(app: Arc<App>, parts: Parts, operation: Operation, endpoint: Endpoint) -> Response {
     let fault = with_request(&parts, None, |request| {
         app.emulator.take_fault(request, &operation)
     });
     let delay = fault.as_ref().and_then(AppliedFault::delay);
+    let waiting = Arc::clone(&app);
     let finish = move || {
         let reply = with_request(&parts, fault.as_ref(), |request| {
             app.emulator.answer(request, &operation)
@@ -123,8 +137,10 @@ async fn answer(app: Arc<App>, parts: Parts, operation: Operation, endpoint: End
         return finish();
     };
     let delayed = tokio::spawn(async move {
-        sleep(delay).await;
-        finish()
+        tokio::select! {
+            () = sleep(delay) => finish(),
+            () = waiting.stopped() => DropConnection.into_response(),
+        }
     });
     delayed
         .await
@@ -150,15 +166,133 @@ async fn metadata_preflight(State(app): State<Arc<App>>, request: HttpRequest) -
 }
 
 async fn metadata_method(State(app): State<Arc<App>>, request: HttpRequest) -> Response {
+    refuse_method(&app, request, Endpoint::Metadata, "GET, OPTIONS")
+}
+
+async fn authorize_method(State(app): State<Arc<App>>, request: HttpRequest) -> Response {
+    refuse_method(&app, request, Endpoint::Authorize, "GET, POST")
+}
+
+async fn user_info_method(State(app): State<Arc<App>>, request: HttpRequest) -> Response {
+    refuse_method(&app, request, Endpoint::Other, "GET, POST")
+}
+
+async fn login_method(State(app): State<Arc<App>>, request: HttpRequest) -> Response {
+    refuse_method(&app, request, Endpoint::Authorize, "POST")
+}
+
+/// Answers a method that the endpoint does not have, and names those that it
+/// has in `allowed`.
+fn refuse_method(
+    app: &App,
+    request: HttpRequest,
+    endpoint: Endpoint,
+    allowed: &'static str,
+) -> Response {
     let (parts, _) = request.into_parts();
     let reply = with_request(&parts, None, |request| {
         app.emulator.method_not_allowed(request)
     });
-    let mut response = respond(&app, reply, Endpoint::Metadata);
+    let mut response = respond(app, reply, endpoint);
     response
         .headers_mut()
-        .insert(ALLOW, HeaderValue::from_static("GET, OPTIONS"));
+        .insert(ALLOW, HeaderValue::from_static(allowed));
     response
+}
+
+async fn authorize(State(app): State<Arc<App>>, request: HttpRequest) -> Response {
+    let (parts, _) = request.into_parts();
+    let operation = Operation::Authorize {
+        body: None,
+        browser: browser(&parts.headers),
+    };
+    answer(app, parts, operation, Endpoint::Authorize).await
+}
+
+async fn authorize_form(State(app): State<Arc<App>>, request: HttpRequest) -> Response {
+    let (parts, _) = request.into_parts();
+    let operation = Operation::Authorize {
+        body: Some(form_body(&parts)),
+        browser: browser(&parts.headers),
+    };
+    answer(app, parts, operation, Endpoint::Authorize).await
+}
+
+async fn user_info(State(app): State<Arc<App>>, request: HttpRequest) -> Response {
+    let (parts, _) = request.into_parts();
+    let token = authorization(&parts.headers, "bearer")
+        .map_or_else(BearerToken::default, |token| {
+            BearerToken::new(token.to_owned())
+        });
+    let operation = Operation::UserInfo { token };
+    let mut response = answer(app, parts, operation, Endpoint::Other).await;
+    if response.status() == StatusCode::UNAUTHORIZED {
+        response
+            .headers_mut()
+            .insert(WWW_AUTHENTICATE, HeaderValue::from_static("Bearer"));
+    }
+    response
+}
+
+async fn login(State(app): State<Arc<App>>, request: HttpRequest) -> Response {
+    let (parts, _) = request.into_parts();
+    let operation = Operation::Login {
+        body: form_body(&parts),
+        browser: browser(&parts.headers),
+    };
+    answer(app, parts, operation, Endpoint::Authorize).await
+}
+
+/// Reads one pair of the header `Cookie`, if it holds a session. The name of a
+/// cookie is case-sensitive, unlike a GUID.
+fn read_session(pair: &str) -> Option<SessionToken> {
+    let (name, secret) = pair.split_once('=')?;
+    let text = name.trim().strip_prefix(SESSION_COOKIE)?;
+    let tenant = Guid::parse(text).filter(|tenant| tenant.to_string() == text)?;
+    Some(SessionToken {
+        tenant,
+        secret: secret.trim().to_owned(),
+    })
+}
+
+/// The value of `Set-Cookie` that stores a session.
+///
+/// It has `SameSite=None`, because a client on another site can open the
+/// authorize endpoint in a frame or with a form post.
+fn session_cookie(session: &SessionToken) -> Result<HeaderValue, InvalidHeaderValue> {
+    let SessionToken { tenant, secret } = session;
+    HeaderValue::from_str(&format!(
+        "{SESSION_COOKIE}{tenant}={secret}; Path=/; Secure; HttpOnly; SameSite=None"
+    ))
+}
+
+fn browser(headers: &HeaderMap) -> Browser {
+    let sessions = headers.get_all(COOKIE).iter().flat_map(|value| {
+        let text = String::from_utf8_lossy(value.as_bytes());
+        text.split(';').filter_map(read_session).collect::<Vec<_>>()
+    });
+    let text = |name: HeaderName| {
+        let value = headers.get(name)?.to_str().unwrap_or_default();
+        Some(value.to_owned())
+    };
+    Browser::new(
+        sessions.collect(),
+        text(ORIGIN),
+        text(HeaderName::from_static("sec-fetch-site")),
+    )
+}
+
+/// The form in the body of a request, or the reason why there is none.
+fn form_body(parts: &Parts) -> FormBody {
+    let is_form = has_media_type(&parts.headers, FORM_MEDIA_TYPE);
+    match received_body(&parts.extensions) {
+        Ok(bytes) if is_form => FormBody::Form(Form::parse(&bytes)),
+        Ok(_) => FormBody::Other,
+        Err(BodyError::TooLarge) => FormBody::TooLarge,
+        Err(BodyError::TimedOut) => FormBody::TimedOut,
+        Err(BodyError::NoMemory) => FormBody::NoMemory,
+        Err(BodyError::Interrupted) => FormBody::Interrupted,
+    }
 }
 
 async fn unknown_path(State(app): State<Arc<App>>, request: HttpRequest) -> Response {
@@ -193,17 +327,14 @@ async fn token_preflight(State(app): State<Arc<App>>, request: HttpRequest) -> R
 
 async fn token(State(app): State<Arc<App>>, request: HttpRequest) -> Response {
     let (parts, _) = request.into_parts();
-    let is_form = has_media_type(&parts.headers, "application/x-www-form-urlencoded");
-    let body = match received_body(&parts.extensions) {
-        Ok(bytes) if is_form => TokenBody::Form(Form::parse(&bytes)),
-        Ok(_) => TokenBody::Other,
-        Err(BodyError::TooLarge) => TokenBody::TooLarge,
-        Err(BodyError::TimedOut) => TokenBody::TimedOut,
-        Err(BodyError::Interrupted) => TokenBody::Interrupted,
+    let origin = parts.headers.get(ORIGIN);
+    let has_origin = origin.is_some();
+    let operation = Operation::Token {
+        body: form_body(&parts),
+        basic: authorization(&parts.headers, "basic")
+            .map_or_else(BasicCredentials::default, BasicCredentials::parse),
+        origin: origin.map(|value| String::from_utf8_lossy(value.as_bytes()).into_owned()),
     };
-    let basic = basic_credentials(&parts.headers);
-    let has_origin = parts.headers.contains_key(ORIGIN);
-    let operation = Operation::Token { body, basic };
     let mut response = answer(app, parts, operation, Endpoint::Token).await;
     if has_origin {
         response
@@ -213,17 +344,15 @@ async fn token(State(app): State<Arc<App>>, request: HttpRequest) -> Response {
     response
 }
 
-/// Reads the header `Authorization`, of which only the scheme `Basic` is a
-/// client credential.
-fn basic_credentials(headers: &HeaderMap) -> BasicCredentials {
-    headers
-        .get(AUTHORIZATION)
-        .and_then(|value| value.to_str().ok())
-        .and_then(|value| value.split_once(' '))
-        .filter(|(scheme, _)| scheme.eq_ignore_ascii_case("basic"))
-        .map_or_else(BasicCredentials::default, |(_, encoded)| {
-            BasicCredentials::parse(encoded.trim())
-        })
+/// The text after `scheme` in the header `Authorization`, if the header has
+/// that scheme. The text is empty if it is absent or not UTF-8.
+fn authorization<'a>(headers: &'a HeaderMap, scheme: &str) -> Option<&'a str> {
+    let value = headers.get(AUTHORIZATION)?.as_bytes();
+    let end = value.iter().position(|byte| *byte == b' ');
+    let (found, text) = value.split_at_checked(end.unwrap_or(value.len()))?;
+    found
+        .eq_ignore_ascii_case(scheme.as_bytes())
+        .then(|| str::from_utf8(text).unwrap_or_default().trim())
 }
 
 /// Hands the parts of an HTTP request that the core reads to `run`.
@@ -244,9 +373,55 @@ fn with_request<T>(
             .headers
             .get(CLIENT_REQUEST_ID)
             .and_then(|value| value.to_str().ok()),
+        address: parts
+            .extensions
+            .get::<ClientAddress>()
+            .map(|address| address.0),
         now: real_time(),
         fault,
     })
+}
+
+/// What a body of the core becomes in HTTP.
+#[derive(Default)]
+struct Rendered {
+    content_type: Option<&'static str>,
+    text: String,
+    location: Option<String>,
+    /// Whether no other site may show the page in a frame.
+    is_login_page: bool,
+}
+
+impl Rendered {
+    fn of(body: Body) -> Self {
+        let html = |text| Self {
+            content_type: Some(HTML),
+            text,
+            ..Self::default()
+        };
+        match body {
+            Body::Empty => Self::default(),
+            Body::Json(text) => Self {
+                content_type: Some(JSON),
+                text,
+                ..Self::default()
+            },
+            Body::LoginPage(shown) => Self {
+                is_login_page: true,
+                ..html(page::login(&shown))
+            },
+            Body::ConsentPage(shown) => Self {
+                is_login_page: true,
+                ..html(page::consent(&shown))
+            },
+            Body::FormPost(shown) => html(page::form_post(&shown)),
+            Body::ErrorPage(shown) => html(page::error(&shown)),
+            Body::Redirect(address) => Self {
+                location: Some(address),
+                ..Self::default()
+            },
+        }
+    }
 }
 
 /// Turns an answer of the core into HTTP with the headers of its endpoint.
@@ -257,24 +432,44 @@ fn respond(app: &App, reply: Reply, endpoint: Endpoint) -> Response {
     let Some(status) = reply.status() else {
         return DropConnection.into_response();
     };
-    let status = StatusCode::from_u16(status).unwrap_or(StatusCode::INTERNAL_SERVER_ERROR);
+    #[expect(
+        clippy::expect_used,
+        reason = "the core uses only the statuses 200 to 599"
+    )]
+    let status = StatusCode::from_u16(status).expect("the status is valid");
     let retry_after = reply.retry_after();
     let code = reply.aadsts_code();
     let request_id = reply.request_id();
     let client_request_id = reply.client_request_id();
-    let (content_type, text) = match reply.into_body() {
-        Body::Empty => (None, String::new()),
-        Body::Json(text) => (Some("application/json; charset=utf-8"), text),
-        Body::Html(text) => (Some("text/html; charset=utf-8"), text),
-    };
-    let is_json = content_type.is_some_and(|kind| kind.starts_with("application/json"));
+    let cookie = reply.session().map(session_cookie);
+    let Rendered {
+        content_type,
+        text,
+        location,
+        is_login_page,
+    } = Rendered::of(reply.into_body());
     let mut response = (status, text).into_response();
     let headers = response.headers_mut();
     headers.remove(CONTENT_TYPE);
     if let Some(content_type) = content_type {
         headers.insert(CONTENT_TYPE, HeaderValue::from_static(content_type));
     }
+    if let Some(Ok(cookie)) = cookie {
+        headers.insert(SET_COOKIE, cookie);
+    }
+    if let Some(Ok(location)) = location.as_deref().map(HeaderValue::from_str) {
+        headers.insert(LOCATION, location);
+    }
+    if is_login_page {
+        headers.insert(X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
+    }
     add_common_headers(headers);
+    if !is_localhost(app.emulator.base_url().host()) {
+        headers.insert(
+            STRICT_TRANSPORT_SECURITY,
+            HeaderValue::from_static("max-age=31536000; includeSubDomains"),
+        );
+    }
     add_guid(
         headers,
         HeaderName::from_static("x-ms-request-id"),
@@ -309,10 +504,15 @@ fn respond(app: &App, reply: Reply, endpoint: Endpoint) -> Response {
             headers.insert(EXPIRES, HeaderValue::from_static("-1"));
         }
     }
-    if endpoint == Endpoint::Authorize {
+    if endpoint == Endpoint::Authorize && content_type == Some(HTML) {
         headers.insert(X_DNS_PREFETCH_CONTROL, HeaderValue::from_static("on"));
     }
-    if let Some(code) = code.filter(|_| endpoint == Endpoint::Token && is_json) {
+    let reports_code = match endpoint {
+        Endpoint::Token => content_type == Some(JSON),
+        Endpoint::Authorize => content_type == Some(HTML),
+        Endpoint::Metadata | Endpoint::Other => false,
+    };
+    if let Some(code) = code.filter(|_| reports_code) {
         let value = format!("e|{code}||microsoftonline.com|none");
         if let Ok(value) = HeaderValue::from_str(&value) {
             headers.insert(HeaderName::from_static("x-ms-clientdata"), value);
@@ -321,12 +521,15 @@ fn respond(app: &App, reply: Reply, endpoint: Endpoint) -> Response {
     response
 }
 
+/// Whether every port of `host` belongs to the computer of the browser. A
+/// browser that keeps to HTTPS on such a name also does so for an application
+/// that listens there without it.
+fn is_localhost(host: &str) -> bool {
+    host == "localhost" || host.ends_with(".localhost")
+}
+
 fn add_common_headers(headers: &mut HeaderMap) {
     for (name, value) in [
-        (
-            STRICT_TRANSPORT_SECURITY,
-            "max-age=31536000; includeSubDomains",
-        ),
         (X_CONTENT_TYPE_OPTIONS, "nosniff"),
         (
             HeaderName::from_static("p3p"),

@@ -17,7 +17,7 @@ fn grant(scope: &str) -> String {
 
 /// The header and the claims of the access token in `answer`, without a check
 /// of its signature.
-fn token_parts(answer: &Answer) -> [Value; 2] {
+pub(crate) fn token_parts(answer: &Answer) -> [Value; 2] {
     token_texts(answer).map(|text| serde_json::from_str(&text).expect("the part is JSON"))
 }
 
@@ -48,7 +48,7 @@ async fn published_key_id(client: &Client) -> String {
         .to_owned()
 }
 
-fn names(object: &Value) -> Vec<&str> {
+pub(crate) fn names(object: &Value) -> Vec<&str> {
     object
         .as_object()
         .expect("the value is an object")
@@ -57,14 +57,26 @@ fn names(object: &Value) -> Vec<&str> {
         .collect()
 }
 
-/// Validates the access token in `answer` with what the discovery document of
-/// `tenant` says, as an API does.
+/// Validates the access token in `answer` as an API does.
 async fn validate(
     client: &Client,
     base: &str,
     tenant: &str,
     audience: &str,
     answer: &Answer,
+) -> jsonwebtoken::errors::Result<Value> {
+    let body = answer.json();
+    let token = body["access_token"].as_str().expect("there is a token");
+    validate_token(client, base, tenant, audience, token).await
+}
+
+/// Validates a token with what the discovery document of `tenant` says.
+pub(crate) async fn validate_token(
+    client: &Client,
+    base: &str,
+    tenant: &str,
+    audience: &str,
+    token: &str,
 ) -> jsonwebtoken::errors::Result<Value> {
     let path = format!("/{tenant}/v2.0/.well-known/openid-configuration");
     let discovery = client.get(&path).await.json();
@@ -74,8 +86,6 @@ async fn validate(
         .expect("the key set is on the emulator");
     let keys: JwkSet =
         serde_json::from_str(&client.get(key_path).await.text).expect("the key set is standard");
-    let body = answer.json();
-    let token = body["access_token"].as_str().expect("there is a token");
     let key_id = decode_header(token)?.kid.expect("the header names a key");
     let key = keys.find(&key_id).expect("the key is published");
     let mut validation = Validation::new(Algorithm::RS256);
@@ -192,6 +202,24 @@ async fn tenant_setting_replaces_the_issuer_of_version_1_only() {
 }
 
 #[tokio::test]
+async fn default_role_admits_a_client_and_adds_no_claim() {
+    let object = |number: u8| format!("c0000000-0000-4000-8000-00000000000{number}");
+    let mut seed = seed();
+    let tenant = &mut seed["tenants"][0];
+    tenant["servicePrincipals"] = json!([
+        {"appId": CLIENT, "id": object(1)},
+        {"appId": API, "id": object(2), "appRoleAssignmentRequired": true},
+    ]);
+    tenant["appRoleAssignments"] = json!([{"principalId": object(1), "resourceId": object(2),
+        "appRoleId": "00000000-0000-0000-0000-000000000000"}]);
+    let server = TestServer::seeded(&seed).await;
+    let answer = server.client.token(TENANT, &grant("api://orders")).await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.text);
+    let [_, claims] = token_parts(&answer);
+    assert!(claims.get("roles").is_none(), "{claims}");
+}
+
+#[tokio::test]
 async fn roles_lists_the_assigned_app_roles_and_nothing_else() {
     const CLIENT_OBJECT: &str = "c0000000-0000-4000-8000-000000000001";
     const API_OBJECT: &str = "c0000000-0000-4000-8000-000000000002";
@@ -268,10 +296,6 @@ async fn error_has_the_exact_format_and_headers_of_the_real_service() {
     assert_eq!(answer.text, expected);
     for (name, value) in [
         ("content-type", "application/json; charset=utf-8"),
-        (
-            "strict-transport-security",
-            "max-age=31536000; includeSubDomains",
-        ),
         ("x-content-type-options", "nosniff"),
         ("p3p", "CP=\"DSP CUR OTPi IND OTRi ONL FIN\""),
         ("x-ms-srs", "1.P"),
@@ -492,11 +516,22 @@ async fn client_can_authenticate_with_http_basic_in_place_of_the_body() {
     assert_eq!(post(body).await.status, StatusCode::OK);
     let both = post(&format!("{body}&client_secret=x")).await;
     assert_eq!(both.json()["error_codes"], json!([]));
+    let same_client = post(&format!("{body}&client_id={}", CLIENT.to_ascii_uppercase())).await;
+    assert_eq!(same_client.status, StatusCode::OK);
     let other_client = post(&format!("{body}&client_id={API}")).await;
     assert_eq!(other_client.json()["error_codes"], json!([]));
-    let broken = [("content-type", FORM), ("authorization", "Basic ?")];
-    let broken = server.client.send(Method::POST, &path, &broken, body).await;
-    assert_eq!(broken.json()["error_codes"], json!([9_002_313]));
+    for broken in ["Basic ?", "Basic", "Basic \u{e9}"] {
+        let headers = [("content-type", FORM), ("authorization", broken)];
+        let refused = server
+            .client
+            .send(Method::POST, &path, &headers, body)
+            .await;
+        assert_eq!(
+            refused.json()["error_codes"],
+            json!([9_002_313]),
+            "{broken}"
+        );
+    }
 }
 
 #[tokio::test]
@@ -667,31 +702,4 @@ async fn body_that_is_no_form_counts_as_empty_and_one_over_the_limit_is_refused(
     assert_eq!(refused.json()["error_codes"], json!([]));
     let answer = server.client.token(TENANT, &grant("api://orders")).await;
     assert_eq!(answer.status, StatusCode::OK);
-}
-
-#[tokio::test]
-async fn documented_example_api_gets_the_token_that_its_settings_promise() {
-    let example = r#"{"tenants": [{
-        "id": "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee", "domains": ["alpha.test"],
-        "applications": [
-            {"appId": "11111111-2222-3333-4444-555555555555", "displayName": "Orders Web",
-             "passwordCredentials": [{"secretText": "example-secret"}]},
-            {"appId": "66666666-7777-8888-9999-aaaaaaaaaaaa", "displayName": "Orders API",
-             "identifierUris": ["api://orders"],
-             "api": {"requestedAccessTokenVersion": 2},
-             "optionalClaims": {"accessToken": [{"name": "idtyp"}, {"name": "email"}]},
-             "accessTokenLifetimeSeconds": 3600}],
-        "servicePrincipals": [
-            {"appId": "11111111-2222-3333-4444-555555555555"},
-            {"appId": "66666666-7777-8888-9999-aaaaaaaaaaaa"}]
-    }]}"#;
-    let config = fakedoor_server::Config::default().with_seed(example.as_bytes().to_vec());
-    let server = TestServer::start(config).await;
-    let answer = server.client.token(TENANT, &grant("api://orders")).await;
-    assert_eq!(answer.json()["expires_in"], 3600);
-    let [_, claims] = token_parts(&answer);
-    assert_eq!(claims["idtyp"], "app");
-    assert_eq!(claims["ver"], "2.0");
-    assert_eq!(claims["aud"], API);
-    assert_eq!(claims["iss"], format!("{}/{TENANT}/v2.0", server.base));
 }

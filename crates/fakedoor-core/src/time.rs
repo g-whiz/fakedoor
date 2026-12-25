@@ -1,6 +1,8 @@
 //! Seconds since the Unix epoch, as the caller or the emulated clock gives
 //! them, and their two text forms.
 
+use std::fmt;
+
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
@@ -54,9 +56,15 @@ impl UnixTime {
         self.checked_add(seconds).unwrap_or(Self::LAST)
     }
 
-    pub(crate) fn parse_rfc3339(text: &str) -> Option<Self> {
-        let parsed = OffsetDateTime::parse(text, &Rfc3339).ok()?;
-        Self::from_seconds(u64::try_from(parsed.unix_timestamp()).ok()?)
+    /// Reads a time and leaves out its fraction of a second.
+    pub(crate) fn parse_rfc3339(text: &str) -> Result<Self, InvalidTime> {
+        let parsed = OffsetDateTime::parse(text, &Rfc3339)
+            .ok()
+            .ok_or(InvalidTime::Format)?;
+        u64::try_from(parsed.unix_timestamp())
+            .ok()
+            .and_then(Self::from_seconds)
+            .ok_or(InvalidTime::Range)
     }
 
     /// The form of `timestamp` in a protocol error, such as
@@ -90,17 +98,35 @@ impl UnixTime {
     }
 }
 
+impl std::error::Error for InvalidTime {}
+
+/// Why a text is no time that the emulator can use.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum InvalidTime {
+    Format,
+    Range,
+}
+
+impl fmt::Display for InvalidTime {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter.write_str(match self {
+            Self::Format => "expected a time such as 2026-12-24T20:22:05Z",
+            Self::Range => "expected a time from the year 1970 to the year 9999",
+        })
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use proptest::prelude::*;
 
-    use super::{LAST_SECOND, UnixTime};
+    use super::{InvalidTime, LAST_SECOND, UnixTime};
 
     proptest! {
         #[test]
         fn rfc3339_text_parses_to_the_same_time(seconds in 0..=LAST_SECOND) {
             let time = UnixTime::from_seconds(seconds).expect("the range is valid");
-            prop_assert_eq!(UnixTime::parse_rfc3339(&time.to_rfc3339()), Some(time));
+            prop_assert_eq!(UnixTime::parse_rfc3339(&time.to_rfc3339()), Ok(time));
         }
     }
 
@@ -112,7 +138,11 @@ mod tests {
 
     #[test]
     fn a_time_before_the_epoch_or_without_a_zone_does_not_parse() {
-        assert_eq!(UnixTime::parse_rfc3339("1969-12-31T23:59:59Z"), None);
-        assert_eq!(UnixTime::parse_rfc3339("2026-12-24T20:22:05"), None);
+        for (text, reason) in [
+            ("1969-12-31T23:59:59Z", InvalidTime::Range),
+            ("2026-12-24T20:22:05", InvalidTime::Format),
+        ] {
+            assert_eq!(UnixTime::parse_rfc3339(text), Err(reason), "{text}");
+        }
     }
 }

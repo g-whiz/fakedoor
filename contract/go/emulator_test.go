@@ -89,7 +89,9 @@ func runTests(m *testing.M) (code int, err error) {
 	reader := bufio.NewReader(stdout)
 	line, err := reader.ReadString('\n')
 	if err != nil {
-		return 1, fmt.Errorf("the emulator did not start: %w", err)
+		_ = process.Process.Kill()
+		_ = process.Wait()
+		return 1, fmt.Errorf("the emulator did not start: %w: %s", err, output.String())
 	}
 	watchdog.Stop()
 	emulator.base = strings.TrimSpace(line)
@@ -102,13 +104,15 @@ func runTests(m *testing.M) (code int, err error) {
 	if err := process.Process.Signal(syscall.SIGTERM); err != nil {
 		return 1, err
 	}
+	watchdog = time.AfterFunc(startTime, func() { _ = process.Process.Kill() })
 	rest, err := io.ReadAll(reader)
 	if err != nil {
 		return 1, err
 	}
 	if err := process.Wait(); err != nil {
-		return 1, fmt.Errorf("the emulator did not stop cleanly: %w", err)
+		return 1, fmt.Errorf("the emulator did not stop cleanly in %s: %w: %s", startTime, err, output.String())
 	}
+	watchdog.Stop()
 	return code, checkOutput(string(rest) + output.String())
 }
 
@@ -133,7 +137,7 @@ func refuseTheRealService(mode string) error {
 func checkOutput(output string) error {
 	for _, secret := range emulator.secrets {
 		if strings.Contains(output, secret) {
-			return fmt.Errorf("the process output holds a client secret")
+			return fmt.Errorf("the process output holds a secret")
 		}
 	}
 	asked := strings.Contains(output, "/common/discovery/instance")
@@ -144,8 +148,16 @@ func checkOutput(output string) error {
 }
 
 // control sends one request to the control API and decodes the answer into
-// result, unless that is nil.
+// result, unless that is nil. Only a test whose name says so can use it.
 func control(t *testing.T, method, path string, body, result any) {
+	t.Helper()
+	if !strings.HasPrefix(t.Name(), emulatorOnly) {
+		t.Fatalf("a test that uses the emulator itself has a name that starts with %s", emulatorOnly)
+	}
+	callControl(t, method, path, body, result)
+}
+
+func callControl(t *testing.T, method, path string, body, result any) {
 	t.Helper()
 	var content io.Reader
 	if body != nil {
@@ -282,25 +294,20 @@ func createTenant(t *testing.T, secretEnd string) tenant {
 	if secretEnd != "" {
 		password["endDateTime"] = secretEnd
 	}
+	text, err := os.ReadFile("../registration.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body object
+	if err := json.Unmarshal(text, &body); err != nil {
+		t.Fatal(err)
+	}
 	key := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: owned.x509.Raw})
-	control(t, http.MethodPost, "/tenants", object{
-		"id": id,
-		"applications": []object{
-			{
-				"appId": clientID, "displayName": "Orders Web",
-				"passwordCredentials": []object{password},
-				"keyCredentials":      []object{{"key": string(key)}},
-			},
-			{
-				"appId": apiID, "displayName": "Orders API",
-				"identifierUris":             []string{"api://orders"},
-				"api":                        object{"requestedAccessTokenVersion": 2},
-				"optionalClaims":             object{"accessToken": []object{{"name": "idtyp"}, {"name": "email"}}},
-				"accessTokenLifetimeSeconds": 3600,
-			},
-		},
-		"servicePrincipals": []object{{"appId": clientID}, {"appId": apiID}},
-	}, nil)
+	body["id"] = id
+	client := body["applications"].([]any)[0].(object)
+	client["passwordCredentials"] = []object{password}
+	client["keyCredentials"] = []object{{"key": string(key)}}
+	callControl(t, http.MethodPost, "/tenants", body, nil)
 	var options []confidential.Option
 	if emulator.mode == "a" {
 		options = []confidential.Option{confidential.WithInstanceDiscovery(false)}

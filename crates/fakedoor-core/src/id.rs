@@ -24,7 +24,8 @@ impl Guid {
     }
 
     /// Reads the form with hyphens in any case, and no other form.
-    pub(crate) fn parse(text: &str) -> Option<Self> {
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
         if text.len() != HYPHENATED_LENGTH {
             return None;
         }
@@ -79,6 +80,16 @@ pub(crate) struct ObjectId(pub(crate) Guid);
 /// The `id` of an app role, which is unique within its application.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
 pub(crate) struct RoleId(pub(crate) Guid);
+
+impl RoleId {
+    /// The role that Microsoft Graph uses for an assignment to an application
+    /// without roles.
+    pub(crate) const DEFAULT: Self = Self(Guid::from_u128(0));
+}
+
+/// The `id` of a permission scope, which is unique within its application.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Serialize)]
+pub(crate) struct ScopeId(pub(crate) Guid);
 
 #[cfg(test)]
 mod tests {

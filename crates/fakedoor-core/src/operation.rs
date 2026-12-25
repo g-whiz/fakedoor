@@ -1,11 +1,17 @@
 //! The emulated operations, and the faults that apply to them.
 
+use std::borrow::Cow;
+
+use crate::authorize::{self, LoginForm};
+use crate::client_auth::BasicCredentials;
 use crate::emulator::Emulator;
 use crate::fault::{AppliedFault, Endpoint, Traits};
-use crate::form::Form;
+use crate::form::{Form, FormBody};
 use crate::id::Guid;
 use crate::reply::{Reply, Request};
-use crate::token::{BasicCredentials, TokenBody};
+use crate::session::Browser;
+use crate::token;
+use crate::userinfo::{self, BearerToken};
 
 /// What a request asks of an emulated endpoint.
 #[non_exhaustive]
@@ -17,12 +23,34 @@ pub enum Operation {
     KeySet,
     /// `GET /common/discovery/instance`, which belongs to no tenant.
     InstanceDiscovery,
+    /// `GET` or `POST /{tenant}/oauth2/v2.0/authorize`.
+    Authorize {
+        /// The body of a POST, whose parameters replace those of the query.
+        body: Option<FormBody>,
+        /// The headers of the browser.
+        browser: Browser,
+    },
+    /// `POST /{tenant}/login`, which receives the forms of the login page and
+    /// of the consent page.
+    Login {
+        /// The body of the request.
+        body: FormBody,
+        /// The headers of the browser.
+        browser: Browser,
+    },
     /// `POST /{tenant}/oauth2/v2.0/token`.
     Token {
         /// The body of the request.
-        body: TokenBody,
+        body: FormBody,
         /// The content of the header `Authorization`.
         basic: BasicCredentials,
+        /// The header `Origin`.
+        origin: Option<String>,
+    },
+    /// `GET` or `POST /oidc/userinfo`, whose path names no tenant.
+    UserInfo {
+        /// The access token.
+        token: BearerToken,
     },
 }
 
@@ -35,22 +63,40 @@ impl Emulator {
     #[must_use]
     pub fn take_fault(&self, request: &Request<'_>, operation: &Operation) -> Option<AppliedFault> {
         let metadata = |endpoint| Traits {
-            endpoint,
-            grant_type: None,
             app_id: request.query.get("appid").and_then(Guid::parse),
-            scope: None,
-            resource: None,
+            ..Traits::of(endpoint)
         };
-        let traits = match operation {
-            Operation::Discovery => metadata(Endpoint::Discovery),
-            Operation::KeySet => metadata(Endpoint::Keys),
-            Operation::InstanceDiscovery => return None,
-            Operation::Token { body, basic } => {
-                let empty = Form::default();
-                return self.take_matching_fault(request, &body.traits(basic, &empty));
-            }
+        let empty = Form::default();
+        let segment = match operation {
+            Operation::UserInfo { token } => Cow::Owned(userinfo::segment(token)),
+            Operation::Discovery
+            | Operation::KeySet
+            | Operation::InstanceDiscovery
+            | Operation::Authorize { .. }
+            | Operation::Login { .. }
+            | Operation::Token { .. } => Cow::Borrowed(request.tenant),
         };
-        self.take_matching_fault(request, &traits)
+        self.take_matching_fault(&segment, request, |tenant| {
+            let now = tenant.now(request.now);
+            Some(match operation {
+                Operation::Discovery => metadata(Endpoint::Discovery),
+                Operation::KeySet => metadata(Endpoint::Keys),
+                Operation::InstanceDiscovery => return None,
+                Operation::Authorize { body, browser } => {
+                    let form = body
+                        .as_ref()
+                        .map_or(&request.query, |body| body.form(&empty));
+                    authorize::traits(tenant, form, None, browser, now)
+                }
+                Operation::Login { body, browser } => {
+                    let form = body.form(&empty);
+                    let login = LoginForm::read(form);
+                    authorize::traits(tenant, form, login.as_ref().ok(), browser, now)
+                }
+                Operation::Token { body, basic, .. } => token::traits(tenant, body, basic),
+                Operation::UserInfo { token } => userinfo::traits(tenant, self.keys(), token, now),
+            })
+        })
     }
 
     /// Answers a request, or carries out the fault that applies to it.
@@ -60,7 +106,16 @@ impl Emulator {
             Operation::Discovery => self.discovery(request),
             Operation::KeySet => self.key_set(request),
             Operation::InstanceDiscovery => self.instance_discovery(request),
-            Operation::Token { body, basic } => self.token(request, body, basic),
+            Operation::Authorize { body, browser } => {
+                self.authorize(request, body.as_ref(), browser)
+            }
+            Operation::Login { body, browser } => self.login(request, body, browser),
+            Operation::Token {
+                body,
+                basic,
+                origin,
+            } => self.token(request, body, basic, origin.as_deref()),
+            Operation::UserInfo { token } => self.user_info(request, token),
         }
     }
 }

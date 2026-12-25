@@ -2,9 +2,17 @@
 //! its own server on a free port.
 
 #[cfg(test)]
+mod authorize;
+#[cfg(test)]
+mod browser;
+#[cfg(test)]
 mod certificate;
 #[cfg(test)]
+mod code;
+#[cfg(test)]
 mod control;
+#[cfg(test)]
+mod directory;
 #[cfg(test)]
 mod fault;
 #[cfg(test)]
@@ -17,3 +25,5 @@ mod start;
 mod support;
 #[cfg(test)]
 mod token;
+#[cfg(test)]
+mod userinfo;

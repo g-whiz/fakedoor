@@ -10,6 +10,7 @@ use http_body_util::{BodyExt, Full};
 use hyper::body::Bytes;
 use hyper::{HeaderMap, Method, Request, StatusCode};
 use hyper_util::rt::TokioIo;
+use percent_encoding::{NON_ALPHANUMERIC, utf8_percent_encode};
 use rustls::pki_types::pem::PemObject;
 use rustls::pki_types::{CertificateDer, ServerName};
 use rustls::{ClientConfig, RootCertStore};
@@ -25,22 +26,42 @@ pub(crate) const API: &str = "66666666-7777-8888-9999-aaaaaaaaaaaa";
 pub(crate) const SECRET: &str = "example-secret";
 pub(crate) const FORM: &str = "application/x-www-form-urlencoded";
 
-/// The seed of a client with one secret and an API that accepts version 2.0.
+pub(crate) const REDIRECT: &str = "https://app.example/callback";
+
+/// The seed of a web application that signs users in, with an API that is a
+/// registration of its own and accepts version 2.0.
 pub(crate) fn seed() -> Value {
     serde_json::json!({"tenants": [{
         "id": TENANT,
         "domains": ["alpha.test"],
+        "users": [
+            {"userPrincipalName": "ada@alpha.test", "displayName": "Ada Example",
+             "mail": "ada@alpha.test", "accountEnabled": true},
+            {"userPrincipalName": "ben@alpha.test", "displayName": "Ben Example",
+             "mail": "ben@alpha.test", "accountEnabled": true},
+        ],
         "applications": [
             {"appId": CLIENT, "displayName": "Orders Web",
+             "web": {"redirectUris": [REDIRECT]},
              "passwordCredentials": [{"secretText": SECRET}]},
             {"appId": API, "displayName": "Orders API",
              "identifierUris": ["api://orders"],
-             "api": {"requestedAccessTokenVersion": 2},
+             "api": {"requestedAccessTokenVersion": 2, "oauth2PermissionScopes": [{"value": "read"}]},
              "optionalClaims": {"accessToken": [{"name": "idtyp"}, {"name": "email"}]},
              "accessTokenLifetimeSeconds": 3600},
         ],
         "servicePrincipals": [{"appId": CLIENT}, {"appId": API}],
     }]})
+}
+
+/// Encodes the parameters of a form or a query string.
+pub(crate) fn encode_form(parameters: &[(&str, &str)]) -> String {
+    let encode = |text| utf8_percent_encode(text, NON_ALPHANUMERIC);
+    let pairs: Vec<_> = parameters
+        .iter()
+        .map(|(name, value)| format!("{}={}", encode(name), encode(value)))
+        .collect();
+    pairs.join("&")
 }
 
 /// A path in the directory for temporary test files that no other test uses.
@@ -145,7 +166,7 @@ impl Client {
             .uri(path)
             .header("host", "unknown.example");
         for (name, value) in headers {
-            request = request.header(*name, *value);
+            request = request.header(*name, value.as_bytes());
         }
         let request = request
             .body(Full::new(Bytes::from(body.to_owned())))
@@ -182,6 +203,22 @@ impl Client {
         let path = format!("/{tenant}/oauth2/v2.0/token");
         self.send(Method::POST, &path, &[("content-type", FORM)], body)
             .await
+    }
+
+    /// Reads the control API of the tenant of the seed at `path`.
+    pub(crate) async fn read(&self, path: &str) -> Value {
+        let path = format!("/_fakedoor/v1/tenants/{TENANT}{path}");
+        let answer = self.get(&path).await;
+        assert_eq!(answer.status, StatusCode::OK, "{path}: {}", answer.text);
+        answer.json()
+    }
+
+    /// Changes the tenant of the seed at `path` of the control API.
+    pub(crate) async fn change(&self, method: Method, path: &str, body: &Value) -> Answer {
+        let path = format!("/tenants/{TENANT}{path}");
+        let answer = self.control(method, &path, body).await;
+        assert!(answer.status.is_success(), "{path}: {}", answer.text);
+        answer
     }
 
     /// Sends JSON to the control API at `path`, relative to its root.

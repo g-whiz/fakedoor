@@ -22,7 +22,9 @@ and HTTP, and whose fourth cell starts with Message. Compares for each code
 error, suberror, the HTTP status, whether the response has error_uri, and
 the message. A table with the header cells Placeholder and Fixed value
 gives the text of a placeholder. Every other placeholder of a message
-matches one name in braces in the code, the same one each time. A row
+has its name in snake case in the code, or the name that this script
+lists for it. Every constant with an error has to be in the list that
+the code searches, JSON_ERRORS or ELSEWHERE. A row
 whose HTTP cell is not a number, or whose error cell starts with the word
 page, belongs to the errors that the code records without a status.
 Prints one line per finding. Exits 1 if there are findings, and 2 if a
@@ -42,8 +44,23 @@ ELSEWHERE = re.compile(
     rf"\bKnown::elsewhere\(\s*([0-9_]+),\s*(?:None|Some\({TEXT}\)),\s*(true|false),\s*{TEXT},?\s*\)"
 )
 CODE_CELL = re.compile(r"([0-9]+)( URI)?")
+CONSTANT = re.compile(r"\bconst (\w+): (Entry|Known) =")
+LISTS = {"Entry": "JSON_ERRORS", "Known": "ELSEWHERE"}
+LITERAL = re.compile(r"(?<!\bstruct )(?<!\bimpl )(?<!\bfor )\b(?:Entry|Known) \{")
 PLACEHOLDER = re.compile(r"\{(\w+)\}")
 FIELDS = ("error", "suberror", "status", "error_uri")
+NAMES_IN_CODE = {
+    "algorithmFromJwtHeader": "algorithm",
+    "appId": "client",
+    "appIdentifier": "client",
+    "appName": "client_name",
+    "curTime": "now",
+    "identifier": "client",
+    "resourceId": "resource",
+    "tenantId": "tenant",
+    "tid": "tenant",
+}
+NAMES_OF_ONE_CODE = {(50079, "identifier"): "resource", (500011, "name"): "requested"}
 
 
 class CatalogueError(Exception):
@@ -51,10 +68,33 @@ class CatalogueError(Exception):
 
 
 def unquoted(text):
-    return json.loads(f'"{text}"')
+    try:
+        return json.loads(f'"{text}"')
+    except ValueError as error:
+        raise CatalogueError(f'{CATALOGUE}: "{text}" has an escape that this checker does not read') from error
+
+
+def without_comments(text):
+    source = rust_lexer.Source(text)
+    kept = list(source.text)
+    for token in source.tokens:
+        if token.kind == "comment":
+            kept[token.start:token.end] = " " * (token.end - token.start)
+    return "".join(kept)
+
+
+def check_lists(text):
+    if LITERAL.search(text):
+        raise CatalogueError(f"{CATALOGUE}: an Entry or a Known is built without one of its functions")
+    for name, kind in CONSTANT.findall(text):
+        members = re.search(rf"\bconst {LISTS[kind]}: \[{kind}; [0-9]+\] = \[(.*?)\n?\];", text, re.DOTALL)
+        if not members or not re.search(rf"\b{name}\b", members.group(1)):
+            raise CatalogueError(f"{CATALOGUE}: {name} is not in {LISTS[kind]}")
 
 
 def code_entries(text):
+    text = without_comments(text)
+    check_lists(text)
     entries = []
     for kind, code, error, first, second, status, message in ENTRY.findall(text):
         suberror = unquoted(second) if kind == "with_suberror" else None
@@ -93,13 +133,17 @@ def document_entries(texts):
     for name, text in texts:
         for number, header, cells in tables(text):
             place = f"{name}:{number}"
+            if header[:2] != ["Placeholder", "Fixed value"] and not is_error_table(header):
+                continue
+            if len(cells) != len(header):
+                raise CatalogueError(f"{place}: the row has another number of cells than its header")
             if header[:2] == ["Placeholder", "Fixed value"]:
                 placeholder = re.fullmatch(r"`\{(\w+)\}`", cells[0])
                 value = re.fullmatch(r"`([^`]*)`|empty", cells[1])
                 if not placeholder or not value:
                     raise CatalogueError(f"{place}: a fixed value has a form that this checker does not read")
                 fixed[placeholder.group(1)] = value.group(1) or ""
-            elif is_error_table(header):
+            else:
                 code = CODE_CELL.fullmatch(cells[0])
                 message = re.fullmatch(r"`([^`]*)`", cells[3])
                 if not code or not message:
@@ -116,19 +160,14 @@ def document_entries(texts):
     return fixed, rows
 
 
-def same_message(documented, fixed, message):
-    documented = PLACEHOLDER.sub(lambda match: fixed.get(match.group(1), match.group(0)), documented).rstrip()
-    seen = set()
-    pattern = ""
-    for index, part in enumerate(PLACEHOLDER.split(documented)):
-        if index % 2 == 0:
-            pattern += re.escape(part)
-        elif part in seen:
-            pattern += f"(?P={part})"
-        else:
-            seen.add(part)
-            pattern += rf"(?P<{part}>\{{\w+\}})"
-    return re.fullmatch(pattern, message) is not None
+def message_in_code(code, documented, fixed):
+    def replacement(match):
+        name = match.group(1)
+        in_code = NAMES_OF_ONE_CODE.get((code, name)) or NAMES_IN_CODE.get(name)
+        return "{" + (in_code or re.sub(r"(?<!^)(?=[A-Z])", "_", name).lower()) + "}"
+
+    text = PLACEHOLDER.sub(lambda match: fixed.get(match.group(1), match.group(0)), documented)
+    return PLACEHOLDER.sub(replacement, text).rstrip()
 
 
 def compare(entries, fixed, rows):
@@ -151,7 +190,7 @@ def compare(entries, fixed, rows):
         for field, expected, found in zip(FIELDS, values, code_values, strict=True):
             if expected != found:
                 findings.append(f"{place}: {code} has {field} {expected} here and {found} in the code")
-        if not same_message(message, fixed, code_message):
+        if message_in_code(code, message, fixed) != code_message:
             findings.append(f"{place}: {code} has another message in the code")
     findings += [f"{CATALOGUE}: {code} is in no error table" for code in sorted(in_code.keys() - documented)]
     return findings

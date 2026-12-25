@@ -12,6 +12,7 @@
 //!
 //! This crate has no Cargo features.
 
+mod error;
 mod options;
 
 use std::ffi::OsString;
@@ -22,6 +23,7 @@ use clap::Parser;
 use fakedoor_server::Server;
 use tokio::signal::unix::{SignalKind, signal};
 
+use crate::error::ProgramError;
 use crate::options::Options;
 
 type ProcessLog = Box<dyn Write + Send>;
@@ -123,36 +125,35 @@ fn serve(
     stderr: &mut dyn Write,
     process_log: ProcessLog,
 ) -> Status {
-    let started = options
+    let outcome = options
         .into_config()
-        .and_then(|config| Server::bind(&config).map_err(|error| error.to_string()));
-    let server = match started {
-        Ok(server) => server,
-        Err(message) => {
-            write_stderr(stderr, &format!("error: {message}\n"));
-            return Status::Failure;
-        }
-    };
-    let outcome = tokio::runtime::Runtime::new().and_then(|runtime| {
-        runtime.block_on(async {
-            let mut terminate = signal(SignalKind::terminate())?;
-            let mut interrupt = signal(SignalKind::interrupt())?;
-            let status = print(stdout, stderr, &format!("{}\n", server.base_url()));
-            if status != Status::Success {
-                return Ok(status);
-            }
-            let shutdown = async {
-                tokio::select! {
-                    _ = terminate.recv() => {}
-                    _ = interrupt.recv() => {}
+        .and_then(|config| Server::bind(&config).map_err(ProgramError::Server))
+        .and_then(|server| {
+            let runtime = tokio::runtime::Runtime::new().map_err(ProgramError::Runtime)?;
+            runtime.block_on(async {
+                let mut terminate =
+                    signal(SignalKind::terminate()).map_err(ProgramError::Runtime)?;
+                let mut interrupt =
+                    signal(SignalKind::interrupt()).map_err(ProgramError::Runtime)?;
+                let status = print(stdout, stderr, &format!("{}\n", server.base_url()));
+                if status != Status::Success {
+                    return Ok(status);
                 }
-            };
-            server.run(shutdown, process_log).await?;
-            Ok(Status::Success)
-        })
-    });
-    outcome.unwrap_or_else(|error: io::Error| {
-        write_stderr(stderr, &format!("error: cannot serve: {error}\n"));
+                let shutdown = async {
+                    tokio::select! {
+                        _ = terminate.recv() => {}
+                        _ = interrupt.recv() => {}
+                    }
+                };
+                server
+                    .run(shutdown, process_log)
+                    .await
+                    .map_err(ProgramError::Server)?;
+                Ok(Status::Success)
+            })
+        });
+    outcome.unwrap_or_else(|error| {
+        write_stderr(stderr, &format!("error: {error}\n"));
         Status::Failure
     })
 }

@@ -69,16 +69,18 @@ fn failed_write_to_standard_output_is_reported() {
 }
 
 #[test]
-fn closed_pipe_on_standard_output_is_not_reported() {
-    let mut stderr = Vec::new();
-    let status = run(
-        ["fakedoor", "--version"],
-        &mut FailingFlush(io::ErrorKind::BrokenPipe),
-        &mut stderr,
-        io::empty(),
-    );
-    assert_eq!(status, Status::Failure);
-    assert_eq!(stderr, b"");
+fn closed_pipe_on_standard_output_ends_the_program_without_a_report() {
+    for args in [&["--version"][..], &["--bind", "127.0.0.1:0"]] {
+        let mut stderr = Vec::new();
+        let status = run(
+            ["fakedoor"].iter().chain(args),
+            &mut FailingFlush(io::ErrorKind::BrokenPipe),
+            &mut stderr,
+            io::empty(),
+        );
+        assert_eq!(status, Status::Failure, "{args:?}");
+        assert_eq!(stderr, b"", "{args:?}");
+    }
 }
 
 #[test]
@@ -101,38 +103,40 @@ fn binary_prints_its_name_and_version_and_maps_the_status_to_the_exit_code() {
 }
 
 #[test]
-fn binary_prints_its_base_url_and_exits_with_success_on_sigterm() {
-    let seed_file = temporary_path("seed.json");
-    let ca_file = temporary_path("ca.pem");
-    std::fs::write(&seed_file, r#"{"tenants": [{"domains": ["alpha.test"]}]}"#)
-        .expect("the seed file is written");
-    let mut fakedoor = Command::new(env!("CARGO_BIN_EXE_fakedoor"))
-        .args(["--bind", "127.0.0.1:0", "--seed-file"])
-        .arg(&seed_file)
-        .arg("--ca-file")
-        .arg(&ca_file)
-        .stdout(Stdio::piped())
-        .spawn()
-        .expect("the binary starts");
-    let mut line = String::new();
-    BufReader::new(fakedoor.stdout.take().expect("standard output is piped"))
-        .read_line(&mut line)
-        .expect("the binary prints a line");
-    let port = line
-        .strip_prefix("https://localhost:")
-        .and_then(|rest| rest.trim_end().parse::<u16>().ok());
-    assert!(port.is_some_and(|port| port != 0), "{line}");
-    let ca = std::fs::read_to_string(&ca_file).expect("the CA file is written");
-    assert!(ca.starts_with("-----BEGIN CERTIFICATE-----"), "{ca}");
-    let killed = Command::new("kill")
-        .args(["-TERM", &fakedoor.id().to_string()])
-        .status()
-        .expect("kill runs");
-    assert!(killed.success());
-    let status = fakedoor.wait().expect("the binary exits");
-    assert_eq!(status.code(), Some(0));
-    for file in [seed_file, ca_file] {
-        std::fs::remove_file(file).expect("the file can be removed");
+fn binary_prints_its_base_url_and_exits_with_success_on_either_signal() {
+    for signal in ["-TERM", "-INT"] {
+        let seed_file = temporary_path("seed.json");
+        let ca_file = temporary_path("ca.pem");
+        std::fs::write(&seed_file, r#"{"tenants": [{"domains": ["alpha.test"]}]}"#)
+            .expect("the seed file is written");
+        let mut fakedoor = Command::new(env!("CARGO_BIN_EXE_fakedoor"))
+            .args(["--bind", "127.0.0.1:0", "--seed-file"])
+            .arg(&seed_file)
+            .arg("--ca-file")
+            .arg(&ca_file)
+            .stdout(Stdio::piped())
+            .spawn()
+            .expect("the binary starts");
+        let mut line = String::new();
+        BufReader::new(fakedoor.stdout.take().expect("standard output is piped"))
+            .read_line(&mut line)
+            .expect("the binary prints a line");
+        let port = line
+            .strip_prefix("https://localhost:")
+            .and_then(|rest| rest.trim_end().parse::<u16>().ok());
+        assert!(port.is_some_and(|port| port != 0), "{line}");
+        let ca = std::fs::read_to_string(&ca_file).expect("the CA file is written");
+        assert!(ca.starts_with("-----BEGIN CERTIFICATE-----"), "{ca}");
+        let killed = Command::new("kill")
+            .args([signal, &fakedoor.id().to_string()])
+            .status()
+            .expect("kill runs");
+        assert!(killed.success());
+        let status = fakedoor.wait().expect("the binary exits");
+        assert_eq!(status.code(), Some(0), "{signal}");
+        for file in [seed_file, ca_file] {
+            std::fs::remove_file(file).expect("the file can be removed");
+        }
     }
 }
 
@@ -159,20 +163,35 @@ fn start_that_fails_names_the_file_and_the_field() {
 }
 
 #[test]
-fn contradictory_certificate_options_are_a_usage_error() {
-    for args in [
-        &["--tls-cert-file", "a"][..],
-        &[
-            "--tls-cert-file",
-            "a",
-            "--tls-key-file",
-            "b",
-            "--ca-file",
-            "c",
-        ],
-        &["--base-url", "http://localhost"],
+fn contradictory_options_are_a_usage_error_that_names_the_reason() {
+    let both = ["--tls-cert-file", "a", "--tls-key-file", "b"];
+    let and_ca = [&both[..], &["--ca-file", "c"]].concat();
+    for (args, reason) in [
+        (&both[..2], "--tls-key-file <"),
+        (&both[2..], "--tls-cert-file <"),
+        (&and_ca, "cannot be used with '--ca-file <"),
+        (&["--base-url", "http://localhost"], "expected https://HOST"),
+        (&["--max-delay-seconds", "0"], "1..=4294967"),
     ] {
         let (status, _, stderr) = run_args(args);
         assert_eq!(status, Status::Usage, "{args:?}: {stderr}");
+        assert!(stderr.contains(reason), "{args:?}: {stderr}");
     }
+}
+
+#[test]
+fn supplied_certificate_and_key_reach_the_server_as_such() {
+    let key_file = temporary_path("server.key");
+    std::fs::write(&key_file, "no key").expect("the file is written");
+    let key = key_file.to_str().expect("the path is text");
+    let files = [
+        "--tls-cert-file",
+        "/missing/cert.pem",
+        "--tls-key-file",
+        key,
+    ];
+    let (status, _, stderr) = run_args(&[&["--bind", "127.0.0.1:0"], &files[..]].concat());
+    assert_eq!(status, Status::Failure);
+    assert!(stderr.contains("/missing/cert.pem"), "{stderr}");
+    std::fs::remove_file(&key_file).expect("the file can be removed");
 }
