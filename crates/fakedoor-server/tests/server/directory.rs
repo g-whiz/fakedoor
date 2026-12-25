@@ -1,14 +1,9 @@
 use hyper::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use crate::support::{API, Answer, CLIENT, REDIRECT, TENANT, TestServer, seed};
+use crate::support::{API, Answer, CLIENT, REDIRECT, TENANT, TestServer, object, seed};
 
 const GRAPH: &str = "00000003-0000-0000-c000-000000000000";
-
-/// The object ID that ends with `last`.
-fn object(last: u8) -> String {
-    format!("c0000000-0000-4000-8000-{last:012}")
-}
 
 async fn control(server: &TestServer, method: Method, path: &str, body: &Value) -> Answer {
     let path = format!("/tenants/{TENANT}{path}");
@@ -303,7 +298,7 @@ async fn invalid_permission_scope_or_grant_is_refused_with_the_name_of_its_field
     let scopes = |scopes: Value| json!({"api": {"oauth2PermissionScopes": scopes}});
     let client = json!({"api": {"preAuthorizedApplications": [
         {"appId": CLIENT, "delegatedPermissionIds": [object(1)]}]}});
-    let grant = |resource: u8, user: Value, scope: &str| {
+    let grant = |resource: u32, user: Value, scope: &str| {
         json!({"clientId": object(4), "resourceId": object(resource),
             "consentType": if user.is_null() { "AllPrincipals" } else { "Principal" },
             "principalId": user, "scope": scope})
@@ -391,7 +386,7 @@ async fn invalid_permission_scope_or_grant_is_refused_with_the_name_of_its_field
 #[tokio::test]
 async fn object_that_is_created_without_an_id_gets_a_free_one() {
     let server = TestServer::seeded(&numbered_seed()).await;
-    let tenant = async |last: u8, more: &dyn Fn(&mut Value)| {
+    let tenant = async |last: u32, more: &dyn Fn(&mut Value)| {
         let mut tenant = numbered_seed()["tenants"][0].take();
         tenant["id"] = json!(object(last));
         tenant["domains"] = json!([]);
@@ -472,6 +467,61 @@ async fn application_has_at_most_256_redirect_uris_on_all_platforms() {
             "spa": {"redirectUris": uris(count, "spa")}});
         let answer = control(&server, Method::PATCH, &path, &body).await;
         assert_eq!(answer.status, status, "{}", answer.text);
+    }
+}
+
+#[tokio::test]
+async fn user_who_came_back_after_a_deletion_does_not_expire() {
+    for is_purged in [false, true] {
+        let mut seed = numbered_seed();
+        seed["tenants"][0]["users"] =
+            json!([{"id": object(21), "userPrincipalName": "ada@alpha.test"}]);
+        seed["tenants"][0]["groups"] = json!([{"id": object(31), "displayName": "Team"}]);
+        let server = TestServer::seeded(&seed).await;
+        let user = format!("/users/{}", object(21));
+        let deleted = format!("/directory/deletedItems/{}", object(21));
+        let mut steps = vec![(Method::DELETE, user.clone(), Value::Null)];
+        if is_purged {
+            let again = json!({"id": object(21), "userPrincipalName": "ada@alpha.test"});
+            steps.push((Method::DELETE, deleted, Value::Null));
+            steps.push((Method::POST, "/users".to_owned(), again));
+        } else {
+            steps.push((Method::POST, format!("{deleted}/restore"), json!({})));
+        }
+        let members = format!("/groups/{}/members", object(31));
+        steps.push((Method::POST, members.clone(), json!({"id": object(21)})));
+        let days = json!({"seconds": 31 * 24 * 60 * 60});
+        steps.push((Method::POST, "/clock/advance".to_owned(), days));
+        for (method, path, body) in steps {
+            let answer = control(&server, method, &path, &body).await;
+            assert!(answer.status.is_success(), "{path}: {}", answer.text);
+        }
+        assert_eq!(read(&server, &user).await["id"], object(21));
+        assert_eq!(read(&server, &members).await["value"][0]["id"], object(21));
+    }
+}
+
+#[tokio::test]
+async fn users_who_expire_together_are_no_longer_the_managers_of_anyone() {
+    let mut seed = numbered_seed();
+    seed["tenants"][0]["users"] = json!([
+        {"id": object(21), "userPrincipalName": "boss1@alpha.test"},
+        {"id": object(22), "userPrincipalName": "boss2@alpha.test"},
+        {"id": object(23), "userPrincipalName": "one@alpha.test", "manager": object(21)},
+        {"id": object(24), "userPrincipalName": "two@alpha.test", "manager": object(22)},
+    ]);
+    seed["tenants"][0]["groups"] = json!([]);
+    let server = TestServer::seeded(&seed).await;
+    for boss in [21, 22] {
+        let boss = format!("/users/{}", object(boss));
+        control(&server, Method::DELETE, &boss, &Value::Null).await;
+    }
+    let days = json!({"seconds": 31 * 24 * 60 * 60});
+    let advanced = control(&server, Method::POST, "/clock/advance", &days).await;
+    assert!(advanced.status.is_success(), "{}", advanced.text);
+    for user in [23, 24] {
+        let user = read(&server, &format!("/users/{}", object(user))).await;
+        assert_eq!(user["manager"], Value::Null, "{user}");
     }
 }
 

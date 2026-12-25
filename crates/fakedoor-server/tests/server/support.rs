@@ -318,3 +318,8 @@ impl TestServer {
         self.log.text()
     }
 }
+
+/// The object ID that ends with `last`.
+pub(crate) fn object(last: u32) -> String {
+    format!("c0000000-0000-4000-8000-{last:012}")
+}

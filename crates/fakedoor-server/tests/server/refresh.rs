@@ -342,6 +342,25 @@ async fn refresh_token_works_only_while_its_user_can_sign_in() {
 }
 
 #[tokio::test]
+async fn refresh_token_ends_when_the_clock_deletes_the_user_permanently() {
+    let server = TestServer::seeded(&seed_with_public_client()).await;
+    let token = signed_in(&server).await;
+    let user = format!("/users/{ADA}");
+    server
+        .client
+        .change(Method::DELETE, &user, &json!({}))
+        .await;
+    advance(&server, 31 * DAY).await;
+    let successor = json!({"id": ADA, "userPrincipalName": "ada@alpha.test"});
+    server
+        .client
+        .change(Method::POST, "/users", &successor)
+        .await;
+    let refused = refresh(&server, &token, &[]).await;
+    assert_refused(&refused, "invalid_grant", 70000);
+}
+
+#[tokio::test]
 async fn refresh_needs_the_assignment_that_the_client_requires_and_a_code_does_not() {
     let principal = "80000000-0000-4000-8000-000000000001";
     let mut seed = seed_with_public_client();

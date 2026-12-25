@@ -29,6 +29,10 @@ pub enum ControlErrorCode {
     MethodNotAllowed,
     /// The change contradicts an object that exists.
     Conflict,
+    /// Another run of the provisioning job has not ended.
+    RunInProgress,
+    /// Entra ID cannot provision this object on demand.
+    NotSupportedOnDemand,
     /// The change would exceed a limit of the emulator.
     LimitExceeded,
 }
@@ -42,6 +46,8 @@ impl ControlErrorCode {
             Self::NotFound => "notFound",
             Self::MethodNotAllowed => "methodNotAllowed",
             Self::Conflict => "conflict",
+            Self::RunInProgress => "runInProgress",
+            Self::NotSupportedOnDemand => "notSupportedOnDemand",
             Self::LimitExceeded => "limitExceeded",
         }
     }
@@ -159,6 +165,10 @@ impl ControlBody {
     pub fn into_string(self) -> String {
         self.0
     }
+
+    pub(crate) const fn byte_count(&self) -> usize {
+        self.0.len()
+    }
 }
 
 impl fmt::Debug for ControlBody {
@@ -261,16 +271,25 @@ pub(crate) fn parse<T: DeserializeOwned>(json: &[u8]) -> Result<T, ControlError>
     Ok(value)
 }
 
+/// Reads a body that can be empty, which counts as an object without fields.
+pub(crate) fn parse_optional<T: DeserializeOwned + Default>(
+    json: &[u8],
+) -> Result<T, ControlError> {
+    if json.is_empty() {
+        Ok(T::default())
+    } else {
+        parse(json)
+    }
+}
+
 /// Reads the body of an operation that needs none: empty, or an object without
 /// fields.
 pub(crate) fn parse_nothing(json: &[u8]) -> Result<(), ControlError> {
-    #[derive(Deserialize)]
+    #[derive(Default, Deserialize)]
     #[serde(deny_unknown_fields)]
     struct Nothing {}
 
-    if !json.is_empty() {
-        let _nothing: Nothing = parse(json)?;
-    }
+    let _nothing: Nothing = parse_optional(json)?;
     Ok(())
 }
 

@@ -1,5 +1,6 @@
 //! The refresh tokens of a tenant.
 
+use std::collections::BTreeSet;
 use std::num::NonZeroUsize;
 use std::sync::Arc;
 
@@ -53,8 +54,9 @@ impl RefreshTokens {
         self.0.get(text)
     }
 
-    pub(crate) fn forget_user(&mut self, user: ObjectId) {
-        self.0.retain(|token| token.grant.sign_in.user != user);
+    pub(crate) fn forget_users(&mut self, users: &BTreeSet<ObjectId>) {
+        self.0
+            .retain(|token| !users.contains(&token.grant.sign_in.user));
     }
 
     pub(crate) fn forget_client(&mut self, client: ClientId) {

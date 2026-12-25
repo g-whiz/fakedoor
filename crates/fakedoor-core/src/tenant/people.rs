@@ -1,5 +1,6 @@
 //! The users and groups of a tenant.
 
+use std::collections::BTreeSet;
 use std::iter;
 
 use base64::Engine;
@@ -124,6 +125,7 @@ impl Tenant {
     }
 
     fn store_user(&mut self, user: User) -> &User {
+        self.history.record_change(user.id);
         self.user_names
             .insert(name_key(&user.principal_name), user.id);
         self.users.entry(user.id).insert_entry(user).into_mut()
@@ -161,7 +163,7 @@ impl Tenant {
             .get_mut(&id)
             .ok_or_else(|| ControlError::not_found("user"))?;
         user.revocations.add(now);
-        self.sign_ins.forget_user(id);
+        self.sign_ins.forget_users(&BTreeSet::from([id]));
         Ok(())
     }
 
@@ -174,6 +176,7 @@ impl Tenant {
             .ok_or_else(|| ControlError::not_found("user"))?;
         self.user_names.remove(&name_key(&user.principal_name));
         self.deleted_users.insert(id, user);
+        self.history.record_deletion(id, self.offset_seconds);
         Ok(())
     }
 
@@ -189,35 +192,47 @@ impl Tenant {
             .deleted_users
             .remove(&id)
             .ok_or_else(|| ControlError::not_found("deleted user"))?;
+        self.history.record_restore(id);
         Ok(self.store_user(user))
     }
 
     /// Removes a deleted user with everything that refers to the user.
     pub(crate) fn purge_user(&mut self, id: ObjectId) -> Result<(), ControlError> {
-        self.deleted_users
-            .remove(&id)
-            .ok_or_else(|| ControlError::not_found("deleted user"))?;
-        self.object_ids.remove(&id);
-        self.remove_references(id);
-        self.leave_groups(id);
-        self.sign_ins.forget_user(id);
-        self.codes.forget_user(id);
-        self.refresh_tokens.forget_user(id);
+        if !self.deleted_users.contains_key(&id) {
+            return Err(ControlError::not_found("deleted user"));
+        }
+        self.purge_users(&BTreeSet::from([id]));
+        Ok(())
+    }
+
+    /// Removes the deleted users among `ids`, as [`Self::purge_user`] does.
+    pub(super) fn purge_users(&mut self, ids: &BTreeSet<ObjectId>) {
+        for id in ids {
+            self.deleted_users.remove(id);
+            self.object_ids.remove(id);
+            self.history.forget(*id);
+            self.leave_groups(*id);
+        }
+        self.remove_references(ids);
+        self.sign_ins.forget_users(ids);
+        self.codes.forget_users(ids);
+        self.refresh_tokens.forget_users(ids);
+        let is_purged = |id: Option<ObjectId>| id.is_some_and(|id| ids.contains(&id));
         for user in self
             .users
             .values_mut()
             .chain(self.deleted_users.values_mut())
         {
-            if user.manager == Some(id) {
+            if is_purged(user.manager) {
                 user.manager = None;
+                self.history.record_change(user.id);
             }
         }
         for application in self.applications.values_mut() {
-            if application.auto_approve_user == Some(id) {
+            if is_purged(application.auto_approve_user) {
                 application.auto_approve_user = None;
             }
         }
-        Ok(())
     }
 
     /// Finds the user that `autoApproveUser` names by the object ID or the user
@@ -291,6 +306,7 @@ impl Tenant {
         let id = self.object_id(spec.id);
         let group = Group::from_spec(id, spec)?;
         self.reserve_object_id(id)?;
+        self.history.record_change(id);
         self.groups.insert(id, group);
         Ok(id)
     }
@@ -313,6 +329,7 @@ impl Tenant {
             .get_mut(&id)
             .ok_or_else(|| ControlError::not_found("group"))?;
         group.update(spec)?;
+        self.history.record_change(id);
         Ok(group)
     }
 
@@ -323,6 +340,7 @@ impl Tenant {
             .remove(&id)
             .ok_or_else(|| ControlError::not_found("group"))?;
         self.object_ids.remove(&id);
+        self.history.forget(id);
         self.membership_count = self.membership_count.saturating_sub(group.members.len());
         for member in group.members {
             if let Some(groups) = self.groups_of.get_mut(&member) {
@@ -330,7 +348,7 @@ impl Tenant {
             }
         }
         self.leave_groups(id);
-        self.remove_references(id);
+        self.remove_references(&BTreeSet::from([id]));
         Ok(())
     }
 

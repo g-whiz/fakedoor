@@ -42,6 +42,7 @@ mod on_behalf_of;
 mod operation;
 mod page;
 mod permission;
+mod provisioning;
 mod redirect_uri;
 mod refresh_grant;
 mod refresh_tokens;
@@ -60,7 +61,7 @@ mod userinfo;
 pub use base_url::{BaseUrl, InvalidBaseUrl};
 pub use client_auth::BasicCredentials;
 pub use control::{ControlBody, ControlError, ControlErrorCode, error_json};
-pub use emulator::{Collection, Emulator, Limits};
+pub use emulator::{Collection, Emulator, Limits, RunMode};
 pub use entropy::Entropy;
 pub use fault::AppliedFault;
 pub use form::{Form, FormBody};
@@ -68,6 +69,9 @@ pub use id::Guid;
 pub use operation::Operation;
 pub use page::{
     Account, Action, ConsentPage, ErrorPage, FormPost, LoginPage, Permission, SignedOutPage,
+};
+pub use provisioning::{
+    NoRequestOutstanding, PlannedRequest, ProvisioningRun, Step, TargetOutcome, TransportFailure,
 };
 pub use reply::{Body, Reply, Request};
 pub use session::{Browser, SessionToken};

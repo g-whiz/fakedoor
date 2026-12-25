@@ -1,5 +1,6 @@
 //! The authorization codes of a tenant.
 
+use std::collections::BTreeSet;
 use std::num::NonZeroUsize;
 
 use crate::capped::Capped;
@@ -83,9 +84,9 @@ impl Codes {
         }
     }
 
-    pub(crate) fn forget_user(&mut self, user: ObjectId) {
+    pub(crate) fn forget_users(&mut self, users: &BTreeSet<ObjectId>) {
         self.0
-            .retain(|code| code.authorization.grant.sign_in.user != user);
+            .retain(|code| !users.contains(&code.authorization.grant.sign_in.user));
     }
 
     pub(crate) fn forget_client(&mut self, client: ClientId) {

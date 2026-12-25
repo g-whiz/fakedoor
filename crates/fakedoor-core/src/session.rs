@@ -1,6 +1,7 @@
 //! Sign-ins that a browser keeps in a cookie, and what a client is allowed to
 //! get for them.
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::net::IpAddr;
 use std::num::NonZeroUsize;
@@ -235,9 +236,10 @@ impl SignIns {
         }
     }
 
-    /// Ends every session of `user`.
-    pub(crate) fn forget_user(&mut self, user: ObjectId) {
-        self.0.retain(|session| session.sign_in.user != user);
+    /// Ends every session of `users`.
+    pub(crate) fn forget_users(&mut self, users: &BTreeSet<ObjectId>) {
+        self.0
+            .retain(|session| !users.contains(&session.sign_in.user));
     }
 }
 
@@ -266,6 +268,8 @@ impl UserGrant {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::BTreeSet;
+
     use std::num::NonZeroUsize;
 
     use super::{Browser, Revocations, SessionToken, SignIn, SignIns, USUAL_ACR};
@@ -323,7 +327,7 @@ mod tests {
         let replacement = start(&mut sign_ins, &first, 1);
         assert!(!is_known(&sign_ins, &first) && is_known(&sign_ins, &third));
 
-        sign_ins.forget_user(ObjectId(Guid::from_u128(2)));
+        sign_ins.forget_users(&BTreeSet::from([ObjectId(Guid::from_u128(2))]));
         assert!(!is_known(&sign_ins, &third));
         start(&mut sign_ins, &none, 3);
         assert!(is_known(&sign_ins, &replacement));

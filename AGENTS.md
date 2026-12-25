@@ -31,7 +31,7 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "S
 
 ## Project Status
 
-As of 2026-12-25, the owner has approved the design, and milestones M1, M2, and M3 in `docs/design/roadmap.md` are built.
+As of 2026-12-25, the owner has approved the design, and milestones M1 to M4 in `docs/design/roadmap.md` are built.
 
 | Area | What exists |
 | --- | --- |
@@ -42,6 +42,7 @@ As of 2026-12-25, the owner has approved the design, and milestones M1, M2, and 
 | Logout | The end of the browser session, with a redirect to a registered address, or a page. Refresh tokens stay valid. |
 | UserInfo | The name and the email address of the user of an access token for Microsoft Graph |
 | Control API | Health, tenants, users with session revocation, groups, applications, service principals, app role assignments, permission grants, agent identities, the clock, the rotation of the signing keys, token minting, faults, and the request log |
+| Provisioning | Jobs, test connections, cycles, and on-demand runs that send users and groups to a SCIM service, in both dialects, with `--outbound-ca-file` for its CA |
 | Contract tests | MSAL Python and MSAL Go against the built binary and against the container image, with app-only tokens, with sign-ins on the login page and through auto-approve, with silent refreshes until a revocation, with rotations of the signing keys, with minted tokens, one of them at UserInfo, and with a chain of On-Behalf-Of exchanges, in mode A and mode B, without access to a public network |
 | Container image | A static binary without a shell, with a health check, licence texts, and a compose example for each mode. CI builds and tests it on x86-64 and on ARM64. No image is published. |
 | Observations of a tenant | Commands that set up a test tenant, compare it with the emulator, write a report without private values, and remove what they created |
@@ -73,6 +74,7 @@ The server depends on the core, and the core depends on neither of the others.
 | `crates/fakedoor-<name>/` | One crate each |
 | `crates/fakedoor-core/public-test-keys/` | The four public signing keys with their certificates, in DER |
 | `contract/python/`, `contract/go/` | Contract tests with MSAL Python and with MSAL Go, each with its lock file |
+| `contract/recordings/scim/` | Recorded SCIM requests of Entra ID from another project, with their origin and licence |
 | `contract/python/observations/` | The commands that compare a real test tenant with the emulator |
 | `contract/python/error_catalogue.py` | The reader of the error catalogue, for the observations and for `scripts/check-error-catalogue` |
 | `Dockerfile`, `.dockerignore` | The container image |
@@ -88,7 +90,7 @@ The server depends on the core, and the core depends on neither of the others.
 | `clippy.toml`, `deny.toml`, `taplo.toml`, `typos.toml`, `.config/nextest.toml` | Tool configuration |
 | `LICENSE` | The GNU Affero General Public License, version 3 |
 
-The path `contract/recordings/` is planned and does not exist yet. It will hold recorded traffic with its origin and licence, and the reports of `just tenant`. `contract/private/` holds the credentials and the raw answers of a test tenant. Git ignores it, and an agent MUST NOT read it or copy from it, because it holds real tokens.
+The path `contract/recordings/` will also hold the reports of `just tenant`, which do not exist yet. `contract/private/` holds the credentials and the raw answers of a test tenant. Git ignores it, and an agent MUST NOT read it or copy from it, because it holds real tokens.
 
 ## Workflow
 

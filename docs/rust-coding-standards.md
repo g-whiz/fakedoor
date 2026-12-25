@@ -168,8 +168,8 @@ Stored state includes tenants, authorization codes, and the request log.
 | DEP-2 | Dependencies are few and declared once in the workspace. |
 | DEP-3 | The crates build on stable Rust from the `rust-version` in `Cargo.toml`. |
 | DEP-4 | `rust-toolchain.toml` pins the exact toolchain, which changes only in a commit of its own. |
-| DEP-5 | Every dependency of a crate has a permissive licence on the allow list in `deny.toml`, confirmed in its licence file. The packages of the contract tests are never distributed, and each needs a licence that is compatible with AGPL-3.0-or-later. AGPL-3.0-or-later applies only to the crates of this workspace. |
-| DEP-6 | A licence joins the allow list only after a check that it is compatible with AGPL-3.0-or-later. The commit message states the result. |
+| DEP-5 | Every dependency of a crate has a permissive licence, on the allow list in `deny.toml` or in an exception there for that crate, confirmed in its licence file. The packages of the contract tests are never distributed, and each needs a licence that is compatible with AGPL-3.0-or-later. AGPL-3.0-or-later applies only to the crates of this workspace. |
+| DEP-6 | A licence joins the allow list or an exception only after a check that it is compatible with AGPL-3.0-or-later. The commit message states the result. |
 | DEP-7 | Two versions of one crate in the build are recorded in `deny.toml`, with a reason for each duplicate. |
 | DEP-8 | Reused source files keep their licence notice, and the commit names the source and its revision. |
 

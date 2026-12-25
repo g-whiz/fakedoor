@@ -20,6 +20,7 @@ mod control;
 mod error;
 mod health;
 mod listener;
+mod outbound;
 mod page;
 mod process_log;
 mod protocol;

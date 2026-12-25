@@ -4,7 +4,7 @@ use std::fmt;
 use std::net::{Ipv4Addr, Ipv6Addr};
 use std::str::FromStr;
 
-const HTTPS_PORT: u16 = 443;
+pub(crate) const HTTPS_PORT: u16 = 443;
 
 /// The public address of an emulator, such as `https://localhost:8443`.
 ///
@@ -47,16 +47,7 @@ impl BaseUrl {
 
     /// The host, with the port unless it is 443.
     pub(crate) fn authority(&self) -> String {
-        let host = if self.host.contains(':') {
-            format!("[{}]", self.host)
-        } else {
-            self.host.clone()
-        };
-        if self.port == HTTPS_PORT {
-            host
-        } else {
-            format!("{host}:{}", self.port)
-        }
+        join_authority(&self.host, self.port, HTTPS_PORT)
     }
 }
 
@@ -90,10 +81,31 @@ impl fmt::Display for InvalidBaseUrl {
 
 impl std::error::Error for InvalidBaseUrl {}
 
+/// Joins a host without brackets and a port, which is left out if it is
+/// `default_port`.
+pub(crate) fn join_authority(host: &str, port: u16, default_port: u16) -> String {
+    let host = if host.contains(':') {
+        format!("[{host}]")
+    } else {
+        host.to_owned()
+    };
+    if port == default_port {
+        host
+    } else {
+        format!("{host}:{port}")
+    }
+}
+
 /// Splits an `https` URL into its origin and the rest, which is empty or
 /// starts with `/`, `?`, or `#`.
 pub(crate) fn split_https(url: &str) -> Option<(BaseUrl, &str)> {
-    let rest = url.strip_prefix("https://")?;
+    let (host, port, tail) = split_authority(url.strip_prefix("https://")?, HTTPS_PORT)?;
+    Some((BaseUrl { host, port }, tail))
+}
+
+/// Splits what follows `://` in a URL into the host in lowercase without
+/// brackets, the port, and the rest.
+pub(crate) fn split_authority(rest: &str, default_port: u16) -> Option<(String, u16, &str)> {
     let end = rest.find(['/', '?', '#']).unwrap_or(rest.len());
     let (authority, tail) = rest.split_at_checked(end)?;
     let (host, port) = if let Some(bracketed) = authority.strip_prefix('[') {
@@ -107,10 +119,10 @@ pub(crate) fn split_https(url: &str) -> Option<(BaseUrl, &str)> {
         Some(digits) if digits.bytes().all(|byte| byte.is_ascii_digit()) => {
             digits.parse().ok().filter(|port| *port != 0)?
         }
-        None if port.is_empty() => HTTPS_PORT,
+        None if port.is_empty() => default_port,
         Some(_) | None => return None,
     };
-    Some((BaseUrl { host, port }, tail))
+    Some((host, port, tail))
 }
 
 fn parse_name_or_ipv4(host: &str) -> Option<String> {

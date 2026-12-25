@@ -2,6 +2,7 @@
 //! the control API.
 
 mod objects;
+mod provisioning;
 mod signing;
 
 use std::collections::{BTreeMap, HashMap};
@@ -25,6 +26,7 @@ use crate::tenant::{
 use crate::time::UnixTime;
 
 pub use self::objects::Collection;
+pub use self::provisioning::RunMode;
 
 /// The limits on what an [`Emulator`] stores and on the delays of faults.
 ///
@@ -591,6 +593,8 @@ impl Emulator {
 
     /// Moves the emulated clock of a tenant forward by the `seconds` in
     /// `json`.
+    ///
+    /// A user whose deletion is then 30 days old is deleted permanently.
     ///
     /// # Errors
     ///

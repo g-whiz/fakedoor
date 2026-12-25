@@ -98,7 +98,7 @@ impl Form {
             match &decoded.0 {
                 Some(name) if loggable => form.loggable_names.push(LoggableName {
                     name: name.clone(),
-                    has_value: value.iter().any(|byte| *byte != b'='),
+                    has_value: has_value(value),
                 }),
                 Some(_) | None => form.invalid_names = form.invalid_names.saturating_add(1),
             }
@@ -177,12 +177,18 @@ impl fmt::Debug for Form {
     }
 }
 
+/// Whether the text after the first equals sign is a value. A secret in base64
+/// that a client sends as a name can end with more equals signs.
+pub(crate) fn has_value(text: &[u8]) -> bool {
+    text.iter().any(|byte| *byte != b'=')
+}
+
 /// The parts of a list such as `scope`, between which only a space stands.
 pub(crate) fn words(text: &str) -> impl Iterator<Item = &str> {
     text.split(' ').filter(|word| !word.is_empty())
 }
 
-fn is_loggable_parameter_name(name: &str) -> bool {
+pub(crate) fn is_loggable_parameter_name(name: &str) -> bool {
     (1..=LONGEST_LOGGED_NAME).contains(&name.len())
         && name
             .bytes()

@@ -343,7 +343,7 @@ impl Emulator {
     }
 }
 
-fn client_id(text: &str) -> Result<ClientId, ControlError> {
+pub(super) fn client_id(text: &str) -> Result<ClientId, ControlError> {
     Guid::parse(text)
         .map(ClientId)
         .ok_or_else(|| ControlError::not_found("object"))

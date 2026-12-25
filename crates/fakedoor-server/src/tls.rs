@@ -139,7 +139,7 @@ fn params(
     Ok(params)
 }
 
-fn read_chain(path: &Path) -> Result<Vec<CertificateDer<'static>>, StartError> {
+pub(crate) fn read_chain(path: &Path) -> Result<Vec<CertificateDer<'static>>, StartError> {
     let chain = CertificateDer::pem_file_iter(path)
         .and_then(Iterator::collect::<Result<Vec<_>, _>>)
         .map_err(|error| StartError::certificate(path, describe(&error)))?;

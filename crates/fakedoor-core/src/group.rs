@@ -7,6 +7,7 @@ use serde::{Deserialize, Serialize};
 use crate::control::{ControlError, Property};
 use crate::id::{Guid, ObjectId};
 use crate::model::refuse_change;
+use crate::provisioning::Attribute;
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase", default)]
@@ -81,6 +82,31 @@ impl Group {
             ));
         }
         self.apply(spec)
+    }
+
+    /// The value of an attribute that provisioning can send, or `None` for one
+    /// that only users have.
+    pub(crate) fn attribute(&self, attribute: Attribute) -> Option<String> {
+        match attribute {
+            Attribute::ObjectId => Some(self.id.0.to_string()),
+            Attribute::DisplayName => Some(self.display_name.clone()),
+            Attribute::BusinessPhones
+            | Attribute::City
+            | Attribute::Country
+            | Attribute::Department
+            | Attribute::EmployeeId
+            | Attribute::GivenName
+            | Attribute::JobTitle
+            | Attribute::Mail
+            | Attribute::MailNickname
+            | Attribute::MobilePhone
+            | Attribute::PostalCode
+            | Attribute::PreferredLanguage
+            | Attribute::State
+            | Attribute::StreetAddress
+            | Attribute::Surname
+            | Attribute::UserPrincipalName => None,
+        }
     }
 
     fn apply(&mut self, spec: GroupSpec) -> Result<(), ControlError> {

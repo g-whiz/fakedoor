@@ -17,3 +17,6 @@ license = "ISC AND (Apache-2.0 OR ISC) AND Apache-2.0 AND MIT AND BSD-3-Clause A
 [[aws-lc-sys.clarify.files]]
 path = "LICENSE"
 checksum = "728536b4160e051f86d7c9c388f704866b3d512cd7df97ac3516c65279523c4e"
+
+[webpki-roots]
+accepted = ["CDLA-Permissive-2.0"]

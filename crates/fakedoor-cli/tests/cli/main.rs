@@ -276,6 +276,21 @@ fn contradictory_options_are_a_usage_error_that_names_the_reason() {
 }
 
 #[test]
+fn outbound_ca_file_without_a_certificate_stops_the_start() {
+    let ca_file = temporary_path("empty-ca.pem");
+    let path = ca_file.to_str().expect("the path is text");
+    std::fs::write(&ca_file, "no certificate").expect("the CA file is written");
+    let args = ["--bind", "127.0.0.1:0", "--outbound-ca-file", path];
+    let (status, stdout, stderr) = run_args(&args);
+    assert_eq!((status, stdout.as_str()), (Status::Failure, ""));
+    assert!(
+        stderr.contains(path) && stderr.contains("holds no PEM certificate"),
+        "{stderr}"
+    );
+    std::fs::remove_file(&ca_file).expect("the file can be removed");
+}
+
+#[test]
 fn supplied_certificate_and_key_reach_the_server_as_such() {
     let key_file = temporary_path("server.key");
     std::fs::write(&key_file, "no key").expect("the file is written");

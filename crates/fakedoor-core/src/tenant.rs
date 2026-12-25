@@ -2,8 +2,10 @@
 
 mod agents;
 mod consent;
+mod history;
 pub(crate) mod memberships;
 mod people;
+mod provisioning;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
@@ -32,11 +34,15 @@ use crate::model::{
 use crate::permission::{
     MICROSOFT_GRAPH, Parties, PermissionGrant, PermissionGrantSpec, PermissionGrantView,
 };
+use crate::provisioning::Job;
 use crate::refresh_tokens::RefreshTokens;
 use crate::reply::Request;
 use crate::session::SignIns;
 use crate::time::UnixTime;
 use crate::user::{User, UserSpec, UserView};
+
+use self::history::History;
+pub(crate) use self::provisioning::{OnDemandSpec, RunRequest};
 
 /// The index of domains is shared by all tenants, so one tenant can hold only
 /// a part of it.
@@ -211,6 +217,9 @@ pub(crate) struct Tenant {
     /// The secret from which every pairwise subject derives.
     subject_secret: String,
     pub(crate) log: RequestLog,
+    history: History,
+    /// The provisioning job of each application that has one.
+    jobs: BTreeMap<ClientId, Job>,
 }
 
 impl Tenant {
@@ -263,6 +272,8 @@ impl Tenant {
             refresh_tokens: RefreshTokens::new(limits.sign_ins_per_tenant()),
             subject_secret,
             log: RequestLog::new(limits.log_entries_per_tenant()),
+            history: History::default(),
+            jobs: BTreeMap::new(),
         };
         let names_graph = |Object(spec): &Object<ServicePrincipalSpec>| {
             spec.app_id.map(ClientId) == Some(MICROSOFT_GRAPH)
@@ -340,6 +351,10 @@ impl Tenant {
                 ControlError::invalid("seconds", "the clock cannot pass the year 9999")
             })?;
         self.offset_seconds = offset;
+        let expired = self.history.expired(offset);
+        if !expired.is_empty() {
+            self.purge_users(&expired);
+        }
         Ok(())
     }
 
@@ -743,6 +758,7 @@ impl Tenant {
             .remove(&app_id)
             .ok_or_else(|| ControlError::not_found("application"))?;
         self.object_ids.remove(&application.id);
+        self.jobs.remove(&app_id);
         self.unindex_identifier_uris(&application);
         self.remove_service_principal(app_id);
         self.remove_agents_of(app_id);
@@ -826,16 +842,17 @@ impl Tenant {
         };
         self.object_ids.remove(&principal.id);
         self.principal_ids.remove(&principal.id);
-        self.remove_references(principal.id);
+        self.remove_references(&BTreeSet::from([principal.id]));
     }
 
     /// Removes the role assignments and the permission grants of or to the
-    /// object `id`.
-    fn remove_references(&mut self, id: ObjectId) {
+    /// objects `ids`.
+    fn remove_references(&mut self, ids: &BTreeSet<ObjectId>) {
         let object_ids = &mut self.object_ids;
         let assigned = &mut self.assigned;
         self.assignments.retain(|own_id, assignment| {
-            let keep = ![assignment.principal_id, assignment.resource_id].contains(&id);
+            let keep =
+                !ids.contains(&assignment.principal_id) && !ids.contains(&assignment.resource_id);
             if !keep {
                 object_ids.remove(own_id);
                 assigned.remove(&assignment.key());
@@ -849,7 +866,9 @@ impl Tenant {
                 resource,
                 user,
             } = grant.parties;
-            let keep = client != id && resource != id && user != Some(id);
+            let keep = !ids.contains(&client)
+                && !ids.contains(&resource)
+                && user.is_none_or(|user| !ids.contains(&user));
             if !keep {
                 object_ids.remove(own_id);
                 granted.remove(&grant.parties);

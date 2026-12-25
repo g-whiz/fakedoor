@@ -12,6 +12,7 @@ allow = ["Apache-2.0", "BSD-3-Clause", "ISC", "MIT", "Unicode-3.0"]
 confidence-threshold = 0.8
 include-dev = true
 unused-allowed-license = "deny"
+exceptions = [{ crate = "webpki-roots", allow = ["CDLA-Permissive-2.0"] }]
 
 # The crates of this workspace are AGPL-3.0-or-later and unpublished. A dependency under that licence has to fail.
 [licenses.private]

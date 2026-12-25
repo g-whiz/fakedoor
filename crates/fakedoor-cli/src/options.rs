@@ -52,6 +52,10 @@ pub(crate) struct Options {
     #[arg(long, value_name = "FILE", requires = "tls_cert_file")]
     tls_key_file: Option<PathBuf>,
 
+    /// PEM file with CAs that provisioning trusts besides the public roots
+    #[arg(long, value_name = "FILE")]
+    outbound_ca_file: Option<PathBuf>,
+
     /// Largest request body of the emulated endpoints
     #[arg(long, value_name = "BYTES", default_value_t = Config::DEFAULT_PROTOCOL_BODY_BYTES)]
     max_body_bytes: usize,
@@ -130,6 +134,9 @@ impl Options {
             .with_connections(self.max_connections);
         if let Some(base_url) = self.base_url {
             config = config.with_base_url(base_url);
+        }
+        if let Some(path) = self.outbound_ca_file {
+            config = config.with_outbound_ca_file(path);
         }
         if let Some(path) = self.seed_file {
             let seed = read_up_to(&path, self.max_control_body_bytes)

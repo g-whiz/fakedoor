@@ -48,6 +48,7 @@ pub struct Config {
     pub(crate) base_url: Option<BaseUrl>,
     pub(crate) certificates: Certificates,
     pub(crate) seed: Option<Vec<u8>>,
+    pub(crate) outbound_ca_file: Option<PathBuf>,
     pub(crate) limits: Limits,
     pub(crate) protocol_body_bytes: usize,
     pub(crate) control_body_bytes: usize,
@@ -63,6 +64,7 @@ impl Default for Config {
             base_url: None,
             certificates: Certificates::Generated { ca_file: None },
             seed: None,
+            outbound_ca_file: None,
             limits: Limits::default(),
             protocol_body_bytes: Self::DEFAULT_PROTOCOL_BODY_BYTES,
             control_body_bytes: Self::DEFAULT_CONTROL_BODY_BYTES,
@@ -109,6 +111,14 @@ impl Config {
     #[must_use]
     pub fn with_seed(mut self, json: Vec<u8>) -> Self {
         self.seed = Some(json);
+        self
+    }
+
+    /// Sets a PEM file of certificate authorities that provisioning trusts
+    /// besides the public roots in the binary.
+    #[must_use]
+    pub fn with_outbound_ca_file(mut self, path: PathBuf) -> Self {
+        self.outbound_ca_file = Some(path);
         self
     }
 
@@ -173,6 +183,7 @@ impl fmt::Debug for Config {
             .field("address", &self.address)
             .field("base_url", &self.base_url)
             .field("certificates", &self.certificates)
+            .field("outbound_ca_file", &self.outbound_ca_file)
             .field("limits", &self.limits)
             .field("protocol_body_bytes", &self.protocol_body_bytes)
             .field("control_body_bytes", &self.control_body_bytes)

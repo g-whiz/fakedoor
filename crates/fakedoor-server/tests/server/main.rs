@@ -28,9 +28,23 @@ mod mint;
 #[cfg(test)]
 mod on_behalf_of;
 #[cfg(test)]
+mod provisioning_failures;
+#[cfg(test)]
+mod provisioning_groups;
+#[cfg(test)]
+mod provisioning_job;
+#[cfg(test)]
+mod provisioning_replay;
+#[cfg(test)]
+mod provisioning_state;
+#[cfg(test)]
+mod provisioning_users;
+#[cfg(test)]
 mod refresh;
 #[cfg(test)]
 mod request_log;
+#[cfg(test)]
+mod scim_target;
 #[cfg(test)]
 mod signing_keys;
 #[cfg(test)]

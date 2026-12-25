@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 use crate::control::{ControlError, Property};
 use crate::id::{Guid, ObjectId};
 use crate::model::refuse_change;
+use crate::provisioning::Attribute;
 use crate::session::Revocations;
 
 /// How a user signs in unless the configuration says otherwise.
@@ -213,12 +214,42 @@ impl User {
         BASE64_URL_SAFE_NO_PAD.encode(self.id.0.to_string())
     }
 
-    pub(crate) fn view(&self) -> UserView<'_> {
+    fn mail_nickname(&self) -> &str {
         let local_part = self.principal_name.split('@').next().unwrap_or_default();
+        self.mail_nickname.as_deref().unwrap_or(local_part)
+    }
+
+    /// The value of an attribute that provisioning can send, of which a list
+    /// gives its first entry.
+    pub(crate) fn attribute(&self, attribute: Attribute) -> Option<String> {
+        let profile = &self.profile;
+        match attribute {
+            Attribute::ObjectId => Some(self.id.0.to_string()),
+            Attribute::UserPrincipalName => Some(self.principal_name.clone()),
+            Attribute::MailNickname => Some(self.mail_nickname().to_owned()),
+            Attribute::BusinessPhones => self.business_phones.first().cloned(),
+            Attribute::City => profile.city.clone(),
+            Attribute::Country => profile.country.clone(),
+            Attribute::Department => profile.department.clone(),
+            Attribute::DisplayName => profile.display_name.clone(),
+            Attribute::EmployeeId => profile.employee_id.clone(),
+            Attribute::GivenName => profile.given_name.clone(),
+            Attribute::JobTitle => profile.job_title.clone(),
+            Attribute::Mail => profile.mail.clone(),
+            Attribute::MobilePhone => profile.mobile_phone.clone(),
+            Attribute::PostalCode => profile.postal_code.clone(),
+            Attribute::PreferredLanguage => profile.preferred_language.clone(),
+            Attribute::State => profile.state.clone(),
+            Attribute::StreetAddress => profile.street_address.clone(),
+            Attribute::Surname => profile.surname.clone(),
+        }
+    }
+
+    pub(crate) fn view(&self) -> UserView<'_> {
         UserView {
             id: self.id,
             user_principal_name: &self.principal_name,
-            mail_nickname: self.mail_nickname.as_deref().unwrap_or(local_part),
+            mail_nickname: self.mail_nickname(),
             account_enabled: self.is_enabled,
             user_type: self.kind,
             profile: &self.profile,

@@ -72,6 +72,12 @@ The core writes the header of a token itself, because the order of its fields is
 
 The published crates `aws-lc-rs` 1.20.0 and `aws-lc-sys` 0.48.0 were read on 2026-12-24. They declare parts under ISC, Apache-2.0, MIT, and BSD-3-Clause, hold nothing under the old OpenSSL licence, and build without CMake or clang. `deny.toml` therefore allows ISC and BSD-3-Clause.
 
+Outbound calls use the client of `hyper`, on which `axum` is built, so they add no HTTP library. `webpki-roots` holds the public roots, which are the ones that Mozilla trusts.
+
+The licence file of version 1.0.12, read on 2026-12-25, is CDLA-Permissive-2.0. Its one condition is that whoever shares the data also makes the text of the agreement available, which is compatible with AGPL-3.0-or-later.
+
+A release of the binary therefore includes that text. `deny.toml` and `container/about.toml` allow this licence for this crate only.
+
 ## 5. State
 
 ### 5.1. Objects
@@ -264,7 +270,7 @@ The control API lives at `{base}/_fakedoor/v1/`. It speaks JSON and has no authe
 - Every property name is in camelCase. An object or property that Microsoft Graph has keeps its Graph name and nesting, so that a reader can copy values from Graph documentation and the Graph subset of phase two can share the model.
 - A path identifies an application or its service principal by `{appId}`. The object ID appears only as the property `id`.
 - A test may supply any identifier or secret, and the emulator generates what is missing.
-- A POST or PATCH needs `Content-Type: application/json`, also without a body, so that a web page cannot send one with a plain form.
+- A POST, PATCH, or PUT needs `Content-Type: application/json`, also without a body, so that a web page cannot send one with a plain form.
 - An unknown field is an error, because a misspelled setting would otherwise pass unnoticed.
 - An error has the form `{"error":{"code":"...","message":"..."}}`. A secret is returned only by the request that creates it.
 
@@ -294,7 +300,7 @@ Paths are relative to `/_fakedoor/v1`, and `{t}` stands for `/tenants/{tid}`.
 
 A soft-deleted user cannot sign in, and appears in no list. The memberships, assignments, and grants of the user come back with a restore and end with the permanent delete (Assumed, because no source in this design describes them).
 
-Another user can take the `userPrincipalName` meanwhile, and a restore then fails (Assumed, for the same reason). `docs/design/provisioning.md` defines what each deletion sends to a target.
+Another user can take the `userPrincipalName` meanwhile, and a restore then fails (Assumed, for the same reason). A deleted user is deleted permanently once the emulated clock has moved 30 days past the deletion. `docs/design/provisioning.md` names the source of the 30 days, and defines what each deletion sends to a target.
 
 Token minting signs whatever claims the test asks for, including an expired token or a wrong audience. It can also sign with a withdrawn key, which the tenant does not publish. The body names the client, the API, and the user with the same fields as a fault. `agentUserId` exists only here.
 
@@ -335,7 +341,9 @@ Section 9 shows the body of `POST /tenants`, whose response has status 201 and h
 
 ## 9. Seed File
 
-The command line can name a JSON file with the form `{"tenants": [...]}`. Each entry has the format of the body of `POST /tenants`, so one parser and one set of checks serve both. An invalid file stops the start with a message that names the field and never prints a secret.
+The command line can name a JSON file with the form `{"tenants": [...]}`. Each entry has the format of the body of `POST /tenants`, so one parser and one set of checks serve both.
+
+The file holds no provisioning jobs and no faults, which only the control API creates. An invalid file stops the start with a message that names the field and never prints a secret.
 
 This seed serves a web application that signs users in and has an API. The sign-in and the API are separate registrations:
 
@@ -468,13 +476,17 @@ These defaults are proposed and have not been measured. The rows for request bod
 | Faults in a tenant | 1,000 | The control API returns an error |
 | Text in a fault, such as `message` or `claims` | 8 KiB | The control API rejects the fault |
 | Values of `claims` that faults returned, in a tenant | 100 | The oldest value is forgotten |
-| Run reports in a provisioning job | 20 | The oldest report is dropped |
+| Attribute mappings of a provisioning job | 100 for users and 100 for groups | The control API returns an error |
+| Constant in an attribute mapping | 1 KiB | The control API returns an error |
+| Run reports in a provisioning job | 20, and 32 MiB together | The oldest report is dropped. The last one always stays. |
 | Exchanges in a run report | 10,000 | The rest are left out, and the report says so |
+| Paths and bodies of the requests in a run report | 16 MiB | A body that exceeds it is left out, a path is cut after 256 characters, and the report says so |
+| Identifier that a provisioning target gives to a resource | 1 KiB | The object fails, as Section 11 of `docs/design/provisioning.md` says |
 | Response body from a provisioning target | 1 MiB | A transport failure, as Section 11 of `docs/design/provisioning.md` says |
 
 At the limit of connections, everything waits, including `/health`. A connection whose client does nothing closes after 60 s, so this is how long idle clients can hold up another one.
 
-A body stays in memory if it has the method POST or PATCH and the content type of its API, also at a path that does not exist. A body above 64 KiB counts toward the limit on all such bodies until its answer is ready, also if the client of a delayed request has left. The server reads any other body and discards it, so that the connection can serve the next request.
+A body stays in memory if it has the method POST, PATCH, or PUT and the content type of its API, also at a path that does not exist. A body above 64 KiB counts toward the limit on all such bodies until its answer is ready, also if the client of a delayed request has left. The server reads any other body and discards it, so that the connection can serve the next request.
 
 The delay of a fault goes on when its client leaves, so that the request log shows where the count of the fault went. Such a request no longer holds a connection, so these delays have a limit of their own. It bounds the small bodies that they keep, which count toward no other limit. A request never fails because of it, since a client that waits holds a connection and needs no such place (a design choice).
 
@@ -626,7 +638,7 @@ The emulator assumes that everyone who can reach it is trusted. It defends its h
 | A real secret arrives by mistake. | SECRET-1 and SECRET-2 of the coding standard, and Section 12. | The secret was still sent over the network, so its owner should replace it. A secret that contains `&` and is sent without escapes falls apart into two parameters. If an equals sign and more text follow the `&`, the log records the text between them as a name. The log also records the scopes as they were sent. |
 | Data of a real tenant leaves the owner's computer, or the commands of Section 14.1 change an object of somebody else. | The closed sets and the ownership checks of Section 14.1. The owner types the name of the tenant before a change, and confirms again when it holds other objects. The administrator token stays in memory. | `contract/private/` holds working credentials and tokens until the owner deletes it. A public word in a report can also be a private name, which the report does not show. |
 | A test reaches the real service at `login.microsoftonline.com`, `graph.microsoft.com`, or `graph.windows.net`, as Section 7.3 describes. | Tests use invented secrets and tenants. | The emulator cannot log or stop requests that it never sees. |
-| Outbound provisioning is pointed at an internal address. | Only the control API and the seed file set targets. | The emulator can call any address that its host can reach. |
+| Outbound provisioning is pointed at an internal address. | Only the control API sets targets. | The emulator can call any address that its host can reach. |
 | The generated CA stays trusted on a developer's computer. | The CA key is never written, as Section 7.1 says. The name of the CA tells a person who finds it where it came from. | A supplied CA is the user's responsibility. |
 | Oversized or malformed input. | Section 13, and errors in place of panics. | A flood of requests slows the emulator, because signing uses CPU time. A client that opens every connection and keeps them busy keeps others out. A client that sends more than 32 MiB in unfinished bodies can make other bodies above 64 KiB fail with HTTP 503 until its own time out after 30 s. |
 
@@ -682,7 +694,7 @@ The loop has a limit, because a container that stopped never becomes healthy. Th
 
 Another port on the computer needs `--base-url` with that port, such as `--publish 127.0.0.1:9443:8443` with `--base-url https://localhost:9443`, because the emulator cannot see the mapping.
 
-A seed file is mounted into the container, such as with `--volume /tmp/seed.json:/seed.json:ro` before the name of the image and `--seed-file /seed.json` after it. User 65532 has to be able to read the file. Section 9 gives its format, and Section 7.4 what each client library needs to use the emulator.
+A seed file is mounted into the container, such as with `--volume /tmp/seed.json:/seed.json:ro` before the name of the image and `--seed-file /seed.json` after it. User 65532 has to be able to read the file, and also a file for `--outbound-ca-file`, which is mounted in the same way. Section 9 gives the format of a seed file, and Section 7.4 what each client library needs to use the emulator.
 
 A CI service that starts a container for a job, such as a service container of GitHub Actions, pulls its image from a registry. It therefore needs a published image. The option `--ca-file /ca/ca.pem` belongs in the command of that container, and a step of the job gets the file with `docker cp` and the ID of the container.
 
@@ -712,7 +724,7 @@ The other choice is to run the container as root with that one capability. Root 
 
 | Failure | Behaviour | Recovery |
 | --- | --- | --- |
-| The address is in use, the seed file is invalid, or a certificate path cannot be used | The start fails and names the cause | Correct the cause |
+| The address is in use, the seed file is invalid, or a certificate path or the outbound CA file cannot be used | The start fails and names the cause | Correct the cause |
 | The container stays unhealthy although the emulator started | A client that waits for the health check never starts | Set the port with `FAKEDOOR_BIND` and not with `--bind` |
 | The CA file cannot be written in a container | The start fails and names the file | Mount a volume at `/ca`, or check the owner of the mounted directory |
 | A client rejects the certificate | The TLS handshake fails | Trust the CA file of the current start, or supply a certificate and CA (Section 7.1) |

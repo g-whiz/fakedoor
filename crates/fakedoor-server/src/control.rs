@@ -1,8 +1,11 @@
 //! The routes of the control API, below `/_fakedoor/v1`.
 
+mod provisioning;
+
 use std::sync::Arc;
 
 use axum::Router;
+use axum::body::Bytes;
 use axum::extract::{Path, Request as HttpRequest, State};
 use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
 use axum::http::{HeaderValue, StatusCode};
@@ -70,7 +73,8 @@ pub(crate) fn router() -> Router<Arc<App>> {
         .route(
             "/tenants/{tenant}/groups/{id}/members/{member}",
             delete(delete_member),
-        );
+        )
+        .merge(provisioning::routes());
     for (name, collection) in COLLECTIONS {
         router = router
             .route(
@@ -317,47 +321,53 @@ fn refuse(code: ControlErrorCode, reason: &str) -> Response {
     respond(StatusCode::OK, Err(ControlError::new(code, reason)))
 }
 
-/// Reads a JSON body and answers with `run`. The content type is required so
-/// that a web page cannot send a change with a plain form.
+/// Reads a JSON body and answers with `run`.
 fn with_json(
     app: &App,
     request: &HttpRequest,
     success: StatusCode,
     run: impl FnOnce(&[u8]) -> Answer,
 ) -> Response {
+    let answer = json_body(app, request).map(|json| run(&json));
+    answer.map_or_else(|refusal| refusal, |answer| respond(success, answer))
+}
+
+/// The JSON body of a request, or the answer that refuses it. The content type
+/// is required so that a web page cannot send a change with a plain form.
+fn json_body(app: &App, request: &HttpRequest) -> Result<Bytes, Response> {
     if !has_media_type(request.headers(), JSON_MEDIA_TYPE) {
-        return json(
+        return Err(json(
             StatusCode::UNSUPPORTED_MEDIA_TYPE,
             error_json(
                 "unsupportedMediaType",
                 "the header Content-Type has to be application/json",
             ),
-        );
+        ));
     }
-    match received_body(request.extensions()) {
-        Ok(body) => respond(success, run(&body.kept)),
-        Err(BodyError::TooLarge) => json(
+    let body = received_body(request.extensions()).map(|body| body.kept);
+    body.map_err(|error| match error {
+        BodyError::TooLarge => json(
             StatusCode::PAYLOAD_TOO_LARGE,
             error_json(
                 "payloadTooLarge",
                 &format!("the body exceeds {} bytes", app.control_body_bytes),
             ),
         ),
-        Err(BodyError::TimedOut) => json(
+        BodyError::TimedOut => json(
             StatusCode::REQUEST_TIMEOUT,
             error_json("requestTimeout", "the body did not arrive in time"),
         ),
-        Err(BodyError::NoMemory) => json(
+        BodyError::NoMemory => json(
             StatusCode::SERVICE_UNAVAILABLE,
             error_json(
                 "serviceUnavailable",
                 "the bodies of other requests take the memory for this one",
             ),
         ),
-        Err(BodyError::Interrupted) => {
+        BodyError::Interrupted => {
             refuse(ControlErrorCode::InvalidRequest, "the body is incomplete")
         }
-    }
+    })
 }
 
 fn respond(success: StatusCode, answer: Answer) -> Response {
@@ -376,12 +386,12 @@ fn respond_deleted(answer: Result<(), ControlError>) -> Response {
 
 const fn status_of(code: ControlErrorCode) -> StatusCode {
     match code {
-        ControlErrorCode::InvalidRequest | ControlErrorCode::LimitExceeded => {
-            StatusCode::BAD_REQUEST
-        }
+        ControlErrorCode::InvalidRequest
+        | ControlErrorCode::LimitExceeded
+        | ControlErrorCode::NotSupportedOnDemand => StatusCode::BAD_REQUEST,
         ControlErrorCode::NotFound => StatusCode::NOT_FOUND,
         ControlErrorCode::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
-        ControlErrorCode::Conflict => StatusCode::CONFLICT,
+        ControlErrorCode::Conflict | ControlErrorCode::RunInProgress => StatusCode::CONFLICT,
     }
 }
 

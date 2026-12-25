@@ -428,12 +428,15 @@ async fn state_of_the_user_counts_at_the_exchange_and_a_revocation_does_not() {
     )
     .await;
     exchanged(&server, &token, &[]).await;
-    change(&server, Method::DELETE, &user, &Value::Null).await;
-    assert_refused(
-        &on_behalf_of(&server, &token, &[]).await,
-        "invalid_grant",
-        50057,
-    );
+    let deleted = format!("/directory/deletedItems/{ADA}");
+    for path in [&user, &deleted] {
+        change(&server, Method::DELETE, path, &Value::Null).await;
+        assert_refused(
+            &on_behalf_of(&server, &token, &[]).await,
+            "invalid_grant",
+            50057,
+        );
+    }
 }
 
 #[tokio::test]
@@ -558,6 +561,18 @@ async fn session_of_the_user_and_of_nobody_else_fills_in_what_an_assertion_lacks
         assert_eq!(found["amr"], methods);
         assert_eq!(found["ipaddr"], address);
     }
+
+    let sid = &of_ada["sid"];
+    let absent = json!({"sid": sid, "amr": null, "ipaddr": null, "exp": 4_102_444_800_u64});
+    let token = minted(&server, absent.clone()).await;
+    change(&server, Method::DELETE, &user, &Value::Null).await;
+    advance(&server, 31 * 24 * 60 * 60).await;
+    let refused = on_behalf_of(&server, &token, &[]).await;
+    assert_refused(&refused, "invalid_grant", 50057);
+    let successor = json!({"id": ADA, "userPrincipalName": "ada@alpha.test", "amr": ["fido"]});
+    change(&server, Method::POST, "/users", &successor).await;
+    let found = passed_on(&server, absent).await;
+    assert_eq!(found["amr"], json!(["fido"]), "the session has ended");
 }
 
 #[tokio::test]

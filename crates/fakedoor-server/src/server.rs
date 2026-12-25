@@ -29,6 +29,7 @@ use crate::config::Config;
 use crate::connection::Connections;
 use crate::error::StartError;
 use crate::listener::TlsListener;
+use crate::outbound::OutboundClient;
 use crate::process_log::{PendingLines, ProcessLog, process_log};
 use crate::{control, protocol, tls};
 
@@ -47,6 +48,7 @@ pub(crate) const FORM_MEDIA_TYPE: &str = "application/x-www-form-urlencoded";
 /// What every handler needs.
 pub(crate) struct App {
     pub(crate) emulator: Emulator,
+    pub(crate) outbound: OutboundClient,
     pub(crate) protocol_body_bytes: usize,
     pub(crate) control_body_bytes: usize,
     bodies: BodyReader,
@@ -173,6 +175,7 @@ impl Server {
                 .load_seed(seed, &draw_entropy()?)
                 .map_err(StartError::Seed)?;
         }
+        let outbound = OutboundClient::new(config.outbound_ca_file.as_deref())?;
         let tls = tls::server_config(
             &config.certificates,
             emulator.base_url().host(),
@@ -186,6 +189,7 @@ impl Server {
             tls,
             app: Arc::new(App {
                 emulator,
+                outbound,
                 protocol_body_bytes: config.protocol_body_bytes,
                 control_body_bytes: config.control_body_bytes,
                 bodies: BodyReader::new(
@@ -299,7 +303,7 @@ fn uses_body(request: &HttpRequest, is_control: bool) -> bool {
     } else {
         FORM_MEDIA_TYPE
     };
-    [Method::POST, Method::PATCH].contains(request.method())
+    [Method::POST, Method::PATCH, Method::PUT].contains(request.method())
         && has_media_type(request.headers(), media_type)
 }
 
