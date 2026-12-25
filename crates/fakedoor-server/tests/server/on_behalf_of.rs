@@ -335,6 +335,12 @@ async fn consent_decides_the_scopes_and_the_refresh_token() {
     let archive = format!("/applications/{ARCHIVE}");
     change(&server, Method::PATCH, &archive, &trust).await;
     exchanged(&server, &token, &[("scope", "api://archive/read")]).await;
+
+    let graph = format!("/servicePrincipals/{GRAPH}");
+    change(&server, Method::DELETE, &graph, &Value::Null).await;
+    let answer = on_behalf_of(&server, &token, &[("scope", oidc)]).await;
+    assert_refused(&answer, "invalid_resource", 500_011);
+    exchanged(&server, &token, &[]).await;
 }
 
 #[tokio::test]
@@ -609,6 +615,17 @@ async fn fault_names_the_user_of_the_assertion_and_enrolment_needs_interaction()
         assert_eq!(answer.json()["suberror"], "basic_action");
     }
     exchanged(&server, &with_oid, &[("claims", challenge)]).await;
+
+    let fault = json!({"match": {"resource": "https://graph.microsoft.com"},
+        "outcome": {"aadsts": 53003}});
+    server.client.change(Method::POST, "/faults", &fault).await;
+    for (scope, error, code) in [
+        ("  ", "invalid_request", 90014),
+        ("openid", "invalid_grant", 53003),
+    ] {
+        let answer = on_behalf_of(&server, &with_oid, &[("scope", scope)]).await;
+        assert_refused(&answer, error, code);
+    }
 
     for (outcome, grant, error) in [
         (

@@ -315,7 +315,9 @@ async fn invalid_permission_scope_or_grant_is_refused_with_the_name_of_its_field
     let twice = scopes(json!([{"value": "read"}, {"value": "read"}]));
     let unknown = "api.preAuthorizedApplications[0].delegatedPermissionIds[0]: ";
     let grants = "/oauth2PermissionGrants";
+    let with_tab = grant(6, Value::Null, "openid\tprofile");
     let cases = [
+        (Method::POST, grants, with_tab, 400, "scope: "),
         (
             Method::PATCH,
             &api[..],
@@ -387,6 +389,76 @@ async fn invalid_permission_scope_or_grant_is_refused_with_the_name_of_its_field
 }
 
 #[tokio::test]
+async fn object_that_is_created_without_an_id_gets_a_free_one() {
+    let server = TestServer::seeded(&numbered_seed()).await;
+    let tenant = async |last: u8, more: &dyn Fn(&mut Value)| {
+        let mut tenant = numbered_seed()["tenants"][0].take();
+        tenant["id"] = json!(object(last));
+        tenant["domains"] = json!([]);
+        tenant["seed"] = json!(7);
+        more(&mut tenant);
+        let created = server
+            .client
+            .control(Method::POST, "/tenants", &tenant)
+            .await;
+        assert_eq!(created.status, StatusCode::CREATED, "{}", created.text);
+        format!("/tenants/{}", object(last))
+    };
+    let path = tenant(100, &|_| {}).await + "/groups";
+    let mut drawn = Vec::new();
+    for _ in 0..2 {
+        let group = json!({"displayName": "Drawn"});
+        let created = server.client.control(Method::POST, &path, &group).await;
+        drawn.push(created.json()["id"].clone());
+    }
+    let take = |tenant: &mut Value| {
+        for (id, number) in drawn.iter().zip(50..) {
+            let group = json!({"id": id, "displayName": "Taken"});
+            let application = json!({"appId": id, "id": object(number)});
+            for (list, object) in [("groups", group), ("applications", application)] {
+                tenant[list].as_array_mut().expect("a list").push(object);
+            }
+        }
+    };
+    let kinds = [
+        ("users", json!({"userPrincipalName": "new@alpha.test"})),
+        ("groups", json!({"displayName": "New"})),
+        ("applications", json!({"displayName": "New"})),
+        ("servicePrincipals", json!({"appId": drawn[0]})),
+        ("agentIdentities", json!({"blueprintAppId": CLIENT})),
+        (
+            "appRoleAssignments",
+            json!({"principalId": object(1), "resourceId": object(5),
+                "appRoleId": "00000000-0000-0000-0000-000000000000"}),
+        ),
+        (
+            "oauth2PermissionGrants",
+            json!({"clientId": object(4), "resourceId": object(6),
+                "consentType": "AllPrincipals", "scope": "openid"}),
+        ),
+        ("faults", json!({"outcome": {"status": 503}})),
+    ];
+    for ((kind, body), last) in kinds.into_iter().zip(101..) {
+        let path = format!("{}/{kind}", tenant(last, &take).await);
+        if kind == "faults" {
+            for id in &drawn {
+                let mut taken = body.clone();
+                taken["id"] = id.clone();
+                server.client.control(Method::POST, &path, &taken).await;
+            }
+        }
+        let created = server.client.control(Method::POST, &path, &body).await;
+        assert_eq!(
+            created.status,
+            StatusCode::CREATED,
+            "{kind}: {}",
+            created.text
+        );
+        assert!(!drawn.contains(&created.json()["id"]), "{kind}");
+    }
+}
+
+#[tokio::test]
 async fn application_has_at_most_256_redirect_uris_on_all_platforms() {
     let server = TestServer::seeded(&seed()).await;
     let uris = |count: usize, prefix: &str| -> Vec<String> {
@@ -401,4 +473,40 @@ async fn application_has_at_most_256_redirect_uris_on_all_platforms() {
         let answer = control(&server, Method::PATCH, &path, &body).await;
         assert_eq!(answer.status, status, "{}", answer.text);
     }
+}
+
+#[tokio::test]
+async fn group_can_change_and_a_new_name_of_a_user_frees_the_old_one() {
+    let server = TestServer::seeded(&numbered_seed()).await;
+    let group = format!("/groups/{}", object(3));
+    let change = json!({"displayName": "Sellers", "mailEnabled": true});
+    server.client.change(Method::PATCH, &group, &change).await;
+    let changed = read(&server, &group).await;
+    assert_eq!(changed["displayName"], "Sellers");
+    assert_eq!(changed["mailEnabled"], true);
+    let cases = [
+        (
+            Method::PATCH,
+            group.as_str(),
+            json!({"id": object(9)}),
+            400,
+            "id: ",
+        ),
+        (
+            Method::PATCH,
+            &group,
+            json!({"members": []}),
+            400,
+            "members: ",
+        ),
+    ];
+    assert_refused(&server, &cases).await;
+
+    let ada = format!("/users/{}", object(1));
+    let name = json!({"userPrincipalName": "countess@alpha.test"});
+    server.client.change(Method::PATCH, &ada, &name).await;
+    let taken = control(&server, Method::POST, "/users", &name).await;
+    assert_eq!(taken.status, StatusCode::CONFLICT);
+    let old = json!({"userPrincipalName": "ada@alpha.test"});
+    server.client.change(Method::POST, "/users", &old).await;
 }

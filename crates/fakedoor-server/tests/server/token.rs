@@ -5,6 +5,7 @@ use jsonwebtoken::jwk::JwkSet;
 use jsonwebtoken::{Algorithm, DecodingKey, Validation, decode, decode_header};
 use serde_json::{Value, json};
 
+use crate::browser::{Browser, parameter};
 use crate::support::{API, Answer, CLIENT, Client, FORM, SECRET, TENANT, TestServer, seed};
 
 const GUID_LENGTH: usize = 36;
@@ -156,6 +157,17 @@ async fn openid_connect_scopes_have_no_effect_and_name_no_resource() {
     let alone = body.replace("api://orders/.default+", "");
     let answer = server.client.token(TENANT, &alone).await;
     assert_eq!(answer.json()["error_codes"], json!([1_002_012]));
+
+    let graph = "/servicePrincipals/00000003-0000-0000-c000-000000000000";
+    server
+        .client
+        .change(Method::DELETE, graph, &Value::Null)
+        .await;
+    let answer = server.client.token(TENANT, &body).await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.text);
+    let silent = Browser::new(&server).open(&[("scope", "openid")]).await;
+    let text = parameter(&silent, "error_description").expect("there is a text");
+    assert!(text.starts_with("AADSTS500011: "), "{text}");
 }
 
 #[tokio::test]
@@ -705,4 +717,22 @@ async fn body_that_is_no_form_counts_as_empty_and_one_over_the_limit_is_refused(
     assert_eq!(refused.json()["error_codes"], json!([]));
     let answer = server.client.token(TENANT, &grant("api://orders")).await;
     assert_eq!(answer.status, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn only_spaces_separate_scopes_and_alone_they_count_as_no_scope() {
+    let server = TestServer::seeded(&seed()).await;
+    let body = grant("api://orders");
+    let with = |scope: &str| body.replace("api://orders/.default", scope);
+    for (scope, code) in [
+        ("api://orders/.default++openid+", None),
+        ("api://orders/.default%09openid", Some(1_002_012)),
+        ("api://orders/.default%C2%A0openid", Some(1_002_012)),
+        ("+", Some(90014)),
+        ("%09", Some(1_002_012)),
+    ] {
+        let answer = server.client.token(TENANT, &with(scope)).await;
+        let expected = code.map_or(Value::Null, |code| json!([code]));
+        assert_eq!(answer.json()["error_codes"], expected, "{scope}");
+    }
 }

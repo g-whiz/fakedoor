@@ -126,14 +126,14 @@ impl Form {
     /// The first value of the parameter `name`, where a value of only spaces
     /// counts as absent too.
     pub(crate) fn get_text(&self, name: &str) -> Option<&str> {
-        self.get(name).filter(|value| !value.trim().is_empty())
+        self.get(name).filter(|value| words(value).next().is_some())
     }
 
     /// Whether the parameter `name` was sent without a value.
     pub(crate) fn is_empty(&self, name: &str) -> bool {
         self.pairs
             .iter()
-            .any(|(candidate, value)| candidate == name && value.trim().is_empty())
+            .any(|(candidate, value)| candidate == name && words(value).next().is_none())
     }
 
     /// The parameters in `known`, encoded as a form again.
@@ -175,6 +175,11 @@ impl fmt::Debug for Form {
             .field("malformed", &self.malformed)
             .finish_non_exhaustive()
     }
+}
+
+/// The parts of a list such as `scope`, between which only a space stands.
+pub(crate) fn words(text: &str) -> impl Iterator<Item = &str> {
+    text.split(' ').filter(|word| !word.is_empty())
 }
 
 fn is_loggable_parameter_name(name: &str) -> bool {

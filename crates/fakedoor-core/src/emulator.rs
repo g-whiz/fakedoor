@@ -207,7 +207,10 @@ impl fmt::Debug for Emulator {
 }
 
 /// Locks `mutex`. The state stays usable after a panic, because every change
-/// is checked in full before the first part of it is stored.
+/// is checked before it is stored. The members of a new group and the grants of
+/// a consent are stored one by one, and any part of them is valid. A tenant has
+/// no faults while it compares them with a request, so a panic there loses
+/// them.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }

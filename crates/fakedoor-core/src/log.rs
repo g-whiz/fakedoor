@@ -6,7 +6,7 @@ use serde::Serialize;
 
 use crate::error::{Failure, Ids};
 use crate::fault::AppliedFault;
-use crate::form::{Form, FormBody, LoggableName};
+use crate::form::{Form, FormBody, LoggableName, words};
 use crate::id::Guid;
 use crate::reply::{Outcome, Request};
 use crate::text::shortened;
@@ -93,7 +93,7 @@ impl Parameters {
             if known { grant } else { UNKNOWN_GRANT }.to_owned()
         });
         self.client_id = client_id.and_then(Guid::parse);
-        for scope in form.get("scope").unwrap_or_default().split_whitespace() {
+        for scope in words(form.get("scope").unwrap_or_default()) {
             if self.scopes.len() < MOST_SCOPES {
                 self.scopes.push(shortened(scope, LONGEST_TEXT));
             } else {

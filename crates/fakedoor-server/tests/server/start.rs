@@ -7,7 +7,7 @@ use std::path::Path;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-use fakedoor_server::{Certificates, Config, Server, StartError};
+use fakedoor_server::{Certificates, Config, Limits, Server, StartError};
 use hyper::{Method, StatusCode};
 use rcgen::{CertificateParams, CustomExtension, KeyPair};
 use serde_json::json;
@@ -631,4 +631,92 @@ async fn process_log_that_nobody_reads_blocks_neither_requests_nor_the_shutdown(
         assert_eq!(unknown.status, StatusCode::BAD_REQUEST);
     }
     server.stop().await;
+}
+
+/// The number of bodies that take all the memory for bodies.
+const BODIES: usize = 4;
+const BODY_BYTES: usize = 9_000_000;
+/// A delay that no test sees the end of.
+const ENDLESS_MS: u32 = 3_600_000;
+
+/// A server with one place more for connections than there are bodies.
+async fn server_with_few_places() -> TestServer {
+    let limits = Limits::default().with_injected_delay(Duration::from_hours(1));
+    let config = Config::default()
+        .with_seed(seed().to_string().into_bytes())
+        .with_limits(limits)
+        .with_protocol_body_bytes(16 * 1024 * 1024)
+        .with_connections(NonZeroUsize::new(BODIES + 1).expect("there are connections"));
+    TestServer::start(config).await
+}
+
+/// Lets a delay without an end hold all the memory for bodies, closes these
+/// connections, and returns one that takes the other place. The server then
+/// accepts the next connection only after it has seen one of them close.
+async fn abandon_delayed_bodies(server: &TestServer) -> RawConnection {
+    let fault = json!({"count": BODIES, "outcome": {"delayMs": ENDLESS_MS}});
+    server.client.change(Method::POST, "/faults", &fault).await;
+    let request = token_request("");
+    let connections: Vec<_> = (0..BODIES)
+        .map(|_| server.client.send_raw(request.as_bytes()))
+        .collect();
+    let waits = async { while server.client.read("/faults").await["value"] != json!([]) {} };
+    tokio::time::timeout(Duration::from_mins(1), waits)
+        .await
+        .expect("the requests arrive");
+    let other_place = server.client.send_raw(HALF_A_HEADER);
+    drop(connections);
+    other_place
+}
+
+/// A token request with a large body.
+fn token_request(more: &str) -> String {
+    let token = format!("/{TENANT}/oauth2/v2.0/token");
+    chunked(&token, FORM, more, &"a".repeat(BODY_BYTES)) + "0\r\n\r\n"
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn delayed_body_keeps_its_memory_after_its_client_left() {
+    let server = server_with_few_places().await;
+    let _other_place = abandon_delayed_bodies(&server).await;
+    let next = token_request("Connection: close\r\n");
+    let answer = read_to_the_end(server.client.send_raw(next.as_bytes()));
+    assert!(answer.starts_with("HTTP/1.1 503 "), "{answer}");
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn delay_ends_with_its_client_while_as_many_others_left_as_there_are_places() {
+    let server = server_with_few_places().await;
+    for _ in 0..=BODIES {
+        drop(delayed_request(&server, ENDLESS_MS).await);
+    }
+    let fault = json!({"outcome": {"delayMs": 1}});
+    server.client.change(Method::POST, "/faults", &fault).await;
+    let keys = format!("/{TENANT}/discovery/v2.0/keys");
+    assert_eq!(server.client.get(&keys).await.status, StatusCode::OK);
+
+    let _other_place = abandon_delayed_bodies(&server).await;
+    let next = token_request("Connection: close\r\n");
+    let deadline = Instant::now() + Duration::from_mins(1);
+    loop {
+        let answer = read_to_the_end(server.client.send_raw(next.as_bytes()));
+        if answer.starts_with("HTTP/1.1 400 ") {
+            break;
+        }
+        assert!(answer.starts_with("HTTP/1.1 503 "), "{answer}");
+        assert!(Instant::now() < deadline, "the memory is not free");
+    }
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn client_that_still_sends_when_the_time_ends_gets_an_answer() {
+    let config = Config::default()
+        .with_seed(seed().to_string().into_bytes())
+        .with_control_body_bytes(16_000_000)
+        .with_body_timeout(Duration::ZERO);
+    let server = TestServer::start(config).await;
+    let body = "a".repeat(8_000_000);
+    let request = chunked("/_fakedoor/v1/tenants", "application/json", "", &body) + "0\r\n\r\n";
+    let answer = read_to_the_end(server.client.send_raw(request.as_bytes()));
+    assert!(answer.starts_with("HTTP/1.1 408 "), "{answer}");
 }

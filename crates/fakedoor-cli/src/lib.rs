@@ -69,7 +69,8 @@ impl From<Status> for ExitCode {
 /// seed file, and a thread that still reads that file is then left behind.
 ///
 /// Requests that name no existing tenant appear in `process_log`, one line of
-/// JSON each. A thread of the server owns that writer, so a reader that stops
+/// JSON each, and so does the start of a time in which the server cannot accept
+/// connections. A thread of the server owns that writer, so a reader that stops
 /// reading does not hold up the server.
 ///
 /// The function writes only to its three streams, and never exits the process.

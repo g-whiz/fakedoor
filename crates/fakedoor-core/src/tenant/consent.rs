@@ -2,8 +2,10 @@
 
 use std::collections::HashSet;
 
-use super::Tenant;
+use super::{Tenant, no_principal};
 use crate::control::{ControlError, List};
+use crate::error::Failure;
+use crate::form::words;
 use crate::id::{ClientId, ObjectId};
 use crate::model::Application;
 use crate::permission::{
@@ -53,17 +55,11 @@ impl Tenant {
             resource: ObjectId(spec.resource_id),
             user,
         };
-        let no_principal =
-            |field| ControlError::invalid(field, "no service principal has this object ID");
         if !self.principal_ids.contains_key(&parties.client) {
             return Err(no_principal("clientId"));
         }
-        let resource = self
-            .principal_ids
-            .get(&parties.resource)
-            .and_then(|app_id| self.registration(*app_id))
-            .ok_or_else(|| no_principal("resourceId"))?;
-        let scopes: Vec<_> = spec.scope.split_whitespace().collect();
+        let resource = self.resource_of_principal(parties.resource)?;
+        let scopes: Vec<_> = words(&spec.scope).collect();
         if scopes.is_empty()
             || scopes
                 .iter()
@@ -80,17 +76,18 @@ impl Tenant {
                 "a grant between the same parties exists",
             ));
         }
-        let id = ObjectId(spec.id.unwrap_or_else(|| self.generator.guid()));
-        self.insert_permission_grant(id, parties, scopes)
+        let id = self.object_id(spec.id);
+        self.reserve_object_id(id)?;
+        Ok(self.insert_permission_grant(id, parties, scopes))
     }
 
+    /// Stores a grant whose ID is reserved.
     fn insert_permission_grant<'a>(
         &mut self,
         id: ObjectId,
         parties: Parties,
         scopes: impl IntoIterator<Item = &'a str>,
-    ) -> Result<&PermissionGrant, ControlError> {
-        self.reserve_object_id(id)?;
+    ) -> &PermissionGrant {
         self.granted.insert(parties, id);
         let mut grant = PermissionGrant {
             id,
@@ -98,11 +95,10 @@ impl Tenant {
             scopes: Vec::new(),
         };
         grant.extend(scopes);
-        Ok(self
-            .permission_grants
+        self.permission_grants
             .entry(id)
             .insert_entry(grant)
-            .into_mut())
+            .into_mut()
     }
 
     pub(crate) fn delete_permission_grant(&mut self, id: ObjectId) -> Result<(), ControlError> {
@@ -192,18 +188,15 @@ impl Tenant {
     ///
     /// # Errors
     ///
-    /// Returns an error, and grants nothing, if the new grants would exceed the
-    /// limit of objects.
-    pub(crate) fn consent(
-        &mut self,
-        actors: Actors,
-        needed: &[Needed],
-    ) -> Result<(), ControlError> {
+    /// Returns an error, and grants nothing, if a resource does not exist or if
+    /// the new grants would exceed the limit of objects.
+    pub(crate) fn consent(&mut self, actors: Actors, needed: &[Needed]) -> Result<(), Failure> {
         let mut granted = Vec::new();
         for Needed { resource, scopes } in needed {
+            let (_, principal) = self.known_resource(&resource.to_string())?;
             let parties = Parties {
                 client: actors.principal,
-                resource: self.service_principal(*resource)?.id,
+                resource: principal.id,
                 user: Some(actors.user),
             };
             granted.push((parties, scopes));
@@ -211,7 +204,11 @@ impl Tenant {
         let new = granted
             .iter()
             .filter(|(parties, _)| !self.granted.contains_key(parties));
-        self.check_room(new.count())?;
+        self.check_room(new.count())
+            .ok()
+            .ok_or_else(|| Failure::LimitReached {
+                reason: "the tenant holds the limit of directory objects".to_owned(),
+            })?;
         for (parties, scopes) in granted {
             let scopes = scopes.iter().map(String::as_str);
             let existing = self
@@ -221,8 +218,9 @@ impl Tenant {
             if let Some(grant) = existing {
                 grant.extend(scopes);
             } else {
-                let id = ObjectId(self.generator.guid());
-                self.insert_permission_grant(id, parties, scopes)?;
+                let id = self.object_id(None);
+                self.object_ids.insert(id);
+                self.insert_permission_grant(id, parties, scopes);
             }
         }
         Ok(())

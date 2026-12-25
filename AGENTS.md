@@ -37,7 +37,7 @@ As of 2026-12-25, the owner has approved the design, and milestones M1, M2, and 
 | --- | --- |
 | Server | HTTPS with a generated or a supplied certificate, the seed file, graceful shutdown, and the limits on sizes, counts, and waiting times |
 | Metadata | Discovery, the key set with the two published keys of the tenant, and instance discovery |
-| Authorize endpoint | The authorization code flow with PKCE, the login page with a consent page, auto-approve, sessions, and every response mode |
+| Authorize endpoint | The authorization code flow with Proof Key for Code Exchange (PKCE), the login page with a consent page, auto-approve, sessions, and every response mode |
 | Token endpoint | Client credentials, authorization codes, and refresh tokens with rotation and resource switching, for public clients and for clients with a secret, in the body or in HTTP Basic, or with a signed assertion. On-Behalf-Of for clients with a credential, with the tenant properties `oboCopySid` and `oboCapExpiry`. Access tokens of version 1.0 and 2.0, and ID tokens, both with the groups of the user or the overage claims. |
 | Logout | The end of the browser session, with a redirect to a registered address, or a page. Refresh tokens stay valid. |
 | UserInfo | The name and the email address of the user of an access token for Microsoft Graph |

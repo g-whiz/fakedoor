@@ -525,3 +525,75 @@ async fn fault_that_cannot_have_an_effect_is_refused() {
     }
     assert_eq!(list(&server, "faults").await, json!([]));
 }
+
+#[tokio::test]
+async fn fault_for_a_user_ignores_a_session_that_the_request_does_not_accept() {
+    let server = TestServer::seeded(&seed_with_ids()).await;
+    let mut browser = Browser::new(&server);
+    code(&browser.sign_in(&[], "Ada").await);
+    let fault = |user| json!({"match": {"endpoint": "authorize", "userId": user}, "outcome": {"aadsts": 53003}});
+    inject(&server, &fault(ADA)).await;
+    for change in [
+        ("prompt", "login"),
+        ("login_hint", "ben@alpha.test"),
+        ("max_age", "0"),
+    ] {
+        let page = browser.open(&[change]).await;
+        assert!(page.text.contains("id=\"sign-in\""), "{change:?}");
+    }
+    let client = format!("/applications/{CLIENT}");
+    let approve = json!({"autoApproveUser": BEN});
+    server.client.change(Method::PATCH, &client, &approve).await;
+    inject(&server, &fault(BEN)).await;
+    let ben = browser.open(&[("prompt", "login")]).await;
+    let text = parameter(&ben, "error_description").expect("there is a text");
+    assert!(text.starts_with("AADSTS53003: "), "{text}");
+    assert_eq!(list(&server, "faults").await[0]["match"]["userId"], ADA);
+
+    clear(&server).await;
+    let nobody = json!({"autoApproveUser": null});
+    server.client.change(Method::PATCH, &client, &nobody).await;
+    let login = browser.open(&[("prompt", "login")]).await;
+    let consents = [("prompt", "consent")];
+    let of_ada = browser.open(&consents).await;
+    browser.submit(&login, Some("Ben"), "sign-in").await;
+    let of_ben = browser.open(&consents).await;
+    inject(&server, &fault(BEN)).await;
+    let page = browser.submit(&of_ada, None, "accept").await;
+    assert!(page.text.contains("id=\"sign-in\""), "{}", page.text);
+    let ben = browser.submit(&of_ben, None, "accept").await;
+    let text = parameter(&ben, "error_description").expect("there is a text");
+    assert!(text.starts_with("AADSTS53003: "), "{text}");
+}
+
+#[tokio::test]
+async fn scope_of_only_spaces_counts_as_no_scope_for_a_fault() {
+    let server = TestServer::seeded(&seed()).await;
+    let graph = "https://graph.microsoft.com";
+    let fault = json!({"match": {"endpoint": "authorize", "resource": graph},
+        "outcome": {"status": 503}});
+    inject(&server, &fault).await;
+    let mut browser = Browser::new(&server);
+    for scope in ["", "  "] {
+        let answer = browser.open(&[("scope", scope)]).await;
+        assert_ne!(answer.status, StatusCode::SERVICE_UNAVAILABLE, "{scope:?}");
+    }
+    let answer = browser.open(&[("scope", "openid")]).await;
+    assert_eq!(answer.status, StatusCode::SERVICE_UNAVAILABLE);
+}
+
+#[tokio::test]
+async fn fault_for_an_api_applies_after_an_oidc_scope_in_its_full_form() {
+    let server = TestServer::seeded(&seed()).await;
+    let fault = json!({"match": {"resource": "api://orders"}, "count": 2,
+        "outcome": {"status": 503}});
+    inject(&server, &fault).await;
+    let scope = "https://graph.microsoft.com/openid api://orders/read";
+    let answer = Browser::new(&server).open(&[("scope", scope)]).await;
+    assert_eq!(answer.status, StatusCode::SERVICE_UNAVAILABLE);
+    let full = grant(API).replace("scope=", "scope=https://graph.microsoft.com/openid+");
+    let answer = server.client.token(TENANT, &full).await;
+    assert_eq!(answer.status, StatusCode::SERVICE_UNAVAILABLE);
+    let answer = server.client.token(TENANT, &full).await;
+    assert_eq!(answer.status, StatusCode::OK, "{}", answer.text);
+}

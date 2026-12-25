@@ -10,7 +10,8 @@ use crate::reply::Body;
 use crate::return_address::ReturnAddress;
 use crate::time::UnixTime;
 
-/// The error body of `UserInfo`, with its fields in the order of Entra ID.
+/// The error body of `UserInfo`. The order of the fields is the order in the
+/// JSON.
 #[derive(Serialize)]
 struct GraphErrorBody<'a> {
     error: GraphError<'a>,

@@ -10,7 +10,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::time::timeout;
 
 /// A body does not count toward [`KEPT_BYTES`] up to this size, because the
-/// limit on connections bounds the memory of such bodies.
+/// limits on connections and on lasting delays bound the memory of such bodies.
 const SMALL_BYTES: usize = 64 * 1024;
 /// The memory of all larger bodies together.
 const KEPT_BYTES: usize = 64 * 1024 * 1024;
@@ -22,6 +22,9 @@ const UNIT_BYTES: usize = 1024;
 /// connection closed and miss the answer.
 const DISCARDED_BYTES: usize = 64 * 1024 * 1024;
 const DISCARD_TIME: Duration = Duration::from_secs(5);
+/// A client whose body did not arrive in time counts as still sending if more
+/// arrives within this time.
+const LONGEST_PAUSE: Duration = Duration::from_secs(1);
 
 /// Why a request body could not be read.
 #[derive(Clone, Copy, Debug)]
@@ -52,10 +55,10 @@ pub(crate) struct Received {
     pub(crate) kept: Bytes,
     /// Whether the client sent any byte of a body.
     pub(crate) has_content: bool,
+    /// The share of the memory for bodies, which is free again after the last
+    /// clone of this value.
+    _permit: Option<Arc<OwnedSemaphorePermit>>,
 }
-
-/// The share of the memory for bodies that a request holds until its answer.
-pub(crate) type MemoryPermit = OwnedSemaphorePermit;
 
 /// Reads the bodies of all requests.
 pub(crate) struct BodyReader {
@@ -75,18 +78,14 @@ impl BodyReader {
     }
 
     /// Reads a body, and keeps it if a handler uses it.
-    pub(crate) async fn read(
-        &self,
-        mut body: Body,
-        wanted: Wanted,
-    ) -> (Result<Received, BodyError>, Option<MemoryPermit>) {
+    pub(crate) async fn read(&self, mut body: Body, wanted: Wanted) -> Result<Received, BodyError> {
         let announced = body.size_hint();
         let size = |bytes: u64| usize::try_from(bytes).unwrap_or(usize::MAX);
         if size(announced.lower()) > wanted.limit {
             if !wanted.client_waits {
                 discard(&mut body).await;
             }
-            return (Err(BodyError::TooLarge), None);
+            return Err(BodyError::TooLarge);
         }
         let largest = announced
             .upper()
@@ -94,30 +93,33 @@ impl BodyReader {
         let read = async {
             if wanted.is_used {
                 let (kept, permit) = self.keep(&mut body, largest).await?;
-                let received = Received {
+                Ok(Received {
                     has_content: !kept.is_empty(),
                     kept: Bytes::from(kept),
-                };
-                Ok((received, permit))
+                    _permit: permit.map(Arc::new),
+                })
             } else {
                 let length = receive(&mut body, wanted.limit, |_| Ok(())).await?;
-                let received = Received {
-                    kept: Bytes::new(),
+                Ok(Received {
                     has_content: length > 0,
-                };
-                Ok((received, None))
+                    ..Received::default()
+                })
             }
         };
-        match timeout(self.time, read).await {
-            Ok(Ok((received, permit))) => (Ok(received), permit),
-            Ok(Err(error)) => {
-                if matches!(error, BodyError::TooLarge | BodyError::NoMemory) {
+        let received = timeout(self.time, read)
+            .await
+            .unwrap_or(Err(BodyError::TimedOut));
+        match received {
+            Err(BodyError::TooLarge | BodyError::NoMemory) => discard(&mut body).await,
+            Err(BodyError::TimedOut) => {
+                let next = timeout(LONGEST_PAUSE, body.frame()).await;
+                if matches!(next, Ok(Some(Ok(_)))) {
                     discard(&mut body).await;
                 }
-                (Err(error), None)
             }
-            Err(_) => (Err(BodyError::TimedOut), None),
+            Ok(_) | Err(BodyError::Interrupted) => {}
         }
+        received
     }
 
     /// Receives a body of at most `limit` bytes, and takes memory for it only as its bytes arrive.
@@ -128,7 +130,7 @@ impl BodyReader {
         &self,
         body: &mut Body,
         limit: usize,
-    ) -> Result<(Vec<u8>, Option<MemoryPermit>), BodyError> {
+    ) -> Result<(Vec<u8>, Option<OwnedSemaphorePermit>), BodyError> {
         let mut kept = Vec::new();
         let mut permit = None;
         receive(body, limit, |data| {
@@ -151,8 +153,12 @@ impl BodyReader {
     }
 
     /// Lets `permit` cover `bytes` of memory, if so much is free.
-    fn enlarge(&self, permit: &mut Option<MemoryPermit>, bytes: usize) -> Result<(), BodyError> {
-        let held = permit.as_ref().map_or(0, MemoryPermit::num_permits);
+    fn enlarge(
+        &self,
+        permit: &mut Option<OwnedSemaphorePermit>,
+        bytes: usize,
+    ) -> Result<(), BodyError> {
+        let held = permit.as_ref().map_or(0, OwnedSemaphorePermit::num_permits);
         let units = bytes.div_ceil(UNIT_BYTES).saturating_sub(held);
         let more = u32::try_from(units)
             .ok()
@@ -200,10 +206,10 @@ mod tests {
     use axum::body::Body;
     use tokio::sync::Semaphore;
 
-    use super::{BodyError, BodyReader, KEPT_BYTES, SMALL_BYTES, UNIT_BYTES, Wanted};
+    use super::{BodyError, BodyReader, KEPT_BYTES, Received, SMALL_BYTES, UNIT_BYTES, Wanted};
 
     #[tokio::test]
-    async fn large_body_that_a_handler_uses_holds_its_memory_until_the_permit_ends() {
+    async fn large_body_that_a_handler_uses_holds_its_memory_until_it_is_dropped() {
         let reader = BodyReader {
             time: Duration::from_secs(30),
             memory: Arc::new(Semaphore::new(3 * SMALL_BYTES / UNIT_BYTES)),
@@ -214,21 +220,22 @@ mod tests {
                 is_used,
                 client_waits: false,
             };
-            let (body, permit) = reader.read(Body::from(vec![b'a'; length]), wanted).await;
-            let sizes = body.map(|body| (body.kept.len(), body.has_content));
-            (sizes, permit)
+            reader.read(Body::from(vec![b'a'; length]), wanted).await
         };
-        let (first, permit) = read(2 * SMALL_BYTES, true).await;
-        assert!(first.is_ok_and(|(length, _)| length == 2 * SMALL_BYTES));
-        let (second, _) = read(2 * SMALL_BYTES, true).await;
+        let sizes = |body: Received| (body.kept.len(), body.has_content);
+        let first = read(2 * SMALL_BYTES, true).await.expect("there is memory");
+        let second = read(2 * SMALL_BYTES, true).await;
         assert!(matches!(second, Err(BodyError::NoMemory)));
-        let small = read(SMALL_BYTES, true).await.0;
-        assert!(matches!(small, Ok((SMALL_BYTES, true))));
-        let unused = read(2 * SMALL_BYTES, false).await.0;
-        assert!(matches!(unused, Ok((0, true))));
-        assert!(matches!(read(0, false).await.0, Ok((0, false))));
-        drop(permit);
-        assert!(read(2 * SMALL_BYTES, true).await.0.is_ok());
+        for (length, is_used, expected) in [
+            (SMALL_BYTES, true, (SMALL_BYTES, true)),
+            (2 * SMALL_BYTES, false, (0, true)),
+            (0, false, (0, false)),
+        ] {
+            let body = read(length, is_used).await;
+            assert!(body.is_ok_and(|body| sizes(body) == expected), "{length}");
+        }
+        assert_eq!(sizes(first), (2 * SMALL_BYTES, true));
+        assert!(read(2 * SMALL_BYTES, true).await.is_ok());
     }
 
     #[tokio::test]
@@ -241,7 +248,7 @@ mod tests {
                 is_used: true,
                 client_waits: false,
             };
-            let (body, _) = reader.read(Body::from(vec![b'a'; largest]), wanted).await;
+            let body = reader.read(Body::from(vec![b'a'; largest]), wanted).await;
             assert!(body.is_ok_and(|body| body.kept.len() == largest));
         }
     }

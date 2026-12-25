@@ -125,6 +125,9 @@ pub(crate) fn router() -> Router<Arc<App>> {
 /// The wait and the answer run in a task of their own. A client that gives up
 /// then still leaves an entry in the request log, which shows where the count
 /// of the fault went. The task ends with the server.
+///
+/// There are as many places for such tasks as for connections. Without a free
+/// place, the wait ends when the client leaves.
 async fn answer(app: Arc<App>, parts: Parts, operation: Operation, endpoint: Endpoint) -> Response {
     let fault = with_request(&parts, None, |request| {
         app.emulator.take_fault(request, &operation)
@@ -140,13 +143,22 @@ async fn answer(app: Arc<App>, parts: Parts, operation: Operation, endpoint: End
     let Some(delay) = delay else {
         return finish();
     };
-    let delayed = tokio::spawn(async move {
+    let place = Arc::clone(&waiting.lasting_delays).try_acquire_owned();
+    let delayed = async move {
         tokio::select! {
             () = sleep(delay) => finish(),
             () = waiting.stopped() => DropConnection.into_response(),
         }
-    });
-    delayed
+    };
+    let Ok(place) = place else {
+        return delayed.await;
+    };
+    let lasting = async move {
+        let answer = delayed.await;
+        drop(place);
+        answer
+    };
+    tokio::spawn(lasting)
         .await
         .unwrap_or_else(|_| StatusCode::INTERNAL_SERVER_ERROR.into_response())
 }
@@ -390,6 +402,7 @@ struct Rendered {
     location: Option<String>,
     /// Whether no other site may show the page in a frame.
     is_login_page: bool,
+    is_error_page: bool,
 }
 
 impl Rendered {
@@ -416,7 +429,10 @@ impl Rendered {
             },
             Body::FormPost(shown) => html(page::form_post(&shown)),
             Body::SignedOutPage(shown) => html(page::signed_out(&shown)),
-            Body::ErrorPage(shown) => html(page::error(&shown)),
+            Body::ErrorPage(shown) => Self {
+                is_error_page: true,
+                ..html(page::error(&shown))
+            },
             Body::Redirect(address) => Self {
                 location: Some(address),
                 ..Self::default()
@@ -448,6 +464,7 @@ fn respond(app: &App, reply: Reply, endpoint: Endpoint) -> Response {
         text,
         location,
         is_login_page,
+        is_error_page,
     } = Rendered::of(reply.into_body());
     let mut response = (status, text).into_response();
     let headers = response.headers_mut();
@@ -510,7 +527,7 @@ fn respond(app: &App, reply: Reply, endpoint: Endpoint) -> Response {
     }
     let reports_code = match endpoint {
         Endpoint::Token => content_type == Some(JSON),
-        Endpoint::Authorize => content_type == Some(HTML),
+        Endpoint::Authorize => is_error_page,
         Endpoint::Metadata | Endpoint::Other => false,
     };
     if let Some(code) = code.filter(|_| reports_code) {

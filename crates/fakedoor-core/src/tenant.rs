@@ -162,6 +162,11 @@ impl Settings {
     }
 }
 
+/// The error for a `field` that has to name a service principal.
+fn no_principal(field: &str) -> ControlError {
+    ControlError::invalid(field, "no service principal has this object ID")
+}
+
 pub(crate) fn domain_conflict(index: usize) -> ControlError {
     ControlError::conflict(format!("domains[{index}]"), "the domain is in use")
 }
@@ -411,6 +416,45 @@ impl Tenant {
         Ok(())
     }
 
+    /// The ID that a request sends for a new object, or one that no object has.
+    fn object_id(&mut self, sent: Option<Guid>) -> ObjectId {
+        if let Some(id) = sent {
+            return ObjectId(id);
+        }
+        loop {
+            let id = ObjectId(self.generator.guid());
+            if !self.object_ids.contains(&id) {
+                return id;
+            }
+        }
+    }
+
+    /// The client ID that a request sends for a new object, or one that no
+    /// application and no agent identity has.
+    fn client_id(&mut self, sent: Option<Guid>) -> ClientId {
+        if let Some(id) = sent {
+            return ClientId(id);
+        }
+        loop {
+            let id = ClientId(self.generator.guid());
+            if !self.has_client_id(id) {
+                return id;
+            }
+        }
+    }
+
+    fn has_client_id(&self, id: ClientId) -> bool {
+        self.registration(id).is_some() || self.agent_identities.contains_key(&id)
+    }
+
+    /// The API whose service principal the field `resourceId` names.
+    fn resource_of_principal(&self, id: ObjectId) -> Result<&Application, ControlError> {
+        self.principal_ids
+            .get(&id)
+            .and_then(|app_id| self.registration(*app_id))
+            .ok_or_else(|| no_principal("resourceId"))
+    }
+
     fn reserve_object_id(&mut self, id: ObjectId) -> Result<(), ControlError> {
         self.check_room(1)?;
         if !self.object_ids.insert(id) {
@@ -592,7 +636,9 @@ impl Tenant {
         mut spec: ApplicationSpec,
     ) -> Result<&Application, ControlError> {
         let auto_approve_user = self.auto_approve_user(spec.take_auto_approve_user())?;
-        let mut application = Application::from_spec(spec, &mut self.generator)?;
+        let app_id = self.client_id(spec.app_id);
+        let id = self.object_id(spec.id);
+        let mut application = Application::from_spec(app_id, id, spec, &mut self.generator)?;
         auto_approve_user.apply_to_option(&mut application.auto_approve_user);
         self.refuse_taken_client_id(application.app_id)?;
         self.refuse_taken_identifier_uris(&application)?;
@@ -607,7 +653,7 @@ impl Tenant {
 
     /// Refuses the client ID of an application or of an agent identity.
     fn refuse_taken_client_id(&self, app_id: ClientId) -> Result<(), ControlError> {
-        if self.registration(app_id).is_some() || self.agent_identities.contains_key(&app_id) {
+        if self.has_client_id(app_id) {
             return Err(ControlError::conflict(
                 "appId",
                 "another application or agent identity has this client ID",
@@ -740,7 +786,8 @@ impl Tenant {
                 "the application has a service principal",
             ));
         }
-        let principal = ServicePrincipal::from_spec(app_id, spec, &mut self.generator);
+        let id = self.object_id(spec.id);
+        let principal = ServicePrincipal::from_spec(app_id, id, spec);
         self.reserve_object_id(principal.id)?;
         self.principal_ids.insert(principal.id, app_id);
         Ok(self
@@ -842,7 +889,7 @@ impl Tenant {
         spec: &AppRoleAssignmentSpec,
     ) -> Result<&AppRoleAssignment, ControlError> {
         let assignment = AppRoleAssignment {
-            id: ObjectId(spec.id.unwrap_or_else(|| self.generator.guid())),
+            id: self.object_id(spec.id),
             principal_id: ObjectId(spec.principal_id),
             resource_id: ObjectId(spec.resource_id),
             app_role_id: RoleId(spec.app_role_id),
@@ -856,13 +903,7 @@ impl Tenant {
                     "no user, group, or service principal has this object ID",
                 )
             })?;
-        let resource = self
-            .principal_ids
-            .get(&assignment.resource_id)
-            .and_then(|app_id| self.registration(*app_id))
-            .ok_or_else(|| {
-                ControlError::invalid("resourceId", "no service principal has this object ID")
-            })?;
+        let resource = self.resource_of_principal(assignment.resource_id)?;
         if !resource.has_role_for(member, assignment.app_role_id) {
             return Err(ControlError::invalid(
                 "appRoleId",

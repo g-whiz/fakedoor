@@ -185,7 +185,7 @@ fn algorithm(name: &str) -> Option<&'static RsaParameters> {
 }
 
 /// Reads one part of a JWT, a JSON object in base64url.
-fn part<T: DeserializeOwned>(encoded: &str) -> Option<T> {
+pub(crate) fn part<T: DeserializeOwned>(encoded: &str) -> Option<T> {
     let json = BASE64_URL_SAFE_NO_PAD.decode(encoded).ok()?;
     let Object(value) = serde_json::from_slice(&json).ok()?;
     Some(value)

@@ -252,7 +252,7 @@ for mode in "${modes[@]}"; do
     fi
     suite "${mode}" python 's/^=* ?([0-9]+) passed.*/\1/p' \
         "${output}/venv/bin/python" -m pytest --rootdir "${root}/contract/python" "${root}/contract/python" || status=1
-    suite "${mode}" go 's/^--- PASS: .*/1/p' "${output}/go.test" -test.v -test.timeout=300s || status=1
+    suite "${mode}" go 's/^ *--- PASS: .*/1/p' "${output}/go.test" -test.v -test.timeout=300s || status=1
     if [[ -n "${with_image}" ]]; then
         stop_emulator "${mode}" || status=1
         check_image_output "${mode}" || status=1

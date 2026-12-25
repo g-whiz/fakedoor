@@ -1,6 +1,7 @@
 //! The parameter `scope` of requests for a user.
 
 use crate::error::{Aadsts, Failure};
+use crate::form::words;
 use crate::id::{ClientId, ObjectId};
 use crate::metadata::OIDC_SCOPES;
 use crate::model::{Application, GRAPH_URI};
@@ -93,15 +94,24 @@ fn split<'a>(tenant: &Tenant, scope: &'a str) -> (&'a str, &'a str) {
 /// The resource of the first scope that is no OIDC scope. A request with only
 /// those is for Microsoft Graph.
 pub(crate) fn first_resource<'a>(tenant: &Tenant, scope: &'a str) -> &'a str {
-    scope
-        .split_whitespace()
-        .find(|scope| !OIDC_SCOPES.contains(scope))
+    words(scope)
+        .find(|scope| oidc_scope(tenant, scope).is_none())
         .map_or(GRAPH_URI, |scope| split(tenant, scope).0)
 }
 
-/// The OIDC scope with this name.
-fn oidc_scope(name: &str) -> Option<&'static str> {
-    OIDC_SCOPES.into_iter().find(|known| *known == name)
+/// The name of an OIDC scope, which a request writes alone or with Microsoft
+/// Graph as its resource. The short name needs no service principal of
+/// Microsoft Graph.
+pub(crate) fn oidc_scope(tenant: &Tenant, scope: &str) -> Option<&'static str> {
+    let (identifier, name) = split(tenant, scope);
+    let is_of_graph = |identifier| {
+        tenant
+            .resource(identifier)
+            .is_some_and(|(resource, _)| tenant.is_graph(resource))
+    };
+    OIDC_SCOPES
+        .into_iter()
+        .find(|known| *known == scope || (*known == name && is_of_graph(identifier)))
 }
 
 impl RequestedResource {
@@ -133,7 +143,7 @@ impl ScopeRequest {
         text: &str,
     ) -> Result<Self, Failure> {
         let mut request = Self::default();
-        for scope in text.split_whitespace() {
+        for scope in words(text) {
             request.add(tenant, client, text, scope)?;
         }
         let has_default = request
@@ -163,17 +173,18 @@ impl ScopeRequest {
         text: &str,
         scope: &str,
     ) -> Result<(), Failure> {
-        if UNSUPPORTED.contains(&scope) {
-            return Err(invalid(text));
-        }
-        let (identifier, name) = split(tenant, scope);
-        let (resource, _) = tenant.known_resource(identifier)?;
-        let is_graph = tenant.is_graph(resource);
-        if is_graph && let Some(name) = oidc_scope(name) {
+        if let Some(name) = oidc_scope(tenant, scope) {
+            tenant.known_resource(GRAPH_URI)?;
             if !self.oidc.contains(&name) {
                 self.oidc.push(name);
             }
             return Ok(());
+        }
+        let (identifier, name) = split(tenant, scope);
+        let (resource, _) = tenant.known_resource(identifier)?;
+        let is_graph = tenant.is_graph(resource);
+        if is_graph && UNSUPPORTED.contains(&name) {
+            return Err(invalid(text));
         }
         let is_default = name == DEFAULT;
         if is_default && resource.app_id == client.app_id {

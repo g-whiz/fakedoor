@@ -42,8 +42,8 @@ impl Secrets {
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase", default)]
 pub(crate) struct ApplicationSpec {
-    app_id: Option<Guid>,
-    id: Option<Guid>,
+    pub(crate) app_id: Option<Guid>,
+    pub(crate) id: Option<Guid>,
     display_name: Property<String>,
     identifier_uris: Property<Vec<String>>,
     sign_in_audience: Property<SignInAudience>,
@@ -247,11 +247,11 @@ pub(crate) struct Application {
 
 impl Application {
     pub(crate) fn from_spec(
+        app_id: ClientId,
+        id: ObjectId,
         spec: ApplicationSpec,
         generator: &mut Generator,
     ) -> Result<Self, ControlError> {
-        let app_id = ClientId(spec.app_id.unwrap_or_else(|| generator.guid()));
-        let id = ObjectId(spec.id.unwrap_or_else(|| generator.guid()));
         let mut application = Self::empty(app_id, id);
         application.apply(spec, generator)?;
         Ok(application)
@@ -924,7 +924,7 @@ struct OptionalClaimsView<'a> {
 #[serde(deny_unknown_fields, rename_all = "camelCase", default)]
 pub(crate) struct ServicePrincipalSpec {
     pub(crate) app_id: Option<Guid>,
-    id: Option<Guid>,
+    pub(crate) id: Option<Guid>,
     app_role_assignment_required: Property<bool>,
 }
 
@@ -948,16 +948,12 @@ impl ServicePrincipalSpec {
 }
 
 impl ServicePrincipal {
-    pub(crate) fn from_spec(
-        app_id: ClientId,
-        spec: &ServicePrincipalSpec,
-        generator: &mut Generator,
-    ) -> Self {
+    pub(crate) fn from_spec(app_id: ClientId, id: ObjectId, spec: &ServicePrincipalSpec) -> Self {
         let mut required = false;
         spec.app_role_assignment_required.apply_to(&mut required);
         Self {
             app_id,
-            id: ObjectId(spec.id.unwrap_or_else(|| generator.guid())),
+            id,
             app_role_assignment_required: required,
         }
     }

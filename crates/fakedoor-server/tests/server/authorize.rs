@@ -169,6 +169,7 @@ async fn response_arrives_in_the_requested_mode() {
     assert!(answer.text.contains(form), "{}", answer.text);
     assert!(answer.text.contains("value=\"&quot;&#39;&amp;\""));
     assert_eq!(answer.header("x-frame-options"), None);
+    assert_eq!(answer.header("x-ms-clientdata"), None);
     let refused = browser
         .open(&[("redirect_uri", "https://app.example"), ("state", state)])
         .await;
@@ -231,6 +232,21 @@ async fn wrong_parameter_is_reported_to_the_client_before_anyone_signs_in() {
     server.client.change(Method::PATCH, &path, &own).await;
     let answer = browser.open(&[("scope", "api://web/.default")]).await;
     assert_error_response(&answer, "invalid_request", 90009);
+}
+
+#[tokio::test]
+async fn scope_of_microsoft_graph_means_the_same_in_its_full_form() {
+    let server = TestServer::seeded(&seed()).await;
+    let mut browser = Browser::new(&server);
+    for prefix in ["", "https://graph.microsoft.com/"] {
+        for name in ["address", "phone"] {
+            let scope = format!("openid {prefix}{name}");
+            let answer = browser.open(&[("scope", &scope)]).await;
+            assert_error_response(&answer, "invalid_scope", 70011);
+        }
+    }
+    let joined = browser.open(&[("scope", "openid\tprofile")]).await;
+    assert_unmodelled(&joined, "scope with this permission of Microsoft Graph");
 }
 
 #[tokio::test]
@@ -314,6 +330,8 @@ async fn unknown_client_or_address_is_reported_after_the_sign_in_and_never_by_re
         let answer = browser.submit(&login, Some("Ada"), "sign-in").await;
         assert_error_page(&answer, code);
         assert_error_page(&browser.open(&silent).await, code);
+        let repeated = browser.open(&[changes[0], ("max_age", "0")]).await;
+        assert!(is_login_page(&repeated), "{changes:?}: {}", repeated.text);
         assert_error_page(&browser.submit(&login, None, "cancel").await, code);
     }
 }
@@ -886,4 +904,69 @@ async fn nonce_beyond_its_limit_is_refused_on_a_page() {
     assert_eq!(answer.status, StatusCode::BAD_REQUEST);
     let reason = "fakedoor refused the request, because `nonce` is longer than 2048 bytes.";
     assert!(answer.text.contains(reason), "{}", answer.text);
+}
+
+#[tokio::test]
+async fn refused_sign_in_of_a_disabled_user_keeps_the_session_of_the_browser() {
+    let server = TestServer::seeded(&numbered_seed()).await;
+    let mut browser = Browser::new(&server);
+    let login = browser.open(&[]).await;
+    let foreign = [("redirect_uri", "https://evil.example/")];
+    let foreign = browser.open(&foreign).await;
+    code(&browser.sign_in(&[], "Ben").await);
+    let disabled = json!({"accountEnabled": false});
+    let ada = format!("/users/{ADA}");
+    server.client.change(Method::PATCH, &ada, &disabled).await;
+    let refused = browser.submit(&login, Some("Ada"), "sign-in").await;
+    assert_error_page(&refused, 50057);
+    assert_eq!(refused.header("set-cookie"), None);
+    let refused = browser.submit(&foreign, Some("Ada"), "sign-in").await;
+    assert_error_page(&refused, 50011);
+    assert_eq!(refused.header("set-cookie"), None);
+
+    let client = format!("/applications/{CLIENT}");
+    let approve = json!({"autoApproveUser": ADA});
+    server.client.change(Method::PATCH, &client, &approve).await;
+    let refused = browser.open(&[("prompt", "login")]).await;
+    assert_error_page(&refused, 50057);
+    assert_eq!(refused.header("set-cookie"), None);
+    code(&browser.open(&[("prompt", "none")]).await);
+}
+
+#[tokio::test]
+async fn consent_gets_an_id_that_no_object_of_a_repeated_seed_has() {
+    let mut seed = numbered_seed();
+    seed["tenants"][0]["seed"] = json!(7);
+    seed["tenants"][0]["groups"] = json!([{"id": GRAPH, "displayName": "Buyers"}]);
+    for _ in 0..2 {
+        let server = TestServer::seeded(&seed).await;
+        code(&Browser::new(&server).sign_in(&[], "Ada").await);
+        let grants = server.client.read("/oauth2PermissionGrants").await;
+        let second = &grants["value"][1]["id"];
+        assert!(second.is_string(), "{grants}");
+        let group = &mut seed["tenants"][0]["groups"][0];
+        assert_ne!(group["id"], *second);
+        *group = json!({"id": second, "displayName": "Buyers"});
+    }
+}
+
+#[tokio::test]
+async fn consent_page_prefers_the_texts_for_users_and_falls_back_to_the_others() {
+    let mut seed = seed();
+    seed["tenants"][0]["applications"][1]["api"]["oauth2PermissionScopes"] = json!([
+        {"value": "read", "userConsentDisplayName": "user name",
+         "userConsentDescription": "user description",
+         "adminConsentDisplayName": "unseen name",
+         "adminConsentDescription": "unseen description"},
+        {"value": "write", "adminConsentDescription": "admin description"},
+    ]);
+    let server = TestServer::seeded(&seed).await;
+    let mut browser = Browser::new(&server);
+    let scope = [("scope", "api://orders/read api://orders/write")];
+    let login = browser.open(&scope).await;
+    let page = browser.submit(&login, Some("Ada"), "sign-in").await;
+    for text in ["user name", "user description", "admin description"] {
+        assert!(page.text.contains(text), "{text}: {}", page.text);
+    }
+    assert!(!page.text.contains("unseen"), "{}", page.text);
 }

@@ -2,7 +2,7 @@
 //! signs in.
 
 use crate::error::{Aadsts, Failure, Target};
-use crate::form::Form;
+use crate::form::{Form, words};
 use crate::id::{ClientId, ObjectId};
 use crate::redirect_uri::Platform;
 use crate::return_address::{ResponseMode, ReturnAddress};
@@ -93,7 +93,7 @@ pub(super) struct Details {
 /// Finds the client and its redirect URI.
 ///
 /// The outer error ends the request at once. The inner one waits until the
-/// user has signed in, as in Entra ID.
+/// user has signed in.
 pub(super) fn find_client(
     tenant: &Tenant,
     form: &Form,
@@ -185,13 +185,7 @@ impl Details {
         if prompt == Some(Prompt::SelectAccount) && form.get("login_hint").is_some() {
             return Err(unmodelled("login_hint with prompt 'select_account'"));
         }
-        let max_age = match form.get("max_age") {
-            None => None,
-            Some(text) if text.bytes().all(|byte| byte.is_ascii_digit()) => {
-                Some(text.parse().unwrap_or(u64::MAX))
-            }
-            Some(_) => return Err(unsupported("max_age").into()),
-        };
+        let max_age = read_max_age(form)?;
         let challenge = read_challenge(form)?;
         let nonce = form.get("nonce");
         if nonce.is_some_and(|nonce| nonce.len() > LONGEST_NONCE_BYTES) {
@@ -214,6 +208,19 @@ impl Details {
     }
 }
 
+/// Reads the longest time in seconds since the sign-in that the client accepts.
+pub(super) fn read_max_age(form: &Form) -> Result<Option<u64>, Aadsts> {
+    match form.get("max_age") {
+        None => Ok(None),
+        Some(text) if text.bytes().all(|byte| byte.is_ascii_digit()) => {
+            Ok(Some(text.parse().unwrap_or(u64::MAX)))
+        }
+        Some(_) => Err(Aadsts::UnsupportedValue {
+            parameter: "max_age",
+        }),
+    }
+}
+
 fn check_response_type(form: &Form) -> Result<(), Failure> {
     let response_type = form.get("response_type").ok_or(Aadsts::ParameterMissing {
         parameter: "response_type",
@@ -221,7 +228,7 @@ fn check_response_type(form: &Form) -> Result<(), Failure> {
     if response_type == "code" {
         return Ok(());
     }
-    let mut parts = response_type.split_whitespace();
+    let mut parts = words(response_type);
     if parts.any(|part| ["id_token", "token"].contains(&part)) {
         return Err(Failure::unmodelled(
             "unsupported_response_type",

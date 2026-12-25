@@ -148,7 +148,7 @@ mod tests {
     }
 
     #[tokio::test(start_paused = true)]
-    async fn only_a_failure_of_the_server_pauses_and_a_run_of_them_is_reported_once() {
+    async fn only_a_failure_of_the_server_pauses_and_each_run_of_them_is_reported_once() {
         let (mut listener, lines) = listener(Duration::from_secs(1)).await;
         for (error, pause) in [
             (ErrorKind::ConnectionAborted, Duration::ZERO),
@@ -159,10 +159,14 @@ mod tests {
             listener.on_tcp(Err(io::Error::from(error))).await;
             assert_eq!(start.elapsed(), pause, "{error}");
         }
+        let address = listener.tcp.local_addr().expect("the socket is bound");
+        let _client = TcpStream::connect(address).await.expect("it listens");
+        let accepted = listener.tcp.accept().await;
+        listener.on_tcp(accepted).await;
+        let error = io::Error::from(ErrorKind::OutOfMemory);
+        listener.on_tcp(Err(error)).await;
         drop(listener);
-        assert_eq!(
-            lines.into_text(),
-            r#"{"error":{"code":"acceptFailed","message":"cannot accept connections: out of memory"}}"#
-        );
+        let line = r#"{"error":{"code":"acceptFailed","message":"cannot accept connections: out of memory"}}"#;
+        assert_eq!(lines.into_text(), format!("{line}\n{line}"));
     }
 }

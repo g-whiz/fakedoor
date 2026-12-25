@@ -2,10 +2,9 @@
 
 use std::fmt;
 
-use base64::Engine;
-use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
 
+use crate::assertion::part;
 use crate::emulator::{Emulator, injected_failure};
 use crate::error::Failure;
 use crate::fault::{Endpoint, Traits};
@@ -30,9 +29,7 @@ impl BearerToken {
     /// Reads the claims without a check of the signature, only to find the
     /// tenant and the client that they name.
     fn peek(&self) -> Option<Origin> {
-        let claims = self.0.as_ref()?.split('.').nth(1)?;
-        let json = BASE64_URL_SAFE_NO_PAD.decode(claims).ok()?;
-        serde_json::from_slice(&json).ok()
+        part(self.0.as_ref()?.split('.').nth(1)?)
     }
 }
 
@@ -97,7 +94,8 @@ impl GraphClaims {
     }
 }
 
-/// The body of the response, with its fields in the order of Entra ID.
+/// The body of the response. The order of the fields is the order in the JSON,
+/// which is that of Entra ID.
 #[derive(Serialize)]
 struct Description<'a> {
     sub: String,
@@ -136,19 +134,27 @@ impl Emulator {
     /// Answers `/oidc/userinfo`, whose path names no tenant.
     pub(crate) fn user_info(&self, request: &Request<'_>, token: &BearerToken) -> Reply {
         let mut parameters = Parameters::default();
-        parameters.add_names(&request.query, &[]);
+        parameters.add_names(&request.query, &["client-request-id"]);
         let client = token.peek().and_then(|origin| origin.appid);
         parameters.set_client(client);
-        self.exchange_in(&segment(token), request, parameters, None, |tenant, now| {
-            if let Some(failure) = injected_failure(request) {
-                return Err(failure);
-            }
-            tenant
-                .and_then(|tenant| {
-                    GraphClaims::read(tenant, self.keys(), token, now)?.describe(tenant)
-                })
-                .ok_or(Failure::InvalidAccessToken)
-        })
+        let client_request_id = request.query.get("client-request-id");
+        let segment = segment(token);
+        self.exchange_in(
+            &segment,
+            request,
+            parameters,
+            client_request_id,
+            |tenant, now| {
+                if let Some(failure) = injected_failure(request) {
+                    return Err(failure);
+                }
+                tenant
+                    .and_then(|tenant| {
+                        GraphClaims::read(tenant, self.keys(), token, now)?.describe(tenant)
+                    })
+                    .ok_or(Failure::InvalidAccessToken)
+            },
+        )
         .into_reply(|body| body)
     }
 }

@@ -207,14 +207,23 @@ impl Faults {
         spec: FaultSpec,
         generator: &mut Generator,
     ) -> Result<&Fault, ControlError> {
-        let fault = Fault::from_spec(spec, self.longest_delay, generator)?;
+        let is_taken = |id| self.entries.iter().any(|other| other.id == id);
+        let id = spec.id.unwrap_or_else(|| {
+            loop {
+                let id = generator.guid();
+                if !is_taken(id) {
+                    break id;
+                }
+            }
+        });
+        let fault = Fault::from_spec(id, spec, self.longest_delay)?;
         if self.entries.len() >= MOST_FAULTS {
             return Err(ControlError::new(
                 ControlErrorCode::LimitExceeded,
                 format!("the tenant holds the limit of {MOST_FAULTS} faults"),
             ));
         }
-        if self.entries.iter().any(|other| other.id == fault.id) {
+        if is_taken(fault.id) {
             return Err(ControlError::conflict("id", "another fault has this ID"));
         }
         Ok(self.entries.push_back_mut(fault))
@@ -284,11 +293,7 @@ impl Fault {
         is_possible && self.criteria.match_traits(traits, is_same_resource)
     }
 
-    fn from_spec(
-        spec: FaultSpec,
-        longest_delay: Duration,
-        generator: &mut Generator,
-    ) -> Result<Self, ControlError> {
+    fn from_spec(id: Guid, spec: FaultSpec, longest_delay: Duration) -> Result<Self, ControlError> {
         let criteria = spec
             .criteria
             .map_or_else(Criteria::default, |Object(criteria)| criteria);
@@ -331,7 +336,7 @@ impl Fault {
         let Object(outcome) = spec.outcome;
         let endpoint = criteria.endpoint;
         Ok(Self {
-            id: spec.id.unwrap_or_else(|| generator.guid()),
+            id,
             criteria,
             count,
             outcome: outcome

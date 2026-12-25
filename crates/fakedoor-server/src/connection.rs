@@ -207,3 +207,53 @@ async fn serve(
         drop(connection.await);
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use std::future::poll_fn;
+    use std::io::{self, ErrorKind};
+    use std::task::Poll;
+    use std::time::Duration;
+
+    use tokio::time::advance;
+
+    use super::WriteLimit;
+
+    const LIMIT: Duration = Duration::from_secs(60);
+
+    async fn check(writer: &mut WriteLimit<()>, has_written: bool) -> Poll<io::Result<()>> {
+        poll_fn(|context| {
+            let written = if has_written {
+                Poll::Ready(Ok(()))
+            } else {
+                Poll::Pending
+            };
+            Poll::Ready(writer.check(context, written))
+        })
+        .await
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn write_ends_at_one_long_pause_and_not_at_several_short_ones() {
+        let mut writer = WriteLimit {
+            stream: (),
+            limit: LIMIT,
+            timer: None,
+        };
+        for _ in 0..3 {
+            assert!(check(&mut writer, false).await.is_pending());
+            advance(LIMIT * 2 / 3).await;
+            assert!(check(&mut writer, false).await.is_pending());
+            assert!(matches!(
+                check(&mut writer, true).await,
+                Poll::Ready(Ok(()))
+            ));
+        }
+        assert!(check(&mut writer, false).await.is_pending());
+        advance(LIMIT).await;
+        let Poll::Ready(Err(error)) = check(&mut writer, false).await else {
+            panic!("the write goes on");
+        };
+        assert_eq!(error.kind(), ErrorKind::TimedOut);
+    }
+}

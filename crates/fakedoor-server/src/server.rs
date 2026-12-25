@@ -20,7 +20,7 @@ use fakedoor_core::{BaseUrl, Emulator, Entropy, UnixTime};
 use rustls::ServerConfig;
 use time::OffsetDateTime;
 use tokio::net::TcpStream;
-use tokio::sync::watch;
+use tokio::sync::{Semaphore, watch};
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
 
@@ -50,6 +50,8 @@ pub(crate) struct App {
     pub(crate) protocol_body_bytes: usize,
     pub(crate) control_body_bytes: usize,
     bodies: BodyReader,
+    /// The places for delays that go on when their client leaves.
+    pub(crate) lasting_delays: Arc<Semaphore>,
     pub(crate) log: ProcessLog,
     /// Closes when the server stops, which ends the delays of faults.
     running: watch::Receiver<()>,
@@ -190,6 +192,9 @@ impl Server {
                     config.body_timeout,
                     login_body_bytes(config.protocol_body_bytes).max(config.control_body_bytes),
                 ),
+                lasting_delays: Arc::new(Semaphore::new(
+                    config.connections.get().min(Semaphore::MAX_PERMITS),
+                )),
                 log,
                 running: is_running,
             }),
@@ -317,7 +322,7 @@ async fn receive_body(State(app): State<Arc<App>>, request: HttpRequest, next: N
         client_waits: request.headers().contains_key(EXPECT),
     };
     let (mut parts, body) = request.into_parts();
-    let (body, _permit) = app.bodies.read(body, wanted).await;
+    let body = app.bodies.read(body, wanted).await;
     let is_complete = body.is_ok();
     parts.extensions.insert(ReceivedBody(body));
     let mut response = next

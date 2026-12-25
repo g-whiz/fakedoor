@@ -4,7 +4,7 @@
 use crate::form::encode;
 use crate::page::FormPost;
 use crate::redirect_uri::with_path;
-use crate::reply::Body;
+use crate::reply::{Body, Outcome};
 
 /// How the parameters of a response travel.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -52,11 +52,8 @@ pub(crate) fn with_query(uri: &str, parameters: &[(&str, &str)]) -> String {
 }
 
 impl ReturnAddress {
-    pub(crate) const fn status(&self) -> u16 {
-        match self.mode {
-            ResponseMode::Query | ResponseMode::Fragment => 302,
-            ResponseMode::FormPost => 200,
-        }
+    pub(crate) fn status(&self) -> u16 {
+        self.respond(&[], &[]).status()
     }
 
     /// Sends `first`, then `state`, then `last` to the client.

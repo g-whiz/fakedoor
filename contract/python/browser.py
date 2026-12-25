@@ -62,11 +62,7 @@ class Browser:
         return self
 
     def response_to(self, redirect_uri):
-        """What the application receives at its redirect URI, in either form."""
-        if self._response.status_code == 302:
-            address, _, query = self._response.headers["Location"].partition("?")
-            assert address == redirect_uri
-            return dict(urllib.parse.parse_qsl(query.removesuffix("#"), strict_parsing=True))
+        """What the application receives at its redirect URI from a form post."""
         page = _Page(self._response.text)
         assert page.action == redirect_uri, self._response.text
         return page.hidden

@@ -160,3 +160,13 @@ async fn user_info_has_only_two_methods() {
         assert_eq!(answer.header("allow"), Some("GET, POST"));
     }
 }
+
+#[tokio::test]
+async fn user_info_repeats_the_request_id_of_the_query() {
+    let server = TestServer::seeded(&seed_with_public_client()).await;
+    let path = format!("{PATH}?client-request-id={ADA}");
+    let answer = server.client.get(&path).await;
+    assert_eq!(answer.header("client-request-id"), Some(ADA));
+    let inner = &answer.json()["error"]["innerError"];
+    assert_eq!(inner["client-request-id"], ADA);
+}

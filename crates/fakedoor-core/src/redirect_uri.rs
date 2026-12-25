@@ -10,7 +10,8 @@ const MOST_URIS: usize = 256;
 const LONGEST_URI: usize = 256;
 const LONGEST_PORT: usize = 5;
 
-/// The characters that Entra ID supports in no redirect URI.
+/// The characters that Entra ID does not support in a redirect URI, and the
+/// wildcard, which it does support and the emulator does not.
 const UNSUPPORTED: [char; 8] = ['!', '$', '\'', '(', ')', ',', ';', '*'];
 
 /// Schemes whose address a browser runs or shows in place of leaving the page.

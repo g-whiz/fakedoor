@@ -112,7 +112,7 @@ impl Config {
         self
     }
 
-    /// Sets the largest numbers of stored objects.
+    /// Sets the limits on stored objects and on the delays of faults.
     #[must_use]
     pub const fn with_limits(mut self, limits: Limits) -> Self {
         self.limits = limits;

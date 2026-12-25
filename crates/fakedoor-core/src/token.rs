@@ -12,16 +12,15 @@ use crate::code_grant::{self, requesting_client};
 use crate::emulator::{Emulator, require_tenant};
 use crate::error::{Aadsts, Failure};
 use crate::fault::{Endpoint, Traits};
-use crate::form::{Form, FormBody};
+use crate::form::{Form, FormBody, words};
 use crate::id::{ClientId, Guid};
 use crate::keys::{ActiveKey, KeyRing};
 use crate::log::Parameters;
-use crate::metadata::OIDC_SCOPES;
 use crate::model::GRAPH_URI;
 use crate::on_behalf_of::{self, Trusted, user_in};
 use crate::refresh_grant;
 use crate::reply::{Body, Outcome, Reply, Request};
-use crate::scope::first_resource;
+use crate::scope::{first_resource, oidc_scope};
 use crate::tenant::Tenant;
 
 const PARAMETERS: [&str; 22] = [
@@ -160,7 +159,7 @@ pub(crate) fn traits(trusted: Trusted<'_>, body: &FormBody, basic: &BasicCredent
         (Some(scope), _) if is_on_behalf_of || grant.is_some() => {
             Some(first_resource(tenant, scope).to_owned())
         }
-        (Some(scope), _) => requested_resource(scope).ok().map(str::to_owned),
+        (Some(scope), _) => requested_resource(tenant, scope).ok().map(str::to_owned),
         (None, Some(grant)) => {
             let resource = grant.scopes.resources.first();
             Some(resource.map_or(GRAPH_URI.to_owned(), |resource| resource.app_id.to_string()))
@@ -314,12 +313,12 @@ fn client_credentials(tenant: &mut Tenant, request: &TokenRequest<'_>) -> Result
         .as_ref()
         .ok_or(Aadsts::CredentialMissing)?;
     let scope = form
-        .get("scope")
+        .get_text("scope")
         .ok_or(Aadsts::FieldMissing { name: "scope" })?;
     let (client, principal) = requesting_client(tenant, request, identifier)?;
     let client_auth = credential.check((identifier, client), tenant, &request.circumstances)?;
     let has_capability = asks_for_client_capability(form, tenant)?;
-    let identifier = requested_resource(scope)?;
+    let identifier = requested_resource(tenant, scope)?;
     let (resource, resource_principal) = tenant.known_resource(identifier)?;
     if resource_principal.app_role_assignment_required
         && !tenant.is_assigned(principal.id, resource, resource_principal.id)
@@ -416,10 +415,8 @@ fn without_client_capability(claims: &Value) -> Option<[Value; 2]> {
 /// The resource of the one `{resource}/.default` in `scope`.
 ///
 /// The OIDC scopes have no effect, because MSAL Go adds them to every request.
-fn requested_resource(scope: &str) -> Result<&str, Aadsts> {
-    let mut scopes = scope
-        .split_whitespace()
-        .filter(|name| !OIDC_SCOPES.contains(name));
+fn requested_resource<'a>(tenant: &Tenant, scope: &'a str) -> Result<&'a str, Aadsts> {
+    let mut scopes = words(scope).filter(|scope| oidc_scope(tenant, scope).is_none());
     let first = scopes.next().unwrap_or_default();
     if scopes.next().is_some() {
         return Err(Aadsts::InvalidScope {

@@ -6,7 +6,6 @@ use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
 
 use crate::control::{ControlError, Property};
-use crate::entropy::Generator;
 use crate::id::{Guid, ObjectId};
 use crate::model::refuse_change;
 use crate::session::Revocations;
@@ -24,7 +23,7 @@ enum UserType {
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase", default)]
 pub(crate) struct UserSpec {
-    id: Option<Guid>,
+    pub(crate) id: Option<Guid>,
     user_principal_name: Property<String>,
     mail_nickname: Property<String>,
     account_enabled: Property<bool>,
@@ -117,10 +116,7 @@ pub(crate) fn name_key(principal_name: &str) -> String {
 }
 
 impl User {
-    pub(crate) fn from_spec(
-        spec: UserSpec,
-        generator: &mut Generator,
-    ) -> Result<Self, ControlError> {
+    pub(crate) fn from_spec(id: ObjectId, spec: UserSpec) -> Result<Self, ControlError> {
         if !matches!(spec.user_principal_name, Property::Set(_)) {
             return Err(ControlError::invalid(
                 "",
@@ -128,7 +124,7 @@ impl User {
             ));
         }
         let mut user = Self {
-            id: ObjectId(spec.id.unwrap_or_else(|| generator.guid())),
+            id,
             principal_name: String::new(),
             mail_nickname: None,
             is_enabled: true,

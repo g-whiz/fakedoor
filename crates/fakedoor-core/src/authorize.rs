@@ -9,12 +9,12 @@ use std::sync::Arc;
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 
-use self::parameters::{Details, KnownClient, PARAMETERS, Prompt, find_client};
+use self::parameters::{Details, KnownClient, PARAMETERS, Prompt, find_client, read_max_age};
 use crate::emulator::{Emulator, injected_failure, require_tenant};
 use crate::error::{Aadsts, Failure};
 use crate::fault::{Endpoint, Traits};
 use crate::form::{Form, FormBody};
-use crate::id::{ClientId, Guid, ObjectId};
+use crate::id::{Guid, ObjectId};
 use crate::log::Parameters;
 use crate::model::Application;
 use crate::page::{Account, Action, ConsentPage, LoginPage, Permission};
@@ -62,11 +62,14 @@ struct Visit<'a> {
     session: Option<SessionToken>,
 }
 
-/// What is known about the user of a request.
-enum Arrival {
+/// The user of a request, who can be disabled.
+enum Visitor {
+    /// The user of the session that the browser has and the request accepts.
     SignedIn(SignIn),
-    /// A person has to choose an account first.
-    NeedsPage,
+    /// The user that the person picked, or that signs in without a person.
+    Chosen(ObjectId),
+    /// Nobody, until a person chooses an account.
+    Unknown,
 }
 
 /// The parameters of a form post: those of the authorize request that it
@@ -193,31 +196,80 @@ pub(crate) fn traits(
     now: UnixTime,
 ) -> Traits {
     let (form, step) = login.map_or((form, Step::Open), |login| (&login.original, login.step));
-    let client = form.get("client_id").and_then(Guid::parse);
-    let chosen = match step {
-        Step::SignIn(user) => user,
-        Step::Open | Step::Cancel | Step::Consent { .. } => tenant
-            .sign_ins
-            .current(tenant.id, browser, now)
-            .map(|sign_in| sign_in.user)
-            .or_else(|| {
-                let client = tenant.application(ClientId(client?)).ok()?;
-                client.auto_approve_user
-            })
-            .map(|user| user.0),
+    let user = match find_visitor(tenant, form, step, browser, now) {
+        Visitor::SignedIn(sign_in) => Some(sign_in.user.0),
+        Visitor::Chosen(user) => Some(user.0),
+        Visitor::Unknown => None,
     };
     let text = |name| form.get(name).map(str::to_owned);
     Traits {
-        app_id: client,
-        user_id: chosen,
-        scope: text("scope"),
+        app_id: form.get("client_id").and_then(Guid::parse),
+        user_id: user,
+        scope: form.get_text("scope").map(str::to_owned),
         resource: form
-            .get("scope")
+            .get_text("scope")
             .map(|scope| first_resource(tenant, scope).to_owned()),
         reply_address: text("redirect_uri"),
         response_type: text("response_type"),
         ..Traits::of(Endpoint::Authorize)
     }
+}
+
+/// Finds the user of a request, for its own checks and for the faults.
+fn find_visitor(
+    tenant: &Tenant,
+    form: &Form,
+    step: Step,
+    browser: &Browser,
+    now: UnixTime,
+) -> Visitor {
+    let prompt = Prompt::read(form).ok().flatten();
+    let current = tenant
+        .sign_ins
+        .current(tenant.id, browser, now)
+        .filter(|sign_in| tenant.user(sign_in.user).is_ok());
+    let usable = match step {
+        Step::Open => current.filter(|sign_in| is_usable(tenant, form, prompt, sign_in, now)),
+        Step::Consent { session, .. } => {
+            current.filter(|sign_in| session == Some(sign_in.session_id))
+        }
+        Step::SignIn(_) | Step::Cancel => None,
+    };
+    if let Some(sign_in) = usable {
+        return Visitor::SignedIn(sign_in.clone());
+    }
+    let chosen = match step {
+        Step::SignIn(user) => user.map(ObjectId),
+        Step::Open if prompt != Some(Prompt::None) => form
+            .get("client_id")
+            .and_then(|identifier| tenant.client(identifier).ok())
+            .and_then(|(client, _)| client.auto_approve_user),
+        Step::Open | Step::Cancel | Step::Consent { .. } => None,
+    };
+    chosen
+        .filter(|user| tenant.user(*user).is_ok())
+        .map_or(Visitor::Unknown, Visitor::Chosen)
+}
+
+/// Whether the request accepts the session as it is.
+fn is_usable(
+    tenant: &Tenant,
+    form: &Form,
+    prompt: Option<Prompt>,
+    sign_in: &SignIn,
+    now: UnixTime,
+) -> bool {
+    let accepts_a_session = match prompt {
+        Some(Prompt::Login | Prompt::SelectAccount) => false,
+        Some(Prompt::None | Prompt::Consent) | None => true,
+    };
+    let is_hinted = form
+        .get("login_hint")
+        .is_none_or(|hint| tenant.hinted_user(hint) == Some(sign_in.user));
+    let max_age = read_max_age(form).ok().flatten();
+    accepts_a_session
+        && is_hinted
+        && max_age.is_none_or(|seconds| is_recent(sign_in.time, now, seconds))
 }
 
 /// Gives an injected failure the target that a failure of the request itself
@@ -255,20 +307,19 @@ impl Visit<'_> {
                 &[],
             ));
         }
-        let sign_in = match self.sign_in(tenant, Some((&client, &details))) {
-            Arrival::SignedIn(sign_in) => sign_in,
-            Arrival::NeedsPage if is_silent => {
-                return Err(client.refuse(Aadsts::NotSignedIn, None));
-            }
-            Arrival::NeedsPage => return Ok(self.login_page(tenant)),
-        };
-        check_user(tenant, identifier, &sign_in).map_err(|error| {
+        let refuse_user = |error: Aadsts| {
             if is_silent {
                 client.refuse(error, silent_error)
             } else {
                 error.into()
             }
-        })?;
+        };
+        let sign_in = match self.sign_in(tenant).map_err(refuse_user)? {
+            Some(sign_in) => sign_in,
+            None if is_silent => return Err(client.refuse(Aadsts::NotSignedIn, None)),
+            None => return Ok(self.login_page(tenant)),
+        };
+        check_user(tenant, identifier, &sign_in).map_err(refuse_user)?;
         if let Some(page) = self.obtain_consent(tenant, &client, &details, &sign_in)? {
             return Ok(page);
         }
@@ -285,38 +336,26 @@ impl Visit<'_> {
         if matches!(self.step, Step::Cancel) {
             return Err(held.into());
         }
-        match self.sign_in(tenant, None) {
-            Arrival::SignedIn(_) => Err(held.into()),
-            Arrival::NeedsPage if is_silent => Err(Aadsts::NotSignedIn.into()),
-            Arrival::NeedsPage => Ok(self.login_page(tenant)),
+        match self.sign_in(tenant) {
+            Ok(Some(_)) | Err(_) => Err(held.into()),
+            Ok(None) if is_silent => Err(Aadsts::NotSignedIn.into()),
+            Ok(None) => Ok(self.login_page(tenant)),
         }
     }
 
     /// Finds the session of the browser, or starts one if the person picked a
-    /// user or the client has one for auto-approve.
-    fn sign_in(&mut self, tenant: &mut Tenant, known: Option<(&KnownClient, &Details)>) -> Arrival {
-        let current = tenant
-            .sign_ins
-            .current(tenant.id, self.browser, self.now)
-            .filter(|sign_in| tenant.user(sign_in.user).is_ok());
-        let usable = match self.step {
-            Step::Open => current.filter(|sign_in| self.is_usable(tenant, sign_in, known)),
-            Step::Consent { session, .. } => {
-                current.filter(|sign_in| session == Some(sign_in.session_id))
+    /// user or the client has one for auto-approve. Without a user, the result
+    /// is `None`.
+    ///
+    /// A disabled user gets no session, and the browser keeps the one it has.
+    fn sign_in(&mut self, tenant: &mut Tenant) -> Result<Option<SignIn>, Aadsts> {
+        let user = match find_visitor(tenant, self.form, self.step, self.browser, self.now) {
+            Visitor::SignedIn(sign_in) => {
+                tenant.sign_ins.extend(tenant.id, self.browser, self.now);
+                return Ok(Some(sign_in));
             }
-            Step::SignIn(_) | Step::Cancel => None,
-        };
-        if let Some(sign_in) = usable.cloned() {
-            tenant.sign_ins.extend(tenant.id, self.browser, self.now);
-            return Arrival::SignedIn(sign_in);
-        }
-        let chosen = match self.step {
-            Step::SignIn(user) => user.map(ObjectId),
-            Step::Open if self.prompt != Some(Prompt::None) => self.auto_approve_user(tenant),
-            Step::Open | Step::Cancel | Step::Consent { .. } => None,
-        };
-        let Some(user) = chosen.and_then(|id| tenant.user(id).ok()) else {
-            return Arrival::NeedsPage;
+            Visitor::Chosen(user) => tenant.enabled_user(user)?,
+            Visitor::Unknown => return Ok(None),
         };
         let (user, methods, revocations) = (user.id, user.amr.clone(), user.revocations);
         let sign_in = SignIn {
@@ -334,33 +373,7 @@ impl Visit<'_> {
             sign_in.clone(),
             &mut tenant.generator,
         ));
-        Arrival::SignedIn(sign_in)
-    }
-
-    fn auto_approve_user(&self, tenant: &Tenant) -> Option<ObjectId> {
-        let (client, _) = tenant.client(self.form.get("client_id")?).ok()?;
-        client.auto_approve_user
-    }
-
-    /// Whether the request accepts the session as it is.
-    fn is_usable(
-        &self,
-        tenant: &Tenant,
-        sign_in: &SignIn,
-        known: Option<(&KnownClient, &Details)>,
-    ) -> bool {
-        let accepts_a_session = match self.prompt {
-            Some(Prompt::Login | Prompt::SelectAccount) => false,
-            Some(Prompt::None | Prompt::Consent) | None => true,
-        };
-        let is_hinted = self
-            .form
-            .get("login_hint")
-            .is_none_or(|hint| tenant.hinted_user(hint) == Some(sign_in.user));
-        let max_age = known.and_then(|(_, details)| details.max_age);
-        accepts_a_session
-            && is_hinted
-            && max_age.is_none_or(|seconds| is_recent(sign_in.time, self.now, seconds))
+        Ok(Some(sign_in))
     }
 
     /// The parameters of the authorize request in one text, which a form hands
@@ -422,12 +435,8 @@ impl Visit<'_> {
             if !is_accepted {
                 return Err(client.refuse(Aadsts::ConsentDeclined, None));
             }
-            return match tenant.consent(actors, &missing) {
-                Ok(()) => Ok(None),
-                Err(_) => Err(Failure::LimitReached {
-                    reason: "the tenant holds the limit of directory objects".to_owned(),
-                }),
-            };
+            tenant.consent(actors, &missing)?;
+            return Ok(None);
         }
         let is_answered_by_nobody = self.prompt == Some(Prompt::None)
             || (matches!(self.step, Step::Open) && client.auto_approve_user == Some(sign_in.user));

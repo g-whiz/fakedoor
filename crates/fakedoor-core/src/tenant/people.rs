@@ -99,7 +99,8 @@ impl Tenant {
     }
 
     pub(crate) fn create_user(&mut self, spec: UserSpec) -> Result<&User, ControlError> {
-        let user = User::from_spec(spec, &mut self.generator)?;
+        let id = self.object_id(spec.id);
+        let user = User::from_spec(id, spec)?;
         self.refuse_unknown_manager(user.manager)?;
         self.refuse_taken_name(&user)?;
         self.reserve_object_id(user.id)?;
@@ -287,8 +288,8 @@ impl Tenant {
     }
 
     fn insert_group(&mut self, spec: GroupSpec) -> Result<ObjectId, ControlError> {
-        let group = Group::from_spec(spec, &mut self.generator)?;
-        let id = group.id;
+        let id = self.object_id(spec.id);
+        let group = Group::from_spec(id, spec)?;
         self.reserve_object_id(id)?;
         self.groups.insert(id, group);
         Ok(id)
@@ -475,5 +476,49 @@ impl Tenant {
         roles
             .chain([RoleId::DEFAULT])
             .any(|role| self.assigned.contains(&(holder, principal, role)))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    use super::{MOST_MEMBERSHIPS, Tenant};
+    use crate::control::ControlErrorCode;
+    use crate::emulator::Limits;
+    use crate::entropy::Entropy;
+    use crate::group::MemberSpec;
+    use crate::id::{Guid, ObjectId};
+
+    #[test]
+    fn membership_counts_until_its_group_or_its_member_goes() {
+        let [ada, ben, group, other] = [1, 2, 3, 4].map(Guid::from_u128);
+        let spec = json!({
+            "users": [{"id": ada, "userPrincipalName": "ada@alpha.test"},
+                {"id": ben, "userPrincipalName": "ben@alpha.test"}],
+            "groups": [{"id": group, "displayName": "a", "members": [ada, ben, other]},
+                {"id": other, "displayName": "b", "members": [ada]}],
+        });
+        let spec = serde_json::from_value(spec).expect("the tenant is valid");
+        let entropy = Entropy::from([7; 32]);
+        let mut tenant =
+            Tenant::from_spec(spec, &entropy, Limits::default()).expect("the tenant is valid");
+        assert_eq!(tenant.membership_count, 4);
+        let [ada, ben, group, other] = [ada, ben, group, other].map(ObjectId);
+        tenant.delete_member(group, ben).expect("ben is a member");
+        assert_eq!(tenant.membership_count, 3);
+        tenant.delete_user(ada).expect("ada exists");
+        assert_eq!(tenant.membership_count, 3);
+        tenant.purge_user(ada).expect("ada is deleted");
+        assert_eq!(tenant.membership_count, 1);
+        tenant.delete_group(group).expect("the group exists");
+        assert_eq!(tenant.membership_count, 0);
+
+        tenant.membership_count = MOST_MEMBERSHIPS;
+        let error = tenant
+            .add_member(other, &MemberSpec { id: ben.0 })
+            .err()
+            .expect("the limit is reached");
+        assert_eq!(error.code(), ControlErrorCode::LimitExceeded);
     }
 }

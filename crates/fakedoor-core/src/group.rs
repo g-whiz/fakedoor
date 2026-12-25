@@ -5,14 +5,13 @@ use std::collections::BTreeSet;
 use serde::{Deserialize, Serialize};
 
 use crate::control::{ControlError, Property};
-use crate::entropy::Generator;
 use crate::id::{Guid, ObjectId};
 use crate::model::refuse_change;
 
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase", default)]
 pub(crate) struct GroupSpec {
-    id: Option<Guid>,
+    pub(crate) id: Option<Guid>,
     display_name: Property<String>,
     security_enabled: Property<bool>,
     mail_enabled: Property<bool>,
@@ -59,12 +58,9 @@ impl GroupSpec {
 }
 
 impl Group {
-    pub(crate) fn from_spec(
-        spec: GroupSpec,
-        generator: &mut Generator,
-    ) -> Result<Self, ControlError> {
+    pub(crate) fn from_spec(id: ObjectId, spec: GroupSpec) -> Result<Self, ControlError> {
         let mut group = Self {
-            id: ObjectId(spec.id.unwrap_or_else(|| generator.guid())),
+            id,
             display_name: String::new(),
             security_enabled: true,
             mail_enabled: false,

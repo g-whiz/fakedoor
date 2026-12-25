@@ -292,9 +292,9 @@ Paths are relative to `/_fakedoor/v1`, and `{t}` stands for `/tenants/{tid}`.
 | Faults, request log | `{t}/faults`, `{t}/requests` | GET and DELETE, and POST for faults |
 | Provisioning | `{t}/applications/{appId}/provisioning` | Defined in `docs/design/provisioning.md` |
 
-A soft-deleted user cannot sign in, and appears in no list. The memberships, assignments, and grants of the user come back with a restore and end with the permanent delete.
+A soft-deleted user cannot sign in, and appears in no list. The memberships, assignments, and grants of the user come back with a restore and end with the permanent delete (Assumed, because no source in this design describes them).
 
-Another user can take the `userPrincipalName` meanwhile, and a restore then fails. `docs/design/provisioning.md` defines what each deletion sends to a target.
+Another user can take the `userPrincipalName` meanwhile, and a restore then fails (Assumed, for the same reason). `docs/design/provisioning.md` defines what each deletion sends to a target.
 
 Token minting signs whatever claims the test asks for, including an expired token or a wrong audience. It can also sign with a withdrawn key, which the tenant does not publish. The body names the client, the API, and the user with the same fields as a fault. `agentUserId` exists only here.
 
@@ -394,13 +394,13 @@ Without `match`, it matches every request to an endpoint that a fault can name. 
 
 `endpoint` is `discovery`, `keys`, `token`, `authorize`, `userinfo`, or `logout`, and later milestones add the endpoints that they build. The forms of the login page and of the consent page belong to `authorize`. A preflight request, a wrong method, and an endpoint that is not emulated use up no fault.
 
-`userId` is the `id` of the user whose session, code, refresh token, or assertion the request uses. For the form of the login page, it is the chosen user, and without a session, it is the one in `autoApproveUser`. `resource` is the client ID or an Application ID URI of the requested resource. A fault that names either one does not match a request without it. A logout names no client, no resource, and no grant type, so a fault for `logout` with `appId`, `resource`, or `grantType` is an error.
+`userId` is the `id` of the user whose session, code, refresh token, or assertion the request uses. For the form of the login page, it is the chosen user. When a request that opens the authorize endpoint has no session that it accepts, it is the user in `autoApproveUser`, except with `prompt=none`, which then has no user. An answer to the consent page of another session has no user either. `resource` is the client ID or an Application ID URI of the requested resource. A fault that names either one does not match a request without it. A logout names no client, no resource, and no grant type, so a fault for `logout` with `appId`, `resource`, or `grantType` is an error.
 
 | Outcome | Effect |
 | --- | --- |
 | `aadsts`, with optional `error`, `status`, `message`, and `claims` | The error for that code. The request is not processed. |
 | `status` from 400 to 599, with optional `retryAfter` | That HTTP status and `Retry-After` header, with the body that Section 11.1 of `docs/design/protocol.md` gives for 429. The request is not processed. |
-| `delayMs` | The server waits, then processes the request normally. It does so also if the client gives up. |
+| `delayMs` | The server waits, then processes the request normally. It does so also if the client gives up, within a limit of Section 13. |
 | `dropConnection` | The server closes the connection without a response. The request is not processed. |
 
 Section 11 of `docs/design/protocol.md` records the `error` value and HTTP status of each AADSTS code. For a code without a record of one of them, the control API rejects a fault that lacks it.
@@ -448,11 +448,11 @@ These defaults are proposed and have not been measured. The rows for request bod
 | Handshake of TLS | 10 s, and 1,024 at once | The connection closes, or waits for a place |
 | Wait for the header of a request, which includes an idle connection | 60 s | The connection closes |
 | Wait for a client that does not read an answer | 60 s | The connection closes |
-| Wait for the body of a request | 30 s | HTTP 408, or the usual answer if the endpoint does not use the body. Then the connection closes. |
+| Wait for the body of a request | 30 s | HTTP 408 up to 1 s later, or the usual answer if the endpoint does not use the body. Then the connection closes. |
 | Open requests at the shutdown | 5 s | The connection closes |
 | Members of all groups in a tenant | 100,000 | The control API returns an error |
 | `userPrincipalName` | 1,024 bytes, so that `login_hint` reaches every user | The control API returns an error, or the start fails |
-| Slashes in the value of a scope | 15, because a request does not show where the resource ends. The value cannot end with `/.default` either, which names all scopes of an API. | The control API returns an error, or the start fails |
+| Slashes in the value of a scope | 15, because a request does not show where the resource ends. The value cannot end with `/.default` either, which names all scopes of an API (a design choice), or start with a dot (Documented, [SCOPE]). | The control API returns an error, or the start fails |
 | Domains of a tenant | 1,000 | The control API returns an error |
 | Names and scopes in a log entry | 20 recognized names, 20 others, and 10 scopes | The rest is counted in `omittedParameters` and `omittedScopes` |
 | Text in a log entry | 256 bytes for each path, scope, or other value | The text is cut and ends in `...` |
@@ -464,6 +464,7 @@ These defaults are proposed and have not been measured. The rows for request bod
 | Request log entries in a tenant | 1,000 | The oldest entry is dropped, and a counter records it |
 | Lines that wait for the process log | 1,024 | The line is lost |
 | Injected delay | 30 s, and at most 4,294,967 s | The control API rejects the fault |
+| Delays that go on when their client leaves | The limit of open connections | The request gets its usual delayed answer, but the delay ends when its client leaves, without an entry in the request log |
 | Faults in a tenant | 1,000 | The control API returns an error |
 | Text in a fault, such as `message` or `claims` | 8 KiB | The control API rejects the fault |
 | Values of `claims` that faults returned, in a tenant | 100 | The oldest value is forgotten |
@@ -473,11 +474,13 @@ These defaults are proposed and have not been measured. The rows for request bod
 
 At the limit of connections, everything waits, including `/health`. A connection whose client does nothing closes after 60 s, so this is how long idle clients can hold up another one.
 
-A body stays in memory if it has the method POST or PATCH and the content type of its API, also at a path that does not exist. The server reads any other body and discards it, so that the connection can serve the next request.
+A body stays in memory if it has the method POST or PATCH and the content type of its API, also at a path that does not exist. A body above 64 KiB counts toward the limit on all such bodies until its answer is ready, also if the client of a delayed request has left. The server reads any other body and discards it, so that the connection can serve the next request.
+
+The delay of a fault goes on when its client leaves, so that the request log shows where the count of the fault went. Such a request no longer holds a connection, so these delays have a limit of their own. It bounds the small bodies that they keep, which count toward no other limit. A request never fails because of it, since a client that waits holds a connection and needs no such place (a design choice).
 
 A body takes memory only as its bytes arrive, so a client that announces a large body and sends nothing takes none. No body waits for memory, because several bodies that have arrived in part could wait for each other.
 
-After a body exceeds its limit or finds no memory, the server still reads and discards up to 64 MiB of it for up to 5 s, so that a client that writes its whole request first gets the answer. A client that still writes after that can find the connection closed without an answer. A client that sent `Expect: 100-continue` with a length above the limit gets the answer at once.
+After a body exceeds its limit, finds no memory, or still arrives when its time ends, the server still reads and discards up to 64 MiB of it for up to 5 s, so that a client that writes its whole request first gets the answer. A client that still writes after that can find the connection closed without an answer. A body counts as still arriving if more of it comes within 1 s after its time has ended (a design choice). The server therefore answers a client that has stopped within 1 s, and not after the whole 5 s, while a client that still sends does not lose its answer. A client that sent `Expect: 100-continue` with a length above the limit gets the answer at once.
 
 One startup setting covers codes, sessions, and refresh tokens, each up to that number. None of them makes a request fail at its limit, because an application that drops its cookies or its tokens would otherwise block its tenant for up to 90 days (a design choice).
 
@@ -733,3 +736,4 @@ All pages were read on 2026-12-24 unless an entry says otherwise.
 - [PURGE] Microsoft, "Permanently delete item (directory object)", Microsoft Graph, 2025-11-17, <https://learn.microsoft.com/en-us/graph/api/directory-deleteditems-delete>.
 - [REFRESH] Microsoft, "Refresh tokens", <https://learn.microsoft.com/en-us/entra/identity-platform/refresh-tokens>.
 - [ROLLOVER] Microsoft, "Signing key rollover", <https://learn.microsoft.com/en-us/entra/identity-platform/signing-key-rollover>.
+- [SCOPE] Microsoft, "permissionScope resource type", Microsoft Graph, read on 2026-12-25, <https://learn.microsoft.com/en-us/graph/api/resources/permissionscope>.

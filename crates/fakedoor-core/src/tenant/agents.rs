@@ -36,7 +36,11 @@ impl Tenant {
         &mut self,
         spec: &AgentIdentitySpec,
     ) -> Result<&AgentIdentity, ControlError> {
-        let agent = AgentIdentity::from_spec(spec, &mut self.generator);
+        let agent = AgentIdentity {
+            app_id: self.client_id(spec.app_id),
+            id: self.object_id(spec.id),
+            blueprint_app_id: ClientId(spec.blueprint_app_id),
+        };
         if !self.applications.contains_key(&agent.blueprint_app_id) {
             return Err(ControlError::invalid(
                 "blueprintAppId",
