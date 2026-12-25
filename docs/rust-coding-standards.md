@@ -111,7 +111,7 @@ A test suite trusts the emulator to act as Entra ID does. A plausible wrong answ
 | EMU-3 | A parameter that Entra ID accepts and that the emulator deliberately ignores has its own evidence record. |
 | EMU-4 | Each emulated behaviour of Entra ID has an evidence record with its source and one of the kinds in the next table. |
 | EMU-5 | An assumed behaviour is never described as documented or observed. The record changes when better evidence arrives. |
-| EMU-6 | A parameter that the emulator does not recognize is ignored in the response, as Sections 3.1 and 3.2 of [RFC6749] require. The request log records its name, never its value, as unrecognized, so that a test author can see it. A name is logged only when an equals sign follows it in the request and it has at most 64 characters from `A-Z a-z 0-9 _ . -`. Any other name is recorded as invalid, without its text. |
+| EMU-6 | A parameter that the emulator does not recognize is ignored in the response, as Sections 3.1 and 3.2 of [RFC6749] require. The request log records its name, never its value, as unrecognized, so that a test author can see it. A name is logged only when it has at most 64 characters from `A-Z a-z 0-9 _ . -`, and an equals sign and a value follow it. A value of only equals signs does not count, because base64 text can end in them. Any other name is recorded as invalid, without its text. |
 
 | Evidence | Meaning | Source that the record names |
 | --- | --- | --- |
@@ -168,7 +168,7 @@ Stored state includes tenants, authorization codes, and the request log.
 | DEP-2 | Dependencies are few and declared once in the workspace. |
 | DEP-3 | The crates build on stable Rust from the `rust-version` in `Cargo.toml`. |
 | DEP-4 | `rust-toolchain.toml` pins the exact toolchain, which changes only in a commit of its own. |
-| DEP-5 | Every dependency has a permissive licence on the allow list in `deny.toml`, confirmed in its licence file. AGPL-3.0-or-later applies only to the crates of this workspace. |
+| DEP-5 | Every dependency of a crate has a permissive licence on the allow list in `deny.toml`, confirmed in its licence file. The packages of the contract tests are never distributed, and each needs a licence that is compatible with AGPL-3.0-or-later. AGPL-3.0-or-later applies only to the crates of this workspace. |
 | DEP-6 | A licence joins the allow list only after a check that it is compatible with AGPL-3.0-or-later. The commit message states the result. |
 | DEP-7 | Two versions of one crate in the build are recorded in `deny.toml`, with a reason for each duplicate. |
 | DEP-8 | Reused source files keep their licence notice, and the commit names the source and its revision. |

@@ -1,7 +1,9 @@
-//! Integration tests of `fakedoor-cli`, which call `run` with in-memory streams, except the smoke test that starts the binary.
+//! Integration tests of `fakedoor-cli`, which call `run` with in-memory streams, except the tests that start the binary.
 
-use std::io::{self, Write};
-use std::process::Command;
+use std::io::{self, BufRead, BufReader, Write};
+use std::path::PathBuf;
+use std::process::{Command, Stdio};
+use std::sync::atomic::{AtomicU32, Ordering};
 
 use fakedoor_cli::{Status, run};
 
@@ -9,12 +11,20 @@ fn run_args(args: &[&str]) -> (Status, String, String) {
     let mut stdout = Vec::new();
     let mut stderr = Vec::new();
     let all = ["fakedoor"].iter().chain(args).copied();
-    let status = run(all, &mut stdout, &mut stderr);
+    let status = run(all, &mut stdout, &mut stderr, io::empty());
     (
         status,
         String::from_utf8_lossy(&stdout).into_owned(),
         String::from_utf8_lossy(&stderr).into_owned(),
     )
+}
+
+/// A path for a temporary file that no other test and no other run uses.
+fn temporary_path(name: &str) -> PathBuf {
+    static NEXT: AtomicU32 = AtomicU32::new(0);
+    let number = NEXT.fetch_add(1, Ordering::Relaxed);
+    PathBuf::from(env!("CARGO_TARGET_TMPDIR"))
+        .join(format!("{}-{number}-{name}", std::process::id()))
 }
 
 struct FailingFlush(io::ErrorKind);
@@ -38,14 +48,6 @@ fn help_option_prints_the_help_on_standard_output() {
 }
 
 #[test]
-fn no_argument_prints_the_help_on_standard_error() {
-    let (status, stdout, stderr) = run_args(&[]);
-    assert_eq!(status, Status::Usage);
-    assert_eq!(stdout, "");
-    assert!(stderr.contains("Usage: fakedoor"), "{stderr}");
-}
-
-#[test]
 fn unknown_option_is_a_usage_error_that_names_the_option() {
     let (status, stdout, stderr) = run_args(&["--unknown"]);
     assert_eq!(status, Status::Usage);
@@ -60,6 +62,7 @@ fn failed_write_to_standard_output_is_reported() {
         ["fakedoor", "--version"],
         &mut FailingFlush(io::ErrorKind::StorageFull),
         &mut stderr,
+        io::empty(),
     );
     assert_eq!(status, Status::Failure);
     assert!(stderr.starts_with(b"error: cannot write to standard output: "));
@@ -72,6 +75,7 @@ fn closed_pipe_on_standard_output_is_not_reported() {
         ["fakedoor", "--version"],
         &mut FailingFlush(io::ErrorKind::BrokenPipe),
         &mut stderr,
+        io::empty(),
     );
     assert_eq!(status, Status::Failure);
     assert_eq!(stderr, b"");
@@ -94,4 +98,81 @@ fn binary_prints_its_name_and_version_and_maps_the_status_to_the_exit_code() {
         .output()
         .expect("the binary starts");
     assert_eq!(unknown.status.code(), Some(2));
+}
+
+#[test]
+fn binary_prints_its_base_url_and_exits_with_success_on_sigterm() {
+    let seed_file = temporary_path("seed.json");
+    let ca_file = temporary_path("ca.pem");
+    std::fs::write(&seed_file, r#"{"tenants": [{"domains": ["alpha.test"]}]}"#)
+        .expect("the seed file is written");
+    let mut fakedoor = Command::new(env!("CARGO_BIN_EXE_fakedoor"))
+        .args(["--bind", "127.0.0.1:0", "--seed-file"])
+        .arg(&seed_file)
+        .arg("--ca-file")
+        .arg(&ca_file)
+        .stdout(Stdio::piped())
+        .spawn()
+        .expect("the binary starts");
+    let mut line = String::new();
+    BufReader::new(fakedoor.stdout.take().expect("standard output is piped"))
+        .read_line(&mut line)
+        .expect("the binary prints a line");
+    let port = line
+        .strip_prefix("https://localhost:")
+        .and_then(|rest| rest.trim_end().parse::<u16>().ok());
+    assert!(port.is_some_and(|port| port != 0), "{line}");
+    let ca = std::fs::read_to_string(&ca_file).expect("the CA file is written");
+    assert!(ca.starts_with("-----BEGIN CERTIFICATE-----"), "{ca}");
+    let killed = Command::new("kill")
+        .args(["-TERM", &fakedoor.id().to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(killed.success());
+    let status = fakedoor.wait().expect("the binary exits");
+    assert_eq!(status.code(), Some(0));
+    for file in [seed_file, ca_file] {
+        std::fs::remove_file(file).expect("the file can be removed");
+    }
+}
+
+#[test]
+fn start_that_fails_names_the_file_and_the_field() {
+    let seed_file = temporary_path("invalid-seed.json");
+    let path = seed_file.to_str().expect("the path is text");
+    std::fs::write(&seed_file, r#"{"tenants": [{"domain": "alpha.test"}]}"#)
+        .expect("the seed file is written");
+    let (status, stdout, stderr) = run_args(&["--bind", "127.0.0.1:0", "--seed-file", path]);
+    assert_eq!((status, stdout.as_str()), (Status::Failure, ""));
+    assert!(
+        stderr.contains("tenants[0].domain: unknown field"),
+        "{stderr}"
+    );
+    let limited = ["--seed-file", path, "--max-control-body-bytes", "10"];
+    let (status, _, stderr) = run_args(&limited);
+    assert_eq!(status, Status::Failure);
+    assert!(
+        stderr.contains(path) && stderr.contains("exceeds 10 bytes"),
+        "{stderr}"
+    );
+    std::fs::remove_file(&seed_file).expect("the file can be removed");
+}
+
+#[test]
+fn contradictory_certificate_options_are_a_usage_error() {
+    for args in [
+        &["--tls-cert-file", "a"][..],
+        &[
+            "--tls-cert-file",
+            "a",
+            "--tls-key-file",
+            "b",
+            "--ca-file",
+            "c",
+        ],
+        &["--base-url", "http://localhost"],
+    ] {
+        let (status, _, stderr) = run_args(args);
+        assert_eq!(status, Status::Usage, "{args:?}: {stderr}");
+    }
 }

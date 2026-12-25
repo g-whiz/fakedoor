@@ -31,7 +31,18 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "S
 
 ## Project Status
 
-As of 2026-12-24, only the workspace, the tooling, the standards, and the design documents exist. The owner approved the design on 2026-12-24. No crate emulates anything yet: there are no tenants, grants, tokens, signing keys, or routes.
+As of 2026-12-25, the owner has approved the design, and milestone M1 in `docs/design/roadmap.md` is built.
+
+| Area | What exists |
+| --- | --- |
+| Server | HTTPS with a generated or a supplied certificate, the seed file, graceful shutdown, and the limits on sizes, counts, and waiting times |
+| Metadata | Discovery, the key set with two published keys, and instance discovery |
+| Token endpoint | Client credentials with a secret, in the body or in HTTP Basic, or with a signed assertion, and app-only tokens of version 1.0 and 2.0 |
+| Control API | Health, tenants, applications, service principals, app role assignments, the clock, faults, and the request log |
+| Contract tests | MSAL Python and MSAL Go against the built binary, in mode A and mode B, in a container without a network |
+| Everything else that the design lists | The unmodelled response at the protocol endpoints, and an unknown path or field in the control API and the seed file |
+
+The start page at the base URL does not exist yet. The contract tests cannot run against a real tenant yet, although each test that uses the emulator itself is marked. The emulator rejects the seed in Section 9 of `docs/design/architecture.md`, because users, redirect URIs, and permission scopes arrive with M2.
 
 An agent MUST NOT assume that a planned crate feature, recipe, file, or tool exists, because code built on something absent cannot work. The change that alters what exists updates this section and its date.
 
@@ -55,6 +66,8 @@ The server depends on the core, and the core depends on neither of the others.
 | `Cargo.toml` | The workspace, with the shared package fields and lint tables |
 | `rust-toolchain.toml` | The exact version of the Rust toolchain |
 | `crates/fakedoor-<name>/` | One crate each |
+| `crates/fakedoor-core/public-test-keys/` | The four public signing keys with their certificates, in DER |
+| `contract/python/`, `contract/go/` | Contract tests with MSAL Python and with MSAL Go, each with its lock file |
 | `docs/writing-documentation.md` | The structure, sources, and style of all documentation |
 | `docs/avoiding-claudelish.md` | The prose habits to avoid |
 | `docs/rust-coding-standards.md` | The rules for Rust code |
@@ -66,13 +79,7 @@ The server depends on the core, and the core depends on neither of the others.
 | `clippy.toml`, `deny.toml`, `taplo.toml`, `typos.toml`, `.config/nextest.toml` | Tool configuration |
 | `LICENSE` | The GNU Affero General Public License, version 3 |
 
-These paths are planned and do not exist yet:
-
-| Planned path | Intended contents |
-| --- | --- |
-| `contract/python/` | Contract tests that use Python client libraries |
-| `contract/go/` | Contract tests that use Go client libraries |
-| `contract/recordings/` | Recorded traffic with its origin and licence |
+The path `contract/recordings/` is planned and does not exist yet. It will hold recorded traffic with its origin and licence.
 
 ## Workflow
 
@@ -95,6 +102,8 @@ These paths are planned and do not exist yet:
 | Format the code | `just fmt` |
 | A Markdown file | `just check-prose <path>`, `just check-typos` |
 | A manifest | `just check-deny`, `just check-unused-deps`, `just check-toml` |
+| A response of the emulator, or a contract test | `just contract`, or `just contract a` for one mode |
+| The error catalogue, in the code or in `docs/design/protocol.md` | `just check-error-catalogue` |
 | Cargo features, or the `rust-version` | `just check-features`, `just check-msrv` |
 | Code or configuration that might cite a document | `just check-doc-references` |
 | A shell script or a recipe | `just check-shell` |
@@ -102,7 +111,7 @@ These paths are planned and do not exist yet:
 | A commit message in a file | `just check-commit-message <path>` |
 | Test coverage | `just coverage` |
 
-CI runs `check-features`, `check-msrv`, and `coverage`. They are needed locally only when a change affects them.
+CI also runs `check-features`, `check-msrv`, `contract`, and `coverage`, which `just check` leaves out. They are needed locally only when a change affects them. `just contract` needs Linux, uv, Go, and Docker, and it builds with network access.
 
 ## References
 

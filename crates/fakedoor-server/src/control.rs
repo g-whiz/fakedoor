@@ -1,0 +1,278 @@
+//! The routes of the control API, below `/_fakedoor/v1`.
+
+use std::sync::Arc;
+
+use axum::Router;
+use axum::extract::{Path, Request as HttpRequest, State};
+use axum::http::header::{CACHE_CONTROL, CONTENT_TYPE};
+use axum::http::{HeaderValue, StatusCode};
+use axum::middleware::{Next, from_fn};
+use axum::response::{IntoResponse, Response};
+use axum::routing::get;
+use fakedoor_core::{Collection, ControlBody, ControlError, ControlErrorCode};
+use percent_encoding::percent_decode_str;
+
+use crate::server::{App, BodyError, draw_entropy, has_media_type, real_time, received_body};
+
+type Answer = Result<ControlBody, ControlError>;
+
+const COLLECTIONS: [(&str, Collection); 3] = [
+    ("applications", Collection::Applications),
+    ("servicePrincipals", Collection::ServicePrincipals),
+    ("appRoleAssignments", Collection::AppRoleAssignments),
+];
+
+pub(crate) fn router() -> Router<Arc<App>> {
+    let mut router = Router::new()
+        .route("/health", get(health))
+        .route("/tenants", get(list_tenants).post(create_tenant))
+        .route(
+            "/tenants/{tenant}",
+            get(get_tenant).patch(update_tenant).delete(delete_tenant),
+        )
+        .route("/tenants/{tenant}/clock", get(get_clock))
+        .route(
+            "/tenants/{tenant}/clock/advance",
+            axum::routing::post(advance_clock),
+        )
+        .route(
+            "/tenants/{tenant}/requests",
+            get(list_requests).delete(clear_requests),
+        )
+        .route(
+            "/tenants/{tenant}/faults",
+            get(list_faults).post(create_fault).delete(clear_faults),
+        );
+    for (name, collection) in COLLECTIONS {
+        router = router
+            .route(
+                &format!("/tenants/{{tenant}}/{name}"),
+                get(
+                    async move |State(app): State<Arc<App>>, Path(tenant): Path<String>| {
+                        respond(StatusCode::OK, app.emulator.list(&tenant, collection))
+                    },
+                )
+                .post(
+                    async move |State(app): State<Arc<App>>,
+                                Path(tenant): Path<String>,
+                                request: HttpRequest| {
+                        with_json(&app, &request, StatusCode::CREATED, |json| {
+                            app.emulator.create(&tenant, collection, json)
+                        })
+                    },
+                ),
+            )
+            .route(
+                &format!("/tenants/{{tenant}}/{name}/{{id}}"),
+                get(
+                    async move |State(app): State<Arc<App>>,
+                                Path((tenant, id)): Path<(String, String)>| {
+                        respond(StatusCode::OK, app.emulator.get(&tenant, collection, &id))
+                    },
+                )
+                .patch(
+                    async move |State(app): State<Arc<App>>,
+                                Path((tenant, id)): Path<(String, String)>,
+                                request: HttpRequest| {
+                        with_json(&app, &request, StatusCode::OK, |json| {
+                            app.emulator.update(&tenant, collection, &id, json)
+                        })
+                    },
+                )
+                .delete(
+                    async move |State(app): State<Arc<App>>,
+                                Path((tenant, id)): Path<(String, String)>| {
+                        respond_deleted(app.emulator.delete(&tenant, collection, &id))
+                    },
+                ),
+            );
+    }
+    router
+        .fallback(unknown_path)
+        .method_not_allowed_fallback(method_not_allowed)
+        .layer(from_fn(refuse_broken_path))
+}
+
+/// Refuses a path that is not UTF-8 after its escapes are decoded, for which
+/// the framework would answer with plain text.
+async fn refuse_broken_path(request: HttpRequest, next: Next) -> Response {
+    let path = percent_decode_str(request.uri().path());
+    if path.decode_utf8().is_err() {
+        return unknown_path().await;
+    }
+    next.run(request).await
+}
+
+pub(crate) fn uri_too_long() -> Response {
+    refuse(
+        ControlErrorCode::UriTooLong,
+        "the path and the query are too long",
+    )
+}
+
+async fn health() -> Response {
+    json(StatusCode::OK, r#"{"status":"ok"}"#.to_owned())
+}
+
+async fn list_tenants(State(app): State<Arc<App>>) -> Response {
+    respond(StatusCode::OK, Ok(app.emulator.tenants()))
+}
+
+async fn create_tenant(State(app): State<Arc<App>>, request: HttpRequest) -> Response {
+    let Ok(entropy) = draw_entropy() else {
+        return refuse(
+            ControlErrorCode::Internal,
+            "the operating system gave no entropy",
+        );
+    };
+    with_json(&app, &request, StatusCode::CREATED, |json| {
+        app.emulator.create_tenant(json, &entropy)
+    })
+}
+
+async fn get_tenant(State(app): State<Arc<App>>, Path(tenant): Path<String>) -> Response {
+    respond(StatusCode::OK, app.emulator.tenant(&tenant))
+}
+
+async fn update_tenant(
+    State(app): State<Arc<App>>,
+    Path(tenant): Path<String>,
+    request: HttpRequest,
+) -> Response {
+    with_json(&app, &request, StatusCode::OK, |json| {
+        app.emulator.update_tenant(&tenant, json)
+    })
+}
+
+async fn delete_tenant(State(app): State<Arc<App>>, Path(tenant): Path<String>) -> Response {
+    respond_deleted(app.emulator.delete_tenant(&tenant))
+}
+
+async fn get_clock(State(app): State<Arc<App>>, Path(tenant): Path<String>) -> Response {
+    respond(StatusCode::OK, app.emulator.clock(&tenant, real_time()))
+}
+
+async fn advance_clock(
+    State(app): State<Arc<App>>,
+    Path(tenant): Path<String>,
+    request: HttpRequest,
+) -> Response {
+    with_json(&app, &request, StatusCode::OK, |json| {
+        app.emulator.advance_clock(&tenant, json, real_time())
+    })
+}
+
+async fn list_requests(State(app): State<Arc<App>>, Path(tenant): Path<String>) -> Response {
+    respond(StatusCode::OK, app.emulator.requests(&tenant))
+}
+
+async fn clear_requests(State(app): State<Arc<App>>, Path(tenant): Path<String>) -> Response {
+    respond_deleted(app.emulator.clear_requests(&tenant))
+}
+
+async fn create_fault(
+    State(app): State<Arc<App>>,
+    Path(tenant): Path<String>,
+    request: HttpRequest,
+) -> Response {
+    with_json(&app, &request, StatusCode::CREATED, |json| {
+        app.emulator.create_fault(&tenant, json)
+    })
+}
+
+async fn list_faults(State(app): State<Arc<App>>, Path(tenant): Path<String>) -> Response {
+    respond(StatusCode::OK, app.emulator.faults(&tenant))
+}
+
+async fn clear_faults(State(app): State<Arc<App>>, Path(tenant): Path<String>) -> Response {
+    respond_deleted(app.emulator.clear_faults(&tenant))
+}
+
+async fn unknown_path() -> Response {
+    refuse(
+        ControlErrorCode::NotFound,
+        "the control API has no such path",
+    )
+}
+
+async fn method_not_allowed() -> Response {
+    refuse(
+        ControlErrorCode::MethodNotAllowed,
+        "the resource does not have this method",
+    )
+}
+
+fn refuse(code: ControlErrorCode, reason: &str) -> Response {
+    respond(StatusCode::OK, Err(ControlError::new(code, reason)))
+}
+
+/// Reads a JSON body and answers with `run`. The content type is required so
+/// that a web page cannot send a change with a plain form.
+fn with_json(
+    app: &App,
+    request: &HttpRequest,
+    success: StatusCode,
+    run: impl FnOnce(&[u8]) -> Answer,
+) -> Response {
+    if !has_media_type(request.headers(), "application/json") {
+        return refuse(
+            ControlErrorCode::UnsupportedMediaType,
+            "the header Content-Type has to be application/json",
+        );
+    }
+    match received_body(request.extensions()) {
+        Ok(body) => respond(success, run(&body)),
+        Err(BodyError::TooLarge) => refuse(
+            ControlErrorCode::PayloadTooLarge,
+            &format!("the body exceeds {} bytes", app.control_body_bytes),
+        ),
+        Err(BodyError::TimedOut) => refuse(
+            ControlErrorCode::RequestTimeout,
+            "the body did not arrive in time",
+        ),
+        Err(BodyError::Interrupted) => {
+            refuse(ControlErrorCode::InvalidRequest, "the body is incomplete")
+        }
+    }
+}
+
+fn respond(success: StatusCode, answer: Answer) -> Response {
+    match answer {
+        Ok(body) => json(success, body.into_string()),
+        Err(error) => json(status_of(error.code()), error.to_json()),
+    }
+}
+
+fn respond_deleted(answer: Result<(), ControlError>) -> Response {
+    match answer {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(error) => respond(StatusCode::OK, Err(error)),
+    }
+}
+
+const fn status_of(code: ControlErrorCode) -> StatusCode {
+    match code {
+        ControlErrorCode::InvalidRequest | ControlErrorCode::LimitExceeded => {
+            StatusCode::BAD_REQUEST
+        }
+        ControlErrorCode::NotFound => StatusCode::NOT_FOUND,
+        ControlErrorCode::MethodNotAllowed => StatusCode::METHOD_NOT_ALLOWED,
+        ControlErrorCode::Conflict => StatusCode::CONFLICT,
+        ControlErrorCode::UriTooLong => StatusCode::URI_TOO_LONG,
+        ControlErrorCode::RequestTimeout => StatusCode::REQUEST_TIMEOUT,
+        ControlErrorCode::Internal => StatusCode::INTERNAL_SERVER_ERROR,
+        ControlErrorCode::PayloadTooLarge => StatusCode::PAYLOAD_TOO_LARGE,
+        ControlErrorCode::UnsupportedMediaType => StatusCode::UNSUPPORTED_MEDIA_TYPE,
+    }
+}
+
+fn json(status: StatusCode, text: String) -> Response {
+    let mut response = (status, text).into_response();
+    let headers = response.headers_mut();
+    headers.insert(
+        CONTENT_TYPE,
+        HeaderValue::from_static("application/json; charset=utf-8"),
+    );
+    headers.insert(CACHE_CONTROL, HeaderValue::from_static("no-store"));
+    response
+}

@@ -7,9 +7,9 @@ set shell := ["bash", "-euo", "pipefail", "-c"]
 default:
     @just --list --unsorted
 
-# Run every check: prose, shell, the self-tests of the checkers and of the merge scripts, spelling, TOML formatting, workflows, references to project documents, and the Rust checks
+# Run every check: prose, shell, the self-tests of the checkers and of the merge scripts, spelling, TOML formatting, workflows, references to project documents, the error catalogue, and the Rust checks
 [group('checks')]
-check: check-prose check-shell check-commit-message-self-test check-prose-self-test check-rust-comments-self-test check-doc-headings-self-test check-workflow-pins-self-test check-doc-references-self-test merge-branch-self-test check-typos check-toml check-workflows check-workflow-pins check-doc-references check-rust
+check: check-prose check-shell check-commit-message-self-test check-prose-self-test check-rust-comments-self-test check-doc-headings-self-test check-workflow-pins-self-test check-doc-references-self-test check-error-catalogue-self-test merge-branch-self-test check-typos check-toml check-workflows check-workflow-pins check-doc-references check-error-catalogue check-rust
 
 # Check the prose of Markdown files and of Rust documentation comments in the given files, or in every Markdown and Rust file when none are given
 [group('checks')]
@@ -109,6 +109,17 @@ check-doc-references *paths:
 [group('checks')]
 check-doc-references-self-test:
     @python3 -I scripts/self-test-checker check-doc-references
+
+# Check that the errors in the code have the codes, names, statuses, and messages of the error tables in the project documents
+[group('checks')]
+[no-exit-message]
+check-error-catalogue:
+    @python3 -I scripts/check-error-catalogue
+
+# Check that the error catalogue checker reports exactly the expected findings on its fixtures
+[group('checks')]
+check-error-catalogue-self-test:
+    @python3 -I scripts/self-test-checker check-error-catalogue
 
 # Install the pre-commit, commit-msg, and post-merge git hooks
 [group('checks')]
@@ -230,6 +241,11 @@ check-features:
 [group('checks')]
 check-msrv:
     CARGO_BUILD_WARNINGS=deny cargo hack check ${CI:+--locked} --workspace --all-targets --rust-version
+
+# Run the contract tests with MSAL Python and MSAL Go in mode a, mode b, or both when none is given, in containers without a network. Needs Linux, uv, Go, and Docker, and building needs network access
+[group('rust')]
+contract *MODES:
+    @scripts/contract-tests "$@"
 
 # Write a coverage report of the tests to target/lcov.info, run by CI only
 [group('rust')]

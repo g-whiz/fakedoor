@@ -8,7 +8,7 @@ unused-ignored-advisory = "deny"
 ignore = []
 
 [licenses]
-allow = ["Apache-2.0", "MIT", "Unicode-3.0"]
+allow = ["Apache-2.0", "BSD-3-Clause", "ISC", "MIT", "Unicode-3.0"]
 confidence-threshold = 0.8
 include-dev = true
 unused-allowed-license = "deny"
@@ -22,7 +22,11 @@ multiple-versions = "deny"
 multiple-versions-include-dev = true
 wildcards = "deny"
 allow-wildcard-paths = false
-skip = []
+skip = [
+    { crate = "syn@2", reason = "zeroize_derive still needs version 2, and serde_derive and tokio-macros need version 3" },
+    { crate = "untrusted@0.7", reason = "aws-lc-rs still needs version 0.7, and rustls-webpki needs version 0.9" },
+    { crate = "windows-link@0.2", reason = "windows-sys still needs version 0.2, and tokio needs version 0.101, on Windows only" },
+]
 
 [sources]
 unknown-registry = "deny"

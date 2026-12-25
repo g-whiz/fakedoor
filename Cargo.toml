@@ -15,6 +15,13 @@ license = "AGPL-3.0-or-later"
 publish = false
 
 [workspace.dependencies]
+aws-lc-rs = { version = "1.20", default-features = false, features = [
+    "alloc",
+    "aws-lc-sys",
+    "ring-io",
+] }
+axum = { version = "0.8.9", default-features = false }
+base64 = { version = "0.23.1", default-features = false, features = ["std"] }
 clap = { version = "4.6", default-features = false, features = [
     "derive",
     "error-context",
@@ -24,6 +31,43 @@ clap = { version = "4.6", default-features = false, features = [
     "usage",
 ] }
 fakedoor-core = { version = "0.1.0", path = "crates/fakedoor-core" }
+fakedoor-server = { version = "0.1.0", path = "crates/fakedoor-server" }
+http-body-util = "0.1.5"
+hyper = { version = "1.13", default-features = false, features = ["http1"] }
+hyper-util = { version = "0.1.22", default-features = false, features = [
+    "tokio",
+] }
+jsonwebtoken = { version = "12.0", default-features = false, features = [
+    "aws_lc_rs",
+] }
+percent-encoding = "2.3.2"
+proptest = { version = "1.12", default-features = false, features = ["std"] }
+rcgen = { version = "0.14.12", default-features = false, features = [
+    "aws_lc_rs",
+    "pem",
+] }
+rustls = { version = "0.23.49", default-features = false, features = [
+    "aws_lc_rs",
+    "std",
+    "tls12",
+] }
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+serde_path_to_error = "0.1.20"
+time = { version = "0.3.55", default-features = false, features = [
+    "parsing",
+    "std",
+] }
+tokio = { version = "1.55", default-features = false, features = [
+    "macros",
+    "net",
+    "rt-multi-thread",
+    "sync",
+    "time",
+] }
+tokio-rustls = { version = "0.26.6", default-features = false }
+uuid = { version = "1.30", default-features = false }
+x509-cert = { version = "0.3.2", default-features = false, features = ["std"] }
 
 [workspace.lints.rust]
 unsafe_code = "forbid"

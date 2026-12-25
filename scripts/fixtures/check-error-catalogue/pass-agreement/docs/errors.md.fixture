@@ -1,0 +1,14 @@
+# Errors
+
+| Placeholder | Fixed value |
+| --- | --- |
+| `{term}` | `redirect URI` |
+| `{detail}` | empty |
+
+| Code | `error`, `suberror` | HTTP | Message | Marks |
+| --- | --- | --- | --- | --- |
+| 100 | `invalid_grant` | 400 | `The {term} '{appId}' of {appId}. {detail}` | A |
+| 200000 URI | `invalid_client` | 401 | `Wrong "client".` | A |
+| 300 | `invalid_grant`, or `other` in one flow, and `basic_action` | 400 | `Again.` | A |
+| 400 | page, or `interaction_required` | 200, redirect | `Blocked.` | A |
+| 500 | page | 200 | `Post only.` | A |

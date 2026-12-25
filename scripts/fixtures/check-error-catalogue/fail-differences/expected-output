@@ -1,0 +1,12 @@
+crates/fakedoor-core/src/catalogue.rs: 108 is there twice
+docs/errors.md:10: 100 has error invalid_grant here and invalid_client in the code
+docs/errors.md:11: 101 has suberror bad_token here and None in the code
+docs/errors.md:12: 102 has status 400 here and 401 in the code
+docs/errors.md:13: 103 has error_uri True here and False in the code
+docs/errors.md:14: 104 has another message in the code
+docs/errors.md:15: 105 has another message in the code
+docs/errors.md:16: 106 has error None here and invalid_grant in the code
+docs/errors.md:16: 106 has status None here and 400 in the code
+docs/errors.md:17: 107 is not in crates/fakedoor-core/src/catalogue.rs
+docs/errors.md:18: 100 is documented twice
+crates/fakedoor-core/src/catalogue.rs: 108 is in no error table

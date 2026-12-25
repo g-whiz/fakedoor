@@ -155,7 +155,7 @@ The body has the fields `tenant_discovery_endpoint`, `api-version`, and `metadat
 | `claims` | JSON, as below | Not JSON: 9002313. Other content: unmodelled response. | D CLM. The error is A. |
 | `client_info` | `1` adds `client_info` to the response | Other values are ignored | A: MSAL sends it |
 
-The authorize and token endpoints accept two forms of `claims`. The first is `{"access_token":{"xms_cc":{"values":["cp1"]}}}`, compared without case, which adds `xms_cc` if the resource configures that claim (D CLM). The second is a string that an injected fault returned in this tenant, which has no further effect (A: the retry after a claims challenge has to succeed).
+The authorize and token endpoints accept two forms of `claims`. The first is `{"access_token":{"xms_cc":{"values":["cp1"]}}}`, compared without case, which adds `xms_cc` if the resource configures that claim (D CLM). The second is a value that an injected fault returned in this tenant, which has no further effect (A: the retry after a claims challenge has to succeed). It is compared as JSON and not as text, and it can hold the first form in addition, because MSAL Python 1.38.0 adds its capabilities to the value and serializes it again.
 
 Some parameters are accepted and deliberately ignored. `domain_hint` skips a search for the user's home, which the login page does not have (D AC). `ui_locales` and `mkt` set the language of the page (D LOC). `x-client-SKU`, `x-client-VER`, `x-client-OS`, `x-client-CPU`, `sid`, and `instance_aware` come from MSAL.js, and no source says that they change the response (A).
 
@@ -215,11 +215,11 @@ The steps marked O are observed, and the rest is A.
 2. `grant_type` present (900144). It comes before `client_id`, because an empty body names only `grant_type` (O LV7).
 3. `grant_type` known (70003), then modelled (Section 12).
 4. `client_id` present (900144). For client credentials, a credential present (7000216) and `scope` present (90014). For a code, its form (9002313). An unregistered client got each of the last three errors, so they come before step 5 (O LV15 to LV17). Their order among themselves is A.
-5. The application found (700016, O LV14).
+5. The application found (700016, O LV14), then its service principal (7000229, A), then no parameter `resource` (901002). A request with an unknown application and `resource` got 700016, so the check of `resource` comes later. Its exact place is A.
 6. No `Origin` header with a code or a refresh token (9002326). Only the `spa` platform allows cross-origin redemption (O C24), and phase one issues no code for it.
 7. Client authentication.
 8. The other required parameters (900144), then the code, refresh token, or assertion.
-9. Scope, resource, consent, and app role assignment.
+9. `claims` (A), then scope, resource, consent, and app role assignment.
 
 ### 6.3. Client Authentication
 
@@ -234,18 +234,22 @@ Known deviation: discovery advertises mutual TLS, as the real service does (O LV
 | Code or refresh token from a `web` redirect URI, or OBO, without a credential | 7000218 | O C21 for a confidential client |
 | A secret, and the application has neither a secret nor a certificate | 700026 | O LV9 |
 | A secret that matches none, or an application with only certificates | 7000215 | D AZID. The second case is A. |
+| An assertion, and the application has no certificate | 700027, in the table below | A: 700026 is observed only for a secret |
 | A secret that matches and has expired | 7000222 | O C22 |
+| HTTP Basic that is not base64, or that holds no colon, a broken escape, or text that is not UTF-8 | 9002313, in step 1 of Section 6.2 | A: by analogy with a malformed body |
+| HTTP Basic and the body with different client IDs | Unmodelled response | None: no source describes it. That Entra ID acts on it is A. |
 | Two methods in one request | Unmodelled response | None: no source describes it |
 
 A signed assertion is checked in this order (A). Its times are compared with real time and not with the emulated clock, for the reason in Section 6.1 of `docs/design/architecture.md`.
 
 | Check | Rule | When wrong | Evidence |
 | --- | --- | --- | --- |
-| `client_assertion_type` | Exactly `urn:ietf:params:oauth:client-assertion-type:jwt-bearer` | 90023 | O C27 |
+| `client_assertion_type` | Exactly `urn:ietf:params:oauth:client-assertion-type:jwt-bearer` | 90023 | O C27 for another value. For an absent parameter, the error is A. |
 | Form | `client_assertion` is a signed JWT | 50027 | D ERR for the code. Its use here is A. |
+| `crit` | Absent, because the emulator supports no extension of the header | Unmodelled response | A: RFC 7515, Section 4.1.11, requires a refusal, and no source shows the error of Entra ID. |
 | `alg` | RS256, RS384, RS512, PS256, PS384, or PS512, with either thumbprint type | 5002738 | O C42, for federated credentials. Its use here is A. |
-| `x5t`, `x5t#S256`, or `kid` | At least one, in base64url or standard base64. `kid` is read as a thumbprint. | 5002723 | D LOOKUP. The encodings are A: MSAL Go sends `x5t#S256` in standard base64. |
-| Certificate | Its thumbprint is registered, it is in date, and the signature is valid | 700027 | O C17. The date rule is A. |
+| `x5t`, `x5t#S256`, or `kid` | At least one, in base64url or standard base64. `kid` is read as a thumbprint, and only without the other two. | 5002723 | D LOOKUP. The encodings are A: MSAL Go sends `x5t#S256` in standard base64. |
+| Certificate | A registered certificate has every thumbprint in the header, it and its `endDateTime` are in date, and the signature is valid | 700027 | O C17. The date rule and the rule for two thumbprints are A. |
 | `iss`, `sub` | Both equal `client_id` | 700021 | D LOOKUP |
 | `aud` | A string equal to `{base}/{tenant}/oauth2/v2.0/token`, with the GUID or a domain of this tenant | 700023 | D CERT, O C26, C43 |
 | `exp`, `nbf` | By real time, `exp` is in the future, with no maximum. `nbf` is optional and at most 300 s in the future. | 700024 | D CERT for no maximum, O C25 for the error. The tolerances are A. |
@@ -293,7 +297,7 @@ The fields have this order. It was captured for the password, device code, and c
 | `refresh_token`: `refresh_token` | Required. Issued to this client in this tenant. | Absent: 900144. Unknown, or of another client or tenant: 70000. | D AC, O C11. The last two are A. |
 | | At most 90 days old, not revoked, and its user enabled | 700082, 50173, 50057 | D RT, O C18, D ERR, O C3 |
 | `scope` | Optional. Any resource with a grant. The first one counts if there are several. When absent, the original scopes. | 65001, 500011, 70011 | D AC, RT |
-| `client_credentials`: `scope` | Required. Exactly one `{resource}/.default`. | Absent: 90014. Without `/.default`: 1002012. Several: 70011. Unknown resource: 500011. | D CC, O LV16, C19, C13. 70011 is A. |
+| `client_credentials`: `scope` | Required. Exactly one `{resource}/.default`, plus OIDC scopes, which have no effect. | Absent: 90014. Without `/.default`: 1002012. Several: 70011. Unknown resource: 500011. | D CC, O LV16, C19, C13. 70011 is A, and so are the OIDC scopes: MSAL Go v1.10.1 adds them to every such request (`addScopeQueryParam`). |
 
 - A code is malformed when it lacks the length or the characters of a code that the emulator issues (A: LV17 shows the error and not the rule).
 - Only a successful redemption uses up a code, and reuse revokes no issued token (A: no source).
@@ -353,9 +357,9 @@ The new token has these values:
 
 ### 10.1. Version
 
-`api.requestedAccessTokenVersion` of the resource decides the version of an access token. Absent or `1` gives 1.0, and `2` gives 2.0. The endpoint has no influence (D API). An ID token has the version of the endpoint (D IDT), so every ID token of phase one is 2.0. The header has `typ` (`JWT`), `alg` (`RS256`), `x5t` in a 1.0 access token only, and `kid`. `x5t` has the value of `kid` (D ATREF).
+`api.requestedAccessTokenVersion` of the resource decides the version of an access token. Absent or `1` gives 1.0, and `2` gives 2.0. The endpoint has no influence (D API). An ID token has the version of the endpoint (D IDT), so every ID token of phase one is 2.0. The header has `typ` (`JWT`), `alg` (`RS256`), `x5t` in a 1.0 access token only, and `kid`, in this order (A). `x5t` has the value of `kid` (D ATREF).
 
-An access token for Microsoft Graph also has the header `nonce`, and an API cannot validate its signature in the normal way (D AT, O C54). The emulator signs a header whose `nonce` is the base64url SHA-256 of the value that it sends (A: NONCE describes this transformation). An API that validates Graph tokens by mistake then fails in a test, as it does in production.
+An access token for Microsoft Graph also has the header `nonce`, after `typ` (A), and an API cannot validate its signature in the normal way (D AT, O C54). The emulator signs a header whose `nonce` is the base64url SHA-256 of the value that it sends (A: NONCE describes this transformation). An API that validates Graph tokens by mistake then fails in a test, as it does in production.
 
 ### 10.2. Lifetimes
 
@@ -441,7 +445,17 @@ A token of an agent identity has the claims of Section 10.3 and these (D AGC). I
 
 In "Marks", the first mark covers `error` and HTTP status, and the second covers the message. Most messages come from Microsoft's lookup page (D LOOKUP) with its placeholder names. The service can send another text, as it does for 50058 and 90023, so a test asserts the code and not a message marked D. "URI" means that `error_uri` is present.
 
-These placeholder values are A. `{redirectTerm}` is `redirect URI`, and `{akamsLink}` is the address of the `reply-url` page (URI in Section 16). `{namePhrase}` is ` named '{appName}'`, with the leading space. `{detail}` and `{detailsPhrase}` are empty. `{time}` has the form `90.00:00:00`.
+A placeholder in this table always has the same value, and each value is A. The value of `{namePhrase}` starts with a space.
+
+| Placeholder | Fixed value |
+| --- | --- |
+| `{redirectTerm}` | `redirect URI` |
+| `{akamsLink}` | `https://learn.microsoft.com/en-us/entra/identity-platform/reply-url` |
+| `{namePhrase}` | ` named '{appName}'` |
+| `{detail}` | empty |
+| `{detailsPhrase}` | empty |
+| `{time}` | `90.00:00:00` |
+| `{state}` | `noncompliant` |
 
 At the authorize endpoint, a code with status 400 becomes a page or a redirect, as Section 5.3 says. 90002 at the token endpoint is A: the capture is from discovery, and the one report for the token endpoint shows `invalid_request` (LITELLM).
 
@@ -486,6 +500,7 @@ At the authorize endpoint, a code with status 400 becomes a page or a redirect, 
 | 90014 URI | `invalid_request` | 400 | `The required field '{name}' is missing from the credential. Ensure that you have all the necessary parameters for the login request.` | O LV16 / O LV16 |
 | 90023 | `invalid_request` | 400 | `Unsupported '{parameter}' value.` | A / O C53 for `prompt` |
 | 900144 URI | `invalid_request` | 400 | `The request body must contain the following parameter: '{parameter}'.` | O LV7 / O LV7 |
+| 901002 | `invalid_request` | 400 | `The '{name}' request parameter is not supported.` | A / D LOOKUP |
 | 900561 | page | 200 | `The endpoint only accepts POST, OPTIONS requests. Received a {method} request.` | O LV11 / O LV11 |
 | 1002012 | `invalid_scope` | 400 | `The provided value for scope {scope} is not valid. Client credential flows must have a scope value with /.default suffixed to the resource identifier (application ID URI).` | O C19 / D LOOKUP |
 | 240002 | `invalid_request` | 400 | `Input id_token cannot be used as 'urn:ietf:params:oauth:grant-type:jwt-bearer' grant.` | O C40 / D LOOKUP |
@@ -496,6 +511,7 @@ At the authorize endpoint, a code with status 400 becomes a page or a redirect, 
 | 7000216 URI | `invalid_client` | 401 | `'client_assertion', 'client_secret' or 'request' is required for the 'client_credentials' grant type.` | O LV15 / O LV15 |
 | 7000218 | `invalid_client` | 401 | `The request body must contain the following parameter: 'client_assertion' or 'client_secret'.` | O C21 / D LOOKUP |
 | 7000222 | `invalid_client` | 401 | `The provided client secret keys for app '{identifier}' are expired. Visit the Azure portal to create new keys for your app: https://aka.ms/NewClientSecret, or consider using certificate credentials for added security: https://aka.ms/certCreds.` | O C22 / D LOOKUP |
+| 7000229 | `unauthorized_client` | 400 | `The client application {appId} is missing service principal in the tenant {tenantId}. See instructions here: https://go.microsoft.com/fwlink/?linkid=2225119` | A: by analogy with 700016 / D LOOKUP |
 | 9002313 URI | `invalid_grant` | 400 | `Invalid request. Request is malformed or invalid.` | O LV17 / O LV17 |
 | 9002326 | `invalid_request` | 400 | `Cross-origin token redemption is permitted only for the 'Single-Page Application' client-type. Request origin: '{origin}'.` | O C24 / D LOOKUP |
 
@@ -512,8 +528,8 @@ The emulator never raises these codes itself. A fault for one of them uses these
 | 53000 | `interaction_required`, `additional_action` | 400 | `Device is not in required device state: {state}. Conditional Access policy requires a compliant device, and the device is not compliant. The user must enroll their device with an approved MDM provider like Intune.` | O C50 |
 | 53003 | `invalid_grant`, `message_only` | 400 | `Access has been blocked by Conditional Access policies. The access policy does not allow token issuance.` | O C8 |
 
-- An example of `claims` in a fault is `{"access_token":{"capolids":{"essential":true,"values":["{guid}"]}}}` (O C52, D OBO). `{resource}` and `{identifier}` are the client ID of the requested resource, and `{state}` is `noncompliant` (A). For a code in neither table, the message is `Injected outcome.` unless the fault has a `message`.
-- An injected 429 has the `Retry-After` header with the value of `retryAfter`, 1 by default (D THROTTLE for the header, A for the default). The default is short because a client can cache the response for that period, as Section 11 of `docs/design/architecture.md` describes. In its body, `error` is `temporarily_unavailable` and `error_codes` is empty (A: no capture of the body exists).
+- An example of `claims` in a fault is `{"access_token":{"capolids":{"essential":true,"values":["{guid}"]}}}` (O C52, D OBO). `{resource}` and `{identifier}` are the client ID of the requested resource (A). For a code in neither table, the message is `Injected outcome.` unless the fault has a `message`. In every other message, a placeholder whose value the request does not show becomes `unknown` (A). A `message` in a fault is used as it is.
+- An injected 429 has the `Retry-After` header with the value of `retryAfter`, 1 by default (D THROTTLE for the header, A for the default). The default is short because a client can cache the response for that period, as Section 11 of `docs/design/architecture.md` describes. In its body, `error` is `temporarily_unavailable`, `error_codes` is empty, and the text is `Injected outcome.` (A: no capture of the body exists). Every other injected status has the same body, and `Retry-After` only if the fault sets it (A).
 
 ## 12. Phase Two Requests
 

@@ -1,0 +1,174 @@
+//! The settings of a server.
+
+use std::fmt;
+use std::net::{Ipv4Addr, SocketAddr};
+use std::path::PathBuf;
+use std::time::Duration;
+
+use fakedoor_core::{BaseUrl, Limits};
+
+/// Where the certificate of a server comes from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum Certificates {
+    /// The server creates a CA and a certificate at each start.
+    Generated {
+        /// The file to which the server writes the certificate of the CA as
+        /// PEM. The key of the CA is never written.
+        ca_file: Option<PathBuf>,
+    },
+    /// The server uses files in the PEM format and writes no CA certificate.
+    Supplied {
+        /// The certificate of the server, then any intermediate certificates.
+        certificate_file: PathBuf,
+        /// The private key of the certificate.
+        key_file: PathBuf,
+    },
+}
+
+/// The settings of a [`Server`](crate::Server).
+///
+/// The default binds `127.0.0.1:8443`, generates its certificates without
+/// writing the CA, and holds no tenant.
+///
+/// # Examples
+///
+/// ```
+/// use fakedoor_server::Config;
+///
+/// let config = Config::default()
+///     .with_address(([127, 0, 0, 1], 0).into())
+///     .with_seed(br#"{"tenants": []}"#.to_vec());
+/// # drop(config);
+/// ```
+#[derive(Clone)]
+pub struct Config {
+    pub(crate) address: SocketAddr,
+    pub(crate) base_url: Option<BaseUrl>,
+    pub(crate) certificates: Certificates,
+    pub(crate) seed: Option<Vec<u8>>,
+    pub(crate) limits: Limits,
+    pub(crate) protocol_body_bytes: usize,
+    pub(crate) control_body_bytes: usize,
+    pub(crate) idle_timeout: Duration,
+    pub(crate) body_timeout: Duration,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Self {
+            address: SocketAddr::from((Ipv4Addr::LOCALHOST, 8443)),
+            base_url: None,
+            certificates: Certificates::Generated { ca_file: None },
+            seed: None,
+            limits: Limits::default(),
+            protocol_body_bytes: 64 * 1024,
+            control_body_bytes: 4 * 1024 * 1024,
+            idle_timeout: Duration::from_secs(60),
+            body_timeout: Duration::from_secs(30),
+        }
+    }
+}
+
+impl Config {
+    /// Sets the address to bind. Port 0 selects a free port.
+    #[must_use]
+    pub const fn with_address(mut self, address: SocketAddr) -> Self {
+        self.address = address;
+        self
+    }
+
+    /// Sets the public address, which is `https://localhost` with the bound
+    /// port by default.
+    #[must_use]
+    pub fn with_base_url(mut self, base_url: BaseUrl) -> Self {
+        self.base_url = Some(base_url);
+        self
+    }
+
+    /// Sets the source of the certificate.
+    #[must_use]
+    pub fn with_certificates(mut self, certificates: Certificates) -> Self {
+        self.certificates = certificates;
+        self
+    }
+
+    /// Sets the content of the seed file, `{"tenants": [...]}`.
+    #[must_use]
+    pub fn with_seed(mut self, json: Vec<u8>) -> Self {
+        self.seed = Some(json);
+        self
+    }
+
+    /// Sets the largest numbers of stored objects.
+    #[must_use]
+    pub const fn with_limits(mut self, limits: Limits) -> Self {
+        self.limits = limits;
+        self
+    }
+
+    /// Sets the largest request body of the emulated endpoints in bytes,
+    /// 64 KiB by default.
+    #[must_use]
+    pub const fn with_protocol_body_bytes(mut self, bytes: usize) -> Self {
+        self.protocol_body_bytes = bytes;
+        self
+    }
+
+    /// Sets the largest request body of the control API in bytes, 4 MiB by
+    /// default. The seed file has the same limit.
+    #[must_use]
+    pub const fn with_control_body_bytes(mut self, bytes: usize) -> Self {
+        self.control_body_bytes = bytes;
+        self
+    }
+
+    /// Sets how long a connection may wait for the complete header of its next
+    /// request, 60 s by default. The server then closes it.
+    #[must_use]
+    pub const fn with_idle_timeout(mut self, limit: Duration) -> Self {
+        self.idle_timeout = limit;
+        self
+    }
+
+    /// Sets how long the body of a request may take to arrive, 30 s by default.
+    /// The server then answers with status 408.
+    #[must_use]
+    pub const fn with_body_timeout(mut self, limit: Duration) -> Self {
+        self.body_timeout = limit;
+        self
+    }
+}
+
+/// Leaves out the seed, which can hold client secrets.
+impl fmt::Debug for Config {
+    fn fmt(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+        formatter
+            .debug_struct("Config")
+            .field("address", &self.address)
+            .field("base_url", &self.base_url)
+            .field("certificates", &self.certificates)
+            .field("limits", &self.limits)
+            .field("protocol_body_bytes", &self.protocol_body_bytes)
+            .field("control_body_bytes", &self.control_body_bytes)
+            .field("idle_timeout", &self.idle_timeout)
+            .field("body_timeout", &self.body_timeout)
+            .finish_non_exhaustive()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Config;
+
+    #[test]
+    fn debug_output_hides_the_seed() {
+        let config = Config::default().with_seed(b"hunter2".to_vec());
+        let text = format!("{config:?}");
+        let bytes = format!("{:?}", b"hunter2");
+        assert!(
+            !text.contains("hunter2") && !text.contains(&bytes),
+            "{text}"
+        );
+    }
+}

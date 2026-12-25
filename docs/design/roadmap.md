@@ -43,7 +43,7 @@ Scope: the server, TLS, tenants, control API, seed file, emulated clock, request
 Exit criteria:
 
 - The contract suite passes in mode A and in mode B. In each mode, MSAL Python and MSAL Go obtain an app-only token with a secret and with a certificate.
-- An app-only token for the API in the seed of Section 9 of `docs/design/architecture.md` has the `idtyp`, version, issuer, and lifetime that the section promises.
+- An app-only token for the API application in the seed of Section 9 of `docs/design/architecture.md`, with its `api://orders`, `optionalClaims`, version, and lifetime, has the `idtyp`, version, issuer, and lifetime that the section promises. The whole seed loads from M2, which brings its users, redirect URI, and permission scope.
 - A standard JWT library validates a version 2.0 token of that kind from the discovery document alone. The v2.0 document does not name the issuer of a version 1.0 token.
 - `roles` lists the assigned app roles and is absent when there are none.
 - Two tenants with the same client ID accept only their own secrets.

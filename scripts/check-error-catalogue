@@ -1,0 +1,187 @@
+#!/usr/bin/env -S python3 -I
+import json
+import re
+import sys
+from pathlib import Path
+
+sys.dont_write_bytecode = True
+sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+try:
+    import rust_lexer
+except ImportError as error:
+    print(f"check-error-catalogue: cannot load scripts/rust_lexer.py: {error}", file=sys.stderr)
+    sys.exit(2)
+
+USAGE = """usage: check-error-catalogue
+
+Checks that the errors in crates/fakedoor-core/src/catalogue.rs are those
+of the tables in the project documents. An error table is a Markdown table
+under docs/ whose header starts with the cells Code, `error`, `suberror`,
+and HTTP, and whose fourth cell starts with Message. Compares for each code
+error, suberror, the HTTP status, whether the response has error_uri, and
+the message. A table with the header cells Placeholder and Fixed value
+gives the text of a placeholder. Every other placeholder of a message
+matches one name in braces in the code, the same one each time. A row
+whose HTTP cell is not a number, or whose error cell starts with the word
+page, belongs to the errors that the code records without a status.
+Prints one line per finding. Exits 1 if there are findings, and 2 if a
+file cannot be read or holds an entry that the checker does not
+understand."""
+
+NAME = "check-error-catalogue"
+CATALOGUE = "crates/fakedoor-core/src/catalogue.rs"
+TEXT = r'"((?:[^"\\]|\\.)*)"'
+ENTRY_START = re.compile(r"\bEntry::(?:new|with_uri|with_suberror)\(")
+ENTRY = re.compile(
+    r"\bEntry::(new|with_uri|with_suberror)\(\s*([0-9_]+),\s*"
+    rf"(?:{TEXT}|\[\s*{TEXT},\s*{TEXT},?\s*\]),\s*([0-9]+),\s*{TEXT},?\s*\)"
+)
+ELSEWHERE_START = re.compile(r"\bKnown::elsewhere\(")
+ELSEWHERE = re.compile(
+    rf"\bKnown::elsewhere\(\s*([0-9_]+),\s*(?:None|Some\({TEXT}\)),\s*(true|false),\s*{TEXT},?\s*\)"
+)
+CODE_CELL = re.compile(r"([0-9]+)( URI)?")
+PLACEHOLDER = re.compile(r"\{(\w+)\}")
+FIELDS = ("error", "suberror", "status", "error_uri")
+
+
+class CatalogueError(Exception):
+    pass
+
+
+def unquoted(text):
+    return json.loads(f'"{text}"')
+
+
+def code_entries(text):
+    entries = []
+    for kind, code, error, first, second, status, message in ENTRY.findall(text):
+        suberror = unquoted(second) if kind == "with_suberror" else None
+        values = (unquoted(first or error), suberror, int(status), kind == "with_uri")
+        entries.append((int(code), values, unquoted(message)))
+    if len(entries) != len(ENTRY_START.findall(text)):
+        raise CatalogueError(f"{CATALOGUE}: an Entry has a form that this checker does not read")
+    elsewhere = ELSEWHERE.findall(text)
+    if len(elsewhere) != len(ELSEWHERE_START.findall(text)):
+        raise CatalogueError(f"{CATALOGUE}: a Known has a form that this checker does not read")
+    for code, error, uri, message in elsewhere:
+        entries.append((int(code), (unquoted(error) or None, None, None, uri == "true"), unquoted(message)))
+    return entries
+
+
+def tables(text):
+    header = None
+    for number, line, kind, _ in rust_lexer.markdown_lines(enumerate(text.split("\n"), start=1)):
+        if kind != "text" or not line.startswith("|"):
+            header = None
+            continue
+        cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
+        if header is None:
+            header = cells
+        elif not all(re.fullmatch(r":?-+:?", cell) for cell in cells):
+            yield number, header, cells
+
+
+def is_error_table(header):
+    return header[:3] == ["Code", "`error`, `suberror`", "HTTP"] and header[3:4] and header[3].startswith("Message")
+
+
+def document_entries(texts):
+    fixed = {}
+    rows = []
+    for name, text in texts:
+        for number, header, cells in tables(text):
+            place = f"{name}:{number}"
+            if header[:2] == ["Placeholder", "Fixed value"]:
+                placeholder = re.fullmatch(r"`\{(\w+)\}`", cells[0])
+                value = re.fullmatch(r"`([^`]*)`|empty", cells[1])
+                if not placeholder or not value:
+                    raise CatalogueError(f"{place}: a fixed value has a form that this checker does not read")
+                fixed[placeholder.group(1)] = value.group(1) or ""
+            elif is_error_table(header):
+                code = CODE_CELL.fullmatch(cells[0])
+                message = re.fullmatch(r"`([^`]*)`", cells[3])
+                if not code or not message:
+                    raise CatalogueError(f"{place}: an error has a form that this checker does not read")
+                names = re.findall(r"`([^`]+)`", cells[1])
+                with_status = cells[2].isdigit() and not cells[1].startswith("page")
+                values = (
+                    names[0] if names else None,
+                    names[-1] if with_status and len(names) > 1 else None,
+                    int(cells[2]) if with_status else None,
+                    code.group(2) is not None,
+                )
+                rows.append((place, int(code.group(1)), values, message.group(1)))
+    return fixed, rows
+
+
+def same_message(documented, fixed, message):
+    documented = PLACEHOLDER.sub(lambda match: fixed.get(match.group(1), match.group(0)), documented).rstrip()
+    seen = set()
+    pattern = ""
+    for index, part in enumerate(PLACEHOLDER.split(documented)):
+        if index % 2 == 0:
+            pattern += re.escape(part)
+        elif part in seen:
+            pattern += f"(?P={part})"
+        else:
+            seen.add(part)
+            pattern += rf"(?P<{part}>\{{\w+\}})"
+    return re.fullmatch(pattern, message) is not None
+
+
+def compare(entries, fixed, rows):
+    findings = []
+    in_code = {}
+    for code, values, message in entries:
+        if code in in_code:
+            findings.append(f"{CATALOGUE}: {code} is there twice")
+        in_code[code] = (values, message)
+    documented = set()
+    for place, code, values, message in rows:
+        if code in documented:
+            findings.append(f"{place}: {code} is documented twice")
+            continue
+        documented.add(code)
+        if code not in in_code:
+            findings.append(f"{place}: {code} is not in {CATALOGUE}")
+            continue
+        code_values, code_message = in_code[code]
+        for field, expected, found in zip(FIELDS, values, code_values, strict=True):
+            if expected != found:
+                findings.append(f"{place}: {code} has {field} {expected} here and {found} in the code")
+        if not same_message(message, fixed, code_message):
+            findings.append(f"{place}: {code} has another message in the code")
+    findings += [f"{CATALOGUE}: {code} is in no error table" for code in sorted(in_code.keys() - documented)]
+    return findings
+
+
+def main(argv):
+    if argv:
+        print(USAGE, file=sys.stdout if argv[0] in ("-h", "--help") else sys.stderr)
+        return 0 if argv[0] in ("-h", "--help") else 2
+    try:
+        root = Path(rust_lexer.git("rev-parse", "--show-toplevel").rstrip("\n"))
+        listing = rust_lexer.git(
+            "ls-files", "-z", "--cached", "--others", "--exclude-standard", "--full-name", "--", ":(top)docs/*.md"
+        )
+        names = sorted({name for name in listing.split("\0") if name and (root / name).is_file()})
+        fixed, rows = document_entries([(name, rust_lexer.read_source(root / name)) for name in names])
+        entries = code_entries(rust_lexer.read_source(root / CATALOGUE))
+        if not rows or not entries:
+            raise CatalogueError("no error table under docs/, or no error in the code")
+    except OSError as error:
+        rust_lexer.emit(f"{NAME}: cannot read {Path(error.filename).name}: {rust_lexer.os_error(error)}", sys.stderr)
+        return 2
+    except (rust_lexer.SetupError, rust_lexer.SourceError, CatalogueError) as error:
+        rust_lexer.emit(f"{NAME}: {error}", sys.stderr)
+        return 2
+    findings = compare(entries, fixed, rows)
+    for finding in findings:
+        rust_lexer.emit(finding)
+    return 1 if findings else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

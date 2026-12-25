@@ -1,0 +1,17 @@
+pub(crate) const FIRST: Entry = Entry::new(
+    100,
+    "invalid_grant",
+    400,
+    "The redirect URI '{client}' of {client}.",
+);
+
+const JSON_ERRORS: [Entry; 3] = [
+    FIRST,
+    Entry::with_uri(200_000, "invalid_client", 401, "Wrong \"client\"."),
+    Entry::with_suberror(300, ["invalid_grant", "basic_action"], 400, "Again."),
+];
+
+const ELSEWHERE: [Known; 2] = [
+    Known::elsewhere(400, Some("interaction_required"), false, "Blocked."),
+    Known::elsewhere(500, None, false, "Post only."),
+];

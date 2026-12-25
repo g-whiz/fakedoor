@@ -76,6 +76,13 @@ repos:
         files: (\.(rs|toml|ya?ml|json)$|^justfile$|^scripts/|^docs/.*\.md$)
         pass_filenames: false
         stages: [pre-commit]
+      - id: check-error-catalogue
+        name: check-error-catalogue
+        entry: just check-error-catalogue
+        language: system
+        files: (^crates/fakedoor-core/src/catalogue\.rs$|^docs/.*\.md$)
+        pass_filenames: false
+        stages: [pre-commit]
       - id: check-commit-message
         name: check-commit-message
         entry: just check-commit-message

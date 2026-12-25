@@ -1,0 +1,92 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    printf '%s\n' "usage: contract-tests [a|b ...]" "" \
+        "Builds fakedoor and runs the contract tests with the Python and Go client" \
+        "libraries against it. In mode a the emulator has its own host name. In mode b" \
+        "it takes the place of login.microsoftonline.com. With no mode, runs both." "" \
+        "The tests run in a container without a network, so no request can leave it. In" \
+        "mode b, the hosts file of the container maps the login host to the emulator." \
+        "Without that entry the name does not resolve, and the tests fail." "" \
+        "Needs Linux on x86_64 or aarch64, cargo, uv, go, and docker. Building needs a" \
+        "network. Everything that it writes is under target/contract/." \
+        "Exits 1 when a test fails, and 2 when a tool is missing."
+}
+
+modes=("$@")
+[[ $# -gt 0 ]] || modes=(a b)
+for mode in "${modes[@]}"; do
+    case "${mode}" in
+        a | b) ;;
+        -h | --help)
+            usage
+            exit 0
+            ;;
+        *)
+            usage >&2
+            exit 2
+            ;;
+    esac
+done
+
+if [[ "$(uname -s)" != "Linux" ]]; then
+    printf 'contract-tests: the tests run in a Linux container and need a Linux build of fakedoor\n' >&2
+    exit 2
+fi
+for tool in cargo uv go docker; do
+    if ! command -v "${tool}" >/dev/null 2>&1; then
+        printf 'contract-tests: %s not found on PATH\n' "${tool}" >&2
+        exit 2
+    fi
+done
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+output="${root}/target/contract"
+login_host="login.microsoftonline.com"
+image="ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd"
+mkdir -p "${output}"
+
+(cd "${root}" && CARGO_BUILD_WARNINGS=deny cargo build --locked --package fakedoor-cli --target-dir "${root}/target")
+
+UV_PYTHON_INSTALL_DIR="${output}/python" UV_PROJECT_ENVIRONMENT="${output}/venv" UV_MANAGED_PYTHON=1 \
+    uv sync --locked --no-build --project "${root}/contract/python"
+
+go_version="$(awk '$1 == "go" { print $2 }' "${root}/contract/go/go.mod")"
+(
+    cd "${root}/contract/go"
+    export GOTOOLCHAIN="go${go_version}" GOFLAGS="-mod=readonly" CGO_ENABLED=0
+    unformatted="$("$(go env GOROOT)/bin/gofmt" -l .)"
+    if [[ -n "${unformatted}" ]]; then
+        printf 'contract-tests: gofmt would change %s\n' "${unformatted}" >&2
+        exit 1
+    fi
+    go vet ./...
+    go test -c -o "${output}/go.test" .
+)
+
+run() {
+    local mode="$1"
+    shift
+    local redirection=()
+    [[ "${mode}" == "a" ]] || redirection=(--add-host "${login_host}:127.0.0.1")
+    docker run --rm --init --network none "${redirection[@]}" \
+        --sysctl net.ipv4.ip_unprivileged_port_start=0 \
+        --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges \
+        --read-only --tmpfs /tmp \
+        --volume "${root}/target/debug/fakedoor:/usr/local/bin/fakedoor:ro" \
+        --volume "${root}/contract:${root}/contract:ro" \
+        --volume "${output}:${output}:ro" \
+        --env HOME=/tmp --env PYTHONDONTWRITEBYTECODE=1 \
+        --env FAKEDOOR_BINARY=/usr/local/bin/fakedoor --env "CONTRACT_MODE=${mode}" \
+        "${image}" "$@"
+}
+
+status=0
+for mode in "${modes[@]}"; do
+    printf 'contract-tests: mode %s, Python\n' "${mode}"
+    run "${mode}" "${output}/venv/bin/python" -m pytest --rootdir "${root}/contract/python" "${root}/contract/python" || status=1
+    printf 'contract-tests: mode %s, Go\n' "${mode}"
+    run "${mode}" "${output}/go.test" -test.v || status=1
+done
+exit "${status}"

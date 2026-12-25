@@ -1,0 +1,10 @@
+# Errors
+
+| Placeholder | Fixed value |
+| --- | --- |
+| `{term}` | `redirect URI` |
+| `{detail}` | empty |
+
+| Code | `error`, `suberror` | HTTP | Message | Marks |
+| --- | --- | --- | --- | --- |
+| 100 | `a` | 400 | `Same.` | A |

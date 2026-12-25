@@ -1,0 +1,1 @@
+check-error-catalogue: crates/fakedoor-core/src/catalogue.rs: an Entry has a form that this checker does not read
