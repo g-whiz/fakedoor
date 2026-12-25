@@ -7,6 +7,13 @@ use serde::de::value::MapAccessDeserializer;
 use serde::de::{DeserializeOwned, MapAccess, Visitor};
 use serde::{Deserialize, Deserializer, Serialize};
 
+use crate::text::shortened;
+
+/// A field path and a reason can repeat names from the input, which can be
+/// nearly as long as the whole body.
+const LONGEST_FIELD: usize = 256;
+const LONGEST_REASON: usize = 1024;
+
 /// The kind of a [`ControlError`].
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[expect(
@@ -243,12 +250,28 @@ pub(crate) fn parse<T: DeserializeOwned>(json: &[u8]) -> Result<T, ControlError>
     let Object(value) = serde_path_to_error::deserialize(&mut deserializer).map_err(|error| {
         let path = error.path().to_string();
         let field = if path == "." { String::new() } else { path };
-        ControlError::invalid(field, describe(error.inner()))
+        ControlError::invalid(
+            shortened(&field, LONGEST_FIELD),
+            shortened(&describe(error.inner()), LONGEST_REASON),
+        )
     })?;
     deserializer
         .end()
         .map_err(|error| ControlError::invalid("", describe(&error)))?;
     Ok(value)
+}
+
+/// Reads the body of an operation that needs none: empty, or an object without
+/// fields.
+pub(crate) fn parse_nothing(json: &[u8]) -> Result<(), ControlError> {
+    #[derive(Deserialize)]
+    #[serde(deny_unknown_fields)]
+    struct Nothing {}
+
+    if !json.is_empty() {
+        let _nothing: Nothing = parse(json)?;
+    }
+    Ok(())
 }
 
 /// Describes `error` without the value that caused it.
@@ -328,6 +351,17 @@ mod tests {
         assert!(message(r#"{"list":[],"cuont":1}"#).contains("unknown field `cuont`"));
         assert!(message("{}").contains("missing field `list`"));
         assert!(message(r#"{"list":[],"list":[]}"#).contains("duplicate field `list`"));
+    }
+
+    #[test]
+    fn long_name_in_the_input_is_cut_in_the_message() {
+        let name = "n".repeat(100_000);
+        let text = message(&format!(r#"{{"{name}":1}}"#));
+        let (field, reason) = text.split_once(": ").expect("the message names a field");
+        assert_eq!(field, format!("{}...", "n".repeat(256)));
+        let start = "unknown field `";
+        let rest = "n".repeat(1024 - start.len());
+        assert_eq!(reason, format!("{start}{rest}..."));
     }
 
     #[test]

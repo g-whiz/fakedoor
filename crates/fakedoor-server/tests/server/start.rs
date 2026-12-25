@@ -289,6 +289,9 @@ fn invalid_seed_names_the_field_and_hides_the_secret() {
     let mut contradictory = seed();
     contradictory["tenants"][0]["servicePrincipals"][1]["appId"] =
         contradictory["tenants"][0]["servicePrincipals"][0]["appId"].clone();
+    let mut without_blueprint = seed();
+    without_blueprint["tenants"][0]["agentIdentities"] =
+        json!([{"blueprintAppId": "99999999-9999-4999-8999-999999999999"}]);
     for (seed, field) in [
         (
             misplaced.to_string(),
@@ -301,6 +304,10 @@ fn invalid_seed_names_the_field_and_hides_the_secret() {
         (
             contradictory.to_string(),
             "tenants[0].servicePrincipals[1].appId: ",
+        ),
+        (
+            without_blueprint.to_string(),
+            "tenants[0].agentIdentities[0].blueprintAppId: ",
         ),
         (format!("{{\"tenants\": {SECRET}"), "line 1"),
     ] {

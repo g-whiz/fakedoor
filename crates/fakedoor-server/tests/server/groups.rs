@@ -1,8 +1,11 @@
 use hyper::Method;
 use serde_json::{Value, json};
 
-use crate::code::{ADA, claims, seed_with_public_client, tokens};
+use crate::agent::{AGENT, seed_with_agent};
+use crate::code::{ADA, claims, tokens};
+use crate::mint::mint;
 use crate::support::{API, CLIENT, TENANT, TestServer};
+use crate::token::parts;
 
 const NO_ROLE: &str = "00000000-0000-0000-0000-000000000000";
 
@@ -29,7 +32,7 @@ async fn set(server: &TestServer, application: &str, setting: &str) {
 #[tokio::test]
 async fn each_token_has_the_groups_that_its_own_audience_asks_for() {
     let principal = "80000000-0000-4000-8000-000000000001";
-    let mut seed = seed_with_public_client();
+    let mut seed = seed_with_agent();
     let tenant = &mut seed["tenants"][0];
     tenant["groups"] = json!([
         {"id": group(1), "displayName": "Direct", "members": [ADA, group(3)]},
@@ -57,13 +60,22 @@ async fn each_token_has_the_groups_that_its_own_audience_asks_for() {
         let answer = tokens(&server, &[], &[]).await;
         assert_eq!(&claims(&answer, "id_token")["groups"], in_id_token);
         assert_eq!(&claims(&answer, "access_token")["groups"], in_access_token);
+        for (request, expected) in [
+            (json!({"userId": ADA}), in_access_token),
+            (json!({"appId": AGENT, "userId": ADA}), in_access_token),
+            (json!({"appId": AGENT, "agentUserId": ADA}), in_access_token),
+            (json!({"appId": AGENT}), &Value::Null),
+        ] {
+            let [_, minted] = parts(&mint(&server.client, request.clone()).await);
+            assert_eq!(&minted["groups"], expected, "{request}");
+        }
     }
 }
 
 #[tokio::test]
 async fn more_than_200_groups_are_replaced_by_a_place_to_ask_for_them() {
     let principal = "80000000-0000-4000-8000-000000000001";
-    let mut seed = seed_with_public_client();
+    let mut seed = seed_with_agent();
     let tenant = &mut seed["tenants"][0];
     tenant["groups"] = (1..=201)
         .map(|number| {
@@ -105,5 +117,18 @@ async fn more_than_200_groups_are_replaced_by_a_place_to_ask_for_them() {
             json!({"src1": {"endpoint": endpoint}}),
             "{token}"
         );
+    }
+    let issued = claims(&tokens(&server, &[], &[]).await, "access_token");
+    let without = json!({});
+    for (request, expected) in [
+        (json!({"userId": ADA}), &issued),
+        (json!({"appId": AGENT, "userId": ADA}), &issued),
+        (json!({"appId": AGENT, "agentUserId": ADA}), &issued),
+        (json!({"appId": AGENT}), &without),
+    ] {
+        let [_, minted] = parts(&mint(&server.client, request.clone()).await);
+        for name in ["groups", "_claim_names", "_claim_sources"] {
+            assert_eq!(minted.get(name), expected.get(name), "{request}: {name}");
+        }
     }
 }

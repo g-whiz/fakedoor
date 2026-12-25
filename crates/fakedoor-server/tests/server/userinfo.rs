@@ -2,7 +2,8 @@ use hyper::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::code::{ADA, claims, seed_with_public_client, tokens};
-use crate::support::{Answer, CLIENT, SECRET, TENANT, TestServer};
+use crate::support::{Answer, CLIENT, TENANT, TestServer};
+use crate::token::grant;
 
 const PATH: &str = "/oidc/userinfo";
 const GRAPH_SCOPES: [(&str, &str); 1] = [("scope", "openid profile email")];
@@ -14,7 +15,7 @@ fn text(answer: &Answer, name: &str) -> String {
         .to_owned()
 }
 
-async fn ask(server: &TestServer, method: Method, token: &str) -> Answer {
+pub(crate) async fn ask(server: &TestServer, method: Method, token: &str) -> Answer {
     let header = format!("Bearer {token}");
     server
         .client
@@ -82,9 +83,7 @@ async fn token_that_is_not_a_valid_one_for_microsoft_graph_is_refused() {
     for name in ["access_token", "id_token"] {
         assert_unauthorized(&ask(&server, Method::GET, &text(&for_api, name)).await);
     }
-    let app_only = format!(
-        "grant_type=client_credentials&client_id={CLIENT}&client_secret={SECRET}&scope=https://graph.microsoft.com/.default"
-    );
+    let app_only = grant("https://graph.microsoft.com");
     let app_only = server.client.token(TENANT, &app_only).await;
     assert_unauthorized(&ask(&server, Method::GET, &text(&app_only, "access_token")).await);
 

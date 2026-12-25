@@ -60,7 +60,7 @@ fn assert_dated(answer: &Answer, words: &str, dates: &[String; 2]) {
     assert!(dates.iter().any(has), "{dates:?}: {text}");
 }
 
-async fn revoke(server: &TestServer) {
+pub(crate) async fn revoke(server: &TestServer) {
     let path = format!("/users/{ADA}/revokeSignInSessions");
     let answer = server.client.change(Method::POST, &path, &json!({})).await;
     assert_eq!(answer.json(), json!({"value": true}));

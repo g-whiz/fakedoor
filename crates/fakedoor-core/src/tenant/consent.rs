@@ -180,6 +180,14 @@ impl Tenant {
             .collect()
     }
 
+    /// The granted scopes of `resource` that an access token for it names, which
+    /// leave out `offline_access` of Microsoft Graph.
+    pub(crate) fn access_token_scopes(&self, actors: Actors, resource: &Application) -> Vec<&str> {
+        let mut scopes = self.granted_scopes(actors, resource.app_id);
+        scopes.retain(|scope| !(self.is_graph(resource) && *scope == "offline_access"));
+        scopes
+    }
+
     /// Records that the user of `actors` lets the client use the scopes.
     ///
     /// # Errors

@@ -9,21 +9,13 @@ use crate::fault::AppliedFault;
 use crate::form::{Form, FormBody, LoggableName};
 use crate::id::Guid;
 use crate::reply::{Outcome, Request};
+use crate::text::shortened;
 use crate::time::UnixTime;
 
 const MOST_NAMES: usize = 20;
 const MOST_SCOPES: usize = 10;
 const UNKNOWN_GRANT: &str = "(unrecognized)";
 const LONGEST_TEXT: usize = 256;
-
-/// The text that an entry keeps, which ends in `...` if it was longer.
-fn shortened(text: &str) -> String {
-    if text.len() <= LONGEST_TEXT {
-        return text.to_owned();
-    }
-    let end = text.floor_char_boundary(LONGEST_TEXT);
-    format!("{}...", text.get(..end).unwrap_or_default())
-}
 
 fn add_one(count: &mut u32) {
     *count = count.saturating_add(1);
@@ -103,7 +95,7 @@ impl Parameters {
         self.client_id = client_id.and_then(Guid::parse);
         for scope in form.get("scope").unwrap_or_default().split_whitespace() {
             if self.scopes.len() < MOST_SCOPES {
-                self.scopes.push(shortened(scope));
+                self.scopes.push(shortened(scope, LONGEST_TEXT));
             } else {
                 add_one(&mut self.omitted_scopes);
             }
@@ -150,8 +142,8 @@ impl Entry {
         let failure = outcome.as_ref().err();
         Self {
             time: now.to_rfc3339(),
-            method: shortened(request.method),
-            path: shortened(request.path),
+            method: shortened(request.method, LONGEST_TEXT),
+            path: shortened(request.path, LONGEST_TEXT),
             grant_type: parameters.grant_type,
             client_id: parameters.client_id,
             scopes: parameters.scopes,

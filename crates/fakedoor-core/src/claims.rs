@@ -3,7 +3,9 @@
 use std::net::IpAddr;
 
 use serde::Serialize;
+use serde_json::{Map, Value};
 
+use crate::client_auth::ClientAuthentication;
 use crate::entropy::Generator;
 use crate::id::{ClientId, Guid, ObjectId, TenantId};
 use crate::keys::SigningKey;
@@ -88,7 +90,8 @@ pub(crate) enum Subject<'a> {
     /// A user, who granted the scopes to the client.
     User {
         delegator: Delegator<'a>,
-        /// The names of the scopes, with spaces between them.
+        /// The names of the scopes, with spaces between them. Without any, the
+        /// token has no `scp`.
         scopes: String,
     },
 }
@@ -96,8 +99,7 @@ pub(crate) enum Subject<'a> {
 /// The decisions about an access token.
 pub(crate) struct Grant<'a> {
     pub(crate) client: ClientId,
-    /// The value of `appidacr` and `azpacr`.
-    pub(crate) client_auth: &'static str,
+    pub(crate) client_auth: ClientAuthentication,
     pub(crate) subject: Subject<'a>,
     pub(crate) resource: &'a Application,
     /// The resource as the request named it.
@@ -107,12 +109,23 @@ pub(crate) struct Grant<'a> {
     pub(crate) has_capability: bool,
 }
 
-/// An access token without its signature.
-pub(crate) struct AccessToken {
-    claims: AccessTokenClaims,
-    pub(crate) expires_in: u32,
+/// The claims of an access token, with what its header depends on.
+pub(crate) struct Unsigned<C> {
+    claims: C,
     version: TokenVersion,
     nonce: Option<String>,
+}
+
+impl<C: Serialize> Unsigned<C> {
+    pub(crate) fn sign(&self, key: &SigningKey) -> String {
+        key.sign(&self.claims, self.version, self.nonce.as_deref())
+    }
+}
+
+/// An access token without its signature.
+pub(crate) struct AccessToken {
+    unsigned: Unsigned<AccessTokenClaims>,
+    pub(crate) expires_in: u32,
 }
 
 /// The claims of an access token, of which each version and each kind of
@@ -131,11 +144,11 @@ struct AccessTokenClaims {
     #[serde(skip_serializing_if = "Option::is_none")]
     appid: Option<ClientId>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    appidacr: Option<&'static str>,
+    appidacr: Option<ClientAuthentication>,
     #[serde(skip_serializing_if = "Option::is_none")]
     azp: Option<ClientId>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    azpacr: Option<&'static str>,
+    azpacr: Option<ClientAuthentication>,
     #[serde(skip_serializing_if = "Option::is_none")]
     email: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -187,11 +200,7 @@ impl Grant<'_> {
         let version = self.resource.token_version;
         let v1 = version == TokenVersion::V1;
         let iss = match version {
-            TokenVersion::V1 => tenant
-                .settings
-                .v1_issuer
-                .clone()
-                .unwrap_or_else(|| format!("https://sts.windows.net/{}/", tenant.id)),
+            TokenVersion::V1 => tenant.v1_issuer(),
             TokenVersion::V2 => v2_issuer.to_owned(),
         };
         let expires_in = self
@@ -245,15 +254,17 @@ impl Grant<'_> {
             Subject::User { delegator, scopes } => {
                 self.describe_user(&mut claims, *delegator, version);
                 claims.groups = tenant.group_claims(delegator.user.id, self.resource);
-                claims.scp = Some(scopes.clone());
+                claims.scp = Some(scopes.clone()).filter(|scopes| !scopes.is_empty());
                 claims.sub = tenant.subject(delegator.user.id, self.resource.app_id);
             }
         }
         AccessToken {
-            claims,
+            unsigned: Unsigned {
+                claims,
+                version,
+                nonce: tenant.is_graph(self.resource).then_some(randomness.nonce),
+            },
             expires_in,
-            version,
-            nonce: tenant.is_graph(self.resource).then_some(randomness.nonce),
         }
     }
 
@@ -304,8 +315,27 @@ impl Grant<'_> {
 }
 
 impl AccessToken {
+    /// Replaces the claims that `changes` names. The value `null` removes a
+    /// claim.
+    #[expect(
+        clippy::expect_used,
+        reason = "the claims are a structure, whose keys are texts"
+    )]
+    pub(crate) fn with_changes(self, changes: Map<String, Value>) -> Unsigned<Map<String, Value>> {
+        let mut claims: Map<String, Value> = serde_json::to_value(&self.unsigned.claims)
+            .and_then(serde_json::from_value)
+            .expect("the claims serialize to an object");
+        claims.extend(changes);
+        claims.retain(|_, value| !value.is_null());
+        Unsigned {
+            claims,
+            version: self.unsigned.version,
+            nonce: self.unsigned.nonce,
+        }
+    }
+
     pub(crate) fn sign(&self, key: &SigningKey) -> String {
-        key.sign(&self.claims, self.version, self.nonce.as_deref())
+        self.unsigned.sign(key)
     }
 }
 

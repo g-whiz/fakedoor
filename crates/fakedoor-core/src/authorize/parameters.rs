@@ -99,6 +99,7 @@ pub(super) fn find_client(
     form: &Form,
     identifier: &str,
 ) -> Result<Result<KnownClient, Aadsts>, Failure> {
+    tenant.refuse_agent_identity(identifier)?;
     let (application, principal) = match tenant.client(identifier) {
         Ok(found) => found,
         Err(error) => return Ok(Err(error)),

@@ -124,7 +124,7 @@ Each object belongs to one tenant, and its identifier is unique only within that
 - An app role without `allowedMemberTypes` can be assigned to users and applications (a design choice). Without `api.requestedAccessTokenVersion`, a response shows the 1 that applies.
 - The `endDateTime` of a secret is compared with the emulated clock. The one of a certificate is compared with real time, like everything else that Section 6.1 says about an assertion.
 - Every new tenant holds a service principal for Microsoft Graph, because UserInfo needs a Graph token. A grant names it by its object ID, so an entry in `servicePrincipals` with the `appId` of Microsoft Graph can choose that `id`.
-- An agent identity is a static object. In phase one, only token minting produces its tokens, because the flow that acquires them is in phase two.
+- An agent identity is a static object. In phase one, only token minting produces its tokens, because the flow that acquires them is in phase two. Its client ID differs from that of every application, and its blueprint is an application of the same tenant. It ends with its blueprint, and it can have neither an app role assignment nor a grant.
 - An access token is not stored.
 
 ### 5.2. Evidence for the Model
@@ -150,6 +150,14 @@ Four RSA 2048 test keys are committed, each with its certificate. All tenants us
 A tenant publishes two keys: the active key, which signs, and the previous one. A rotation activates the next of the four, keeps the old active key as the previous one, and withdraws the one before it. A token therefore validates after one rotation and fails after two.
 
 A key signs again only after a full round of four rotations. A token that it signed earlier and that has not expired then validates again, so a test that rotates four times uses a new tenant.
+
+The control API lists all four keys with the state `active`, `previous`, or `withdrawn`. A key that the tenant has not used yet is also `withdrawn`, because the tenant does not publish it. The list always has the same order, in which the keys take over, and the first key follows the fourth.
+
+The next rotations publish the withdrawn keys in turn, so a token that a withdrawn key signed can become valid. The key after the active one in the list becomes active with the next rotation, and the key after that with the second.
+
+For a token that has to stay invalid the longest, a test chooses the second key after the active one. It is the only withdrawn key that the next rotation does not publish. This holds after any number of rotations.
+
+The key that is active when the emulator decides about a request signs its tokens. A code, a refresh token, and a session depend on no key, so a rotation leaves them valid.
 
 A client that caches the key set meets an unknown `kid` after a rotation. Microsoft advises a client to refetch at most every 5 minutes in that case [ROLLOVER], and the emulator cannot shorten that.
 
@@ -288,7 +296,26 @@ A soft-deleted user cannot sign in, and appears in no list. The memberships, ass
 
 Another user can take the `userPrincipalName` meanwhile, and a restore then fails. `docs/design/provisioning.md` defines what each deletion sends to a target.
 
-Token minting signs whatever claims the test asks for, including an expired token or a wrong audience. It can also sign with a withdrawn key, which the tenant does not publish.
+Token minting signs whatever claims the test asks for, including an expired token or a wrong audience. It can also sign with a withdrawn key, which the tenant does not publish. The body names the client, the API, and the user with the same fields as a fault. `agentUserId` exists only here.
+
+| Field | Meaning |
+| --- | --- |
+| `appId`, required | The client, which is an application with a service principal or an agent identity |
+| `resource`, required | The client ID or an Application ID URI of the API |
+| `userId` | The `id` of a user, for a delegated token. Without it, the token is app-only. |
+| `agentUserId` | In place of `userId`, the `id` of the user account that belongs to the agent identity in `appId` |
+| `kid` | One of the four signing keys. The default is the active key. |
+| `claims` | Claims with any JSON value. Each replaces or adds a claim, and `null` removes one. |
+
+- Without `claims`, the token has the claims of Section 10 of `docs/design/protocol.md` for these parties, at the emulated time. An application counts as authenticated with a secret if it has one, else with a certificate if it has one, and else as a public client. Section 10.7 of `docs/design/protocol.md` gives the value for an agent identity.
+- A delegated token has the scopes that are granted, and a new `sid` that belongs to no session. It has no `scp` without a grant, and no `ipaddr`.
+- Minting is no sign-in, so a user who is disabled or whose sessions were revoked still gets a token. A deleted user is an error.
+- In `claims`, a whole number from -2^63 to 2^64 - 1 stays exact. Any other number, and `-0`, becomes a 64-bit floating-point number, so `1e3` arrives as `1000.0` and `-0` as `-0.0`. Only a number that is too large for a 64-bit floating-point number is an error.
+- A test that sets `groups` for a user in more than 200 groups also sets `_claim_names` and `_claim_sources` to `null`, because the overage claims otherwise stay in the token.
+- A claim that `claims` names twice is an error. Inside the value of a claim, the last of two equal names counts.
+- The response has status 200 and the form `{"token": "..."}`. The emulator does not store the token, and neither log shows the request.
+
+The body of `POST {t}/signingKeys/rotate` is empty or `{}`, and the response is the list of the keys after the rotation.
 
 ### 8.3. Examples
 
@@ -298,6 +325,12 @@ Section 9 shows the body of `POST /tenants`, whose response has status 201 and h
 
 ```json
 { "match": { "endpoint": "token", "grantType": "client_credentials" }, "count": 1, "outcome": { "aadsts": 7000215 } }
+```
+
+`POST {t}/tokens` returns an expired token for the API of the seed:
+
+```json
+{ "appId": "11111111-2222-3333-4444-555555555555", "resource": "api://orders", "claims": { "exp": 1700000000 } }
 ```
 
 ## 9. Seed File
@@ -423,6 +456,7 @@ These defaults are proposed and have not been measured. The rows for request bod
 | Domains of a tenant | 1,000 | The control API returns an error |
 | Names and scopes in a log entry | 20 recognized names, 20 others, and 10 scopes | The rest is counted in `omittedParameters` and `omittedScopes` |
 | Text in a log entry | 256 bytes for each path, scope, or other value | The text is cut and ends in `...` |
+| Names from the input in an error of the control API | 256 bytes for the field, and 1,024 for the reason | The text is cut and ends in `...` |
 | Codes, and refresh tokens, in a tenant | 10,000 each | The one that was issued first is forgotten, and a client that sends it gets AADSTS70000 |
 | Directory objects in a tenant, when a consent adds one | 10,000 | The request fails with HTTP 400 |
 | `nonce` | 2 KiB | The authorize request fails with HTTP 400 |

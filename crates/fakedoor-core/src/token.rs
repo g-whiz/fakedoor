@@ -14,6 +14,7 @@ use crate::error::{Aadsts, Failure};
 use crate::fault::{Endpoint, Traits};
 use crate::form::{Form, FormBody};
 use crate::id::Guid;
+use crate::keys::ActiveKey;
 use crate::log::Parameters;
 use crate::metadata::OIDC_SCOPES;
 use crate::model::GRAPH_URI;
@@ -72,7 +73,13 @@ pub(crate) struct IssuedForUser {
     pub(crate) client_info: Option<String>,
 }
 
-impl Outcome for Issued {}
+/// The answer of a grant, with the key that was active at the decision.
+struct Decided {
+    issued: Issued,
+    active_key: ActiveKey,
+}
+
+impl Outcome for Decided {}
 
 #[derive(Serialize)]
 struct TokenResponse {
@@ -186,15 +193,20 @@ impl Emulator {
                         real: request.now,
                     },
                 };
-                match grant {
+                tenant.refuse_agent_identity(request.client.id.unwrap_or_default())?;
+                let issued = match grant {
                     ModelledGrant::ClientCredentials => client_credentials(tenant, &request),
                     ModelledGrant::AuthorizationCode => code_grant::redeem(tenant, &request),
                     ModelledGrant::RefreshToken => refresh_grant::refresh(tenant, &request),
-                }
+                }?;
+                Ok(Decided {
+                    issued,
+                    active_key: tenant.active_key,
+                })
             },
         )
-        .into_reply(|issued| {
-            let key = self.keys().active();
+        .into_reply(|Decided { issued, active_key }| {
+            let key = self.keys().signing(active_key);
             let expires_in = issued.access_token.expires_in;
             let mut response = TokenResponse {
                 token_type: "Bearer",

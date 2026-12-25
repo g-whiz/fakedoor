@@ -7,6 +7,7 @@ use crate::emulator::{Emulator, require_tenant};
 use crate::error::{Aadsts, Failure};
 use crate::form::{Form, encode};
 use crate::id::TenantId;
+use crate::keys::ActiveKey;
 use crate::log::Parameters;
 use crate::reply::{Body, Outcome, Reply, Request};
 
@@ -74,7 +75,13 @@ struct Key<'a> {
     issuer: String,
 }
 
-impl Outcome for TenantId {}
+/// What the documents about a tenant depend on.
+struct TenantState {
+    id: TenantId,
+    active_key: ActiveKey,
+}
+
+impl Outcome for TenantState {}
 
 impl Outcome for Instance {}
 
@@ -142,7 +149,7 @@ impl Emulator {
     /// Answers `GET /{tenant}/v2.0/.well-known/openid-configuration` with the
     /// `OpenID Connect` discovery document.
     pub(crate) fn discovery(&self, request: &Request<'_>) -> Reply {
-        self.tenant_metadata(request, |id| {
+        self.tenant_metadata(request, |TenantState { id, .. }| {
             let app_id = request.query.get("appid").map(encode);
             Body::json(&self.discovery_document(id, app_id.as_deref()))
         })
@@ -151,12 +158,12 @@ impl Emulator {
     /// Answers `GET /{tenant}/discovery/v2.0/keys` with the key set, which
     /// holds the public keys that validate a token.
     pub(crate) fn key_set(&self, request: &Request<'_>) -> Reply {
-        self.tenant_metadata(request, |id| {
+        self.tenant_metadata(request, |TenantState { id, active_key }| {
             let issuer = self.issuer(id);
             Body::json(&KeySet {
                 keys: self
                     .keys()
-                    .published()
+                    .published(active_key)
                     .into_iter()
                     .map(|key| Key {
                         kty: "RSA",
@@ -174,7 +181,11 @@ impl Emulator {
         })
     }
 
-    fn tenant_metadata(&self, request: &Request<'_>, body: impl FnOnce(TenantId) -> Body) -> Reply {
+    fn tenant_metadata(
+        &self,
+        request: &Request<'_>,
+        body: impl FnOnce(TenantState) -> Body,
+    ) -> Reply {
         let mut parameters = Parameters::default();
         parameters.add_names(&request.query, &TENANT_PARAMETERS);
         self.exchange(
@@ -186,7 +197,10 @@ impl Emulator {
                 if request.query.is_malformed(&TENANT_PARAMETERS) {
                     return Err(Aadsts::MalformedRequest.into());
                 }
-                Ok(tenant.id)
+                Ok(TenantState {
+                    id: tenant.id,
+                    active_key: tenant.active_key,
+                })
             },
         )
         .into_reply(body)

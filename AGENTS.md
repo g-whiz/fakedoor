@@ -31,19 +31,20 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "S
 
 ## Project Status
 
-As of 2026-12-25, the owner has approved the design, and milestones M1 and M2 in `docs/design/roadmap.md` are built.
+As of 2026-12-25, the owner has approved the design, and milestones M1 and M2 in `docs/design/roadmap.md` are built. Of milestone M3, key rotation and token minting are built.
 
 | Area | What exists |
 | --- | --- |
 | Server | HTTPS with a generated or a supplied certificate, the seed file, graceful shutdown, and the limits on sizes, counts, and waiting times |
-| Metadata | Discovery, the key set with two published keys, and instance discovery |
+| Metadata | Discovery, the key set with the two published keys of the tenant, and instance discovery |
 | Authorize endpoint | The authorization code flow with PKCE, the login page with a consent page, auto-approve, sessions, and every response mode |
 | Token endpoint | Client credentials, authorization codes, and refresh tokens with rotation and resource switching, for public clients and for clients with a secret, in the body or in HTTP Basic, or with a signed assertion. Access tokens of version 1.0 and 2.0, and ID tokens, both with the groups of the user or the overage claims. |
 | Logout | The end of the browser session, with a redirect to a registered address, or a page. Refresh tokens stay valid. |
 | UserInfo | The name and the email address of the user of an access token for Microsoft Graph |
-| Control API | Health, tenants, users with session revocation, groups, applications, service principals, app role assignments, permission grants, the clock, faults, and the request log |
-| Contract tests | MSAL Python and MSAL Go against the built binary and against the container image, with app-only tokens, with sign-ins on the login page and through auto-approve, and with silent refreshes until a revocation, in mode A and mode B, without access to a public network |
+| Control API | Health, tenants, users with session revocation, groups, applications, service principals, app role assignments, permission grants, agent identities, the clock, the rotation of the signing keys, token minting, faults, and the request log |
+| Contract tests | MSAL Python and MSAL Go against the built binary and against the container image, with app-only tokens, with sign-ins on the login page and through auto-approve, with silent refreshes until a revocation, with rotations of the signing keys, and with minted tokens, one of them at UserInfo, in mode A and mode B, without access to a public network |
 | Container image | A static binary without a shell, with a health check, licence texts, and a compose example for each mode. CI builds and tests it on x86-64 and on ARM64. No image is published. |
+| Missing from milestone M3 | On-Behalf-Of, with the tenant properties `oboCopySid` and `oboCapExpiry` |
 | Everything else that the design lists | The unmodelled response at the protocol endpoints, and an unknown path or field in the control API and the seed file |
 
 The start page at the base URL does not exist yet and belongs to M5. The contract tests cannot run against a real tenant yet, although each test that uses the emulator itself is marked.

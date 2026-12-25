@@ -1,7 +1,8 @@
 //! The operations of the control API on the directory objects of a tenant.
 
 use super::Emulator;
-use crate::control::{ControlBody, ControlError, ControlErrorCode, parse};
+use crate::agent::AgentIdentitySpec;
+use crate::control::{ControlBody, ControlError, ControlErrorCode, parse, parse_nothing};
 use crate::group::{GroupSpec, MemberSpec};
 use crate::id::{ClientId, Guid, ObjectId};
 use crate::model::{
@@ -28,6 +29,8 @@ pub enum Collection {
     /// Grants of delegated permissions, addressed by `id`. They cannot be
     /// updated.
     PermissionGrants,
+    /// Agent identities, addressed by `appId`. They cannot be updated.
+    AgentIdentities,
 }
 
 impl Emulator {
@@ -45,6 +48,7 @@ impl Emulator {
                 Collection::ServicePrincipals => ControlBody::new(&tenant.service_principals()),
                 Collection::AppRoleAssignments => ControlBody::new(&tenant.assignments()),
                 Collection::PermissionGrants => ControlBody::new(&tenant.permission_grants()),
+                Collection::AgentIdentities => ControlBody::new(&tenant.agent_identities()),
             })
         })
     }
@@ -103,6 +107,12 @@ impl Emulator {
                     Ok(ControlBody::new(&grant.view()))
                 })
             }
+            Collection::AgentIdentities => {
+                let spec: AgentIdentitySpec = parse(json)?;
+                self.with_tenant(tenant, |tenant| {
+                    Ok(ControlBody::new(tenant.create_agent_identity(&spec)?))
+                })
+            }
         }
     }
 
@@ -133,6 +143,9 @@ impl Emulator {
                 }
                 Collection::PermissionGrants => {
                     ControlBody::new(&tenant.permission_grant(object_id(id)?)?.view())
+                }
+                Collection::AgentIdentities => {
+                    ControlBody::new(tenant.agent_identity(client_id(id)?)?)
                 }
             })
         })
@@ -182,18 +195,19 @@ impl Emulator {
                     Ok(ControlBody::new(principal))
                 })
             }
-            Collection::AppRoleAssignments | Collection::PermissionGrants => {
-                Err(ControlError::new(
-                    ControlErrorCode::MethodNotAllowed,
-                    "an app role assignment or a grant cannot change",
-                ))
-            }
+            Collection::AppRoleAssignments
+            | Collection::PermissionGrants
+            | Collection::AgentIdentities => Err(ControlError::new(
+                ControlErrorCode::MethodNotAllowed,
+                "an app role assignment, a grant, or an agent identity cannot change",
+            )),
         }
     }
 
     /// Deletes an object with the role assignments and the grants from and to
-    /// it. Deleting an application also deletes its service principal, and a
-    /// deleted user keeps everything until [`Emulator::purge_user`].
+    /// it. Deleting an application also deletes its service principal and its
+    /// agent identities, and a deleted user keeps everything until
+    /// [`Emulator::purge_user`].
     ///
     /// # Errors
     ///
@@ -211,6 +225,7 @@ impl Emulator {
             Collection::ServicePrincipals => tenant.delete_service_principal(client_id(id)?),
             Collection::AppRoleAssignments => tenant.delete_assignment(object_id(id)?),
             Collection::PermissionGrants => tenant.delete_permission_grant(object_id(id)?),
+            Collection::AgentIdentities => tenant.delete_agent_identity(client_id(id)?),
         })
     }
 
@@ -326,19 +341,6 @@ impl Emulator {
             tenant.delete_member(object_id(group)?, object_id(member)?)
         })
     }
-}
-
-/// The body of an operation that needs none.
-#[derive(serde::Deserialize)]
-#[serde(deny_unknown_fields)]
-struct Nothing {}
-
-/// Accepts an empty body or an object without fields.
-fn parse_nothing(json: &[u8]) -> Result<(), ControlError> {
-    if !json.is_empty() {
-        let _nothing: Nothing = parse(json)?;
-    }
-    Ok(())
 }
 
 fn client_id(text: &str) -> Result<ClientId, ControlError> {

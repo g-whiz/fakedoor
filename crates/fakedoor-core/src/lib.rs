@@ -13,6 +13,7 @@
 //!
 //! This crate has no Cargo features.
 
+mod agent;
 mod assertion;
 mod authorize;
 mod base_url;
@@ -35,6 +36,7 @@ mod keys;
 mod log;
 mod logout;
 mod metadata;
+mod mint;
 mod model;
 mod operation;
 mod page;
@@ -48,6 +50,7 @@ mod scope;
 mod secret;
 mod session;
 mod tenant;
+mod text;
 mod time;
 mod token;
 mod user;

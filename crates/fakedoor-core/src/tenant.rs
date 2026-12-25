@@ -1,5 +1,6 @@
 //! The state of one tenant and the changes that the control API makes to it.
 
+mod agents;
 mod consent;
 pub(crate) mod memberships;
 mod people;
@@ -12,6 +13,7 @@ use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::agent::{AgentIdentity, AgentIdentitySpec};
 use crate::base_url::is_dns_name;
 use crate::codes::Codes;
 use crate::control::{ControlError, ControlErrorCode, List, Object, Property};
@@ -21,6 +23,7 @@ use crate::error::Aadsts;
 use crate::fault::{AppliedFault, Fault, FaultSpec, Faults, Traits};
 use crate::group::{Group, GroupSpec};
 use crate::id::{ClientId, Guid, ObjectId, RoleId, TenantId};
+use crate::keys::ActiveKey;
 use crate::log::RequestLog;
 use crate::model::{
     AppRoleAssignment, AppRoleAssignmentSpec, Application, ApplicationSpec, ApplicationView,
@@ -61,6 +64,7 @@ pub(crate) struct TenantSpec {
     app_role_assignments: Vec<Object<AppRoleAssignmentSpec>>,
     #[serde(rename = "oauth2PermissionGrants")]
     permission_grants: Vec<Object<PermissionGrantSpec>>,
+    agent_identities: Vec<Object<AgentIdentitySpec>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -143,6 +147,7 @@ pub(crate) struct Tenant {
     pub(crate) id: TenantId,
     pub(crate) settings: Settings,
     offset_seconds: u64,
+    pub(crate) active_key: ActiveKey,
     pub(crate) generator: Generator,
     users: BTreeMap<ObjectId, User>,
     /// The object ID of the user with each user principal name, in lowercase.
@@ -166,6 +171,7 @@ pub(crate) struct Tenant {
     permission_grants: BTreeMap<ObjectId, PermissionGrant>,
     /// The object ID of the grant between each set of parties.
     granted: HashMap<Parties, ObjectId>,
+    agent_identities: BTreeMap<ClientId, AgentIdentity>,
     object_ids: HashSet<ObjectId>,
     object_limit: usize,
     pub(crate) faults: Faults,
@@ -201,6 +207,7 @@ impl Tenant {
             id,
             settings,
             offset_seconds: 0,
+            active_key: ActiveKey::default(),
             generator,
             users: BTreeMap::new(),
             user_names: BTreeMap::new(),
@@ -217,6 +224,7 @@ impl Tenant {
             assigned: HashSet::new(),
             permission_grants: BTreeMap::new(),
             granted: HashMap::new(),
+            agent_identities: BTreeMap::new(),
             object_ids: HashSet::new(),
             object_limit: limits.objects_per_tenant(),
             faults: Faults::new(limits.injected_delay()),
@@ -255,6 +263,11 @@ impl Tenant {
                 .create_permission_grant(grant)
                 .map_err(|error| error.within(&format!("oauth2PermissionGrants[{index}]")))?;
         }
+        for (index, Object(agent)) in spec.agent_identities.iter().enumerate() {
+            tenant
+                .create_agent_identity(agent)
+                .map_err(|error| error.within(&format!("agentIdentities[{index}]")))?;
+        }
         Ok(tenant)
     }
 
@@ -265,6 +278,14 @@ impl Tenant {
         let mut v1_issuer = self.settings.v1_issuer.clone();
         patch.v1_issuer.apply_to_option(&mut v1_issuer);
         Settings::new(domains, v1_issuer)
+    }
+
+    /// The issuer of version 1.0 tokens.
+    pub(crate) fn v1_issuer(&self) -> String {
+        self.settings
+            .v1_issuer
+            .clone()
+            .unwrap_or_else(|| format!("https://sts.windows.net/{}/", self.id))
     }
 
     /// The emulated time of the tenant at the real time `real`.
@@ -544,12 +565,7 @@ impl Tenant {
         let auto_approve_user = self.auto_approve_user(spec.take_auto_approve_user())?;
         let mut application = Application::from_spec(spec, &mut self.generator)?;
         auto_approve_user.apply_to_option(&mut application.auto_approve_user);
-        if self.registration(application.app_id).is_some() {
-            return Err(ControlError::conflict(
-                "appId",
-                "another application has this client ID",
-            ));
-        }
+        self.refuse_taken_client_id(application.app_id)?;
         self.refuse_taken_identifier_uris(&application)?;
         self.reserve_object_id(application.id)?;
         self.index_identifier_uris(&application);
@@ -558,6 +574,17 @@ impl Tenant {
             .entry(application.app_id)
             .insert_entry(application)
             .into_mut())
+    }
+
+    /// Refuses the client ID of an application or of an agent identity.
+    fn refuse_taken_client_id(&self, app_id: ClientId) -> Result<(), ControlError> {
+        if self.registration(app_id).is_some() || self.agent_identities.contains_key(&app_id) {
+            return Err(ControlError::conflict(
+                "appId",
+                "another application or agent identity has this client ID",
+            ));
+        }
+        Ok(())
     }
 
     pub(crate) fn update_application(
@@ -633,8 +660,8 @@ impl Tenant {
         Ok(())
     }
 
-    /// Removes the application with its service principal and the role
-    /// assignments from and to it.
+    /// Removes the application with its service principal, the role assignments
+    /// from and to it, and its agent identities.
     pub(crate) fn delete_application(&mut self, app_id: ClientId) -> Result<(), ControlError> {
         let application = self
             .applications
@@ -643,6 +670,7 @@ impl Tenant {
         self.object_ids.remove(&application.id);
         self.unindex_identifier_uris(&application);
         self.remove_service_principal(app_id);
+        self.remove_agents_of(app_id);
         self.codes.forget_client(app_id);
         self.refresh_tokens.forget_client(app_id);
         Ok(())
@@ -861,6 +889,7 @@ impl Tenant {
             service_principals: self.service_principals.values().collect(),
             app_role_assignments: self.assignments.values().collect(),
             permission_grants: self.permission_grants().value,
+            agent_identities: self.agent_identities().value,
         }
     }
 }
@@ -893,6 +922,7 @@ pub(crate) struct CreatedTenantView<'a> {
     app_role_assignments: Vec<&'a AppRoleAssignment>,
     #[serde(rename = "oauth2PermissionGrants")]
     permission_grants: Vec<PermissionGrantView>,
+    agent_identities: Vec<&'a AgentIdentity>,
 }
 
 #[cfg(test)]

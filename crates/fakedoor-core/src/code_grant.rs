@@ -9,6 +9,7 @@ use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 
 use crate::claims::{AccessToken, Delegator, Grant, Identification, Randomness, Subject};
+use crate::client_auth::ClientAuthentication;
 use crate::codes::is_code;
 use crate::error::{Aadsts, Failure};
 use crate::id::ClientId;
@@ -89,8 +90,7 @@ fn check(
 pub(crate) struct AuthenticatedClient<'a> {
     pub(crate) application: &'a Application,
     pub(crate) principal: &'a ServicePrincipal,
-    /// The value of `appidacr` and `azpacr`.
-    client_auth: &'static str,
+    client_auth: ClientAuthentication,
 }
 
 /// Checks the client of a request with a code or a refresh token.
@@ -118,7 +118,7 @@ pub(crate) fn authenticate<'a>(
         (Some(credential), _) => {
             credential.check((identifier, application), tenant, &request.circumstances)?
         }
-        (None, Some(Platform::PublicClient) | None) => "0",
+        (None, Some(Platform::PublicClient) | None) => ClientAuthentication::Public,
         (None, Some(Platform::Web | Platform::Spa)) => {
             return Err(Aadsts::CredentialParameterMissing.into());
         }
@@ -326,8 +326,7 @@ impl<'a> Target<'a> {
                     name: identifier.to_owned(),
                     tenant: tenant.id,
                 })?;
-        let mut scopes = tenant.granted_scopes(actors, app_id);
-        scopes.retain(|scope| !(tenant.is_graph(resource) && *scope == "offline_access"));
+        let scopes = tenant.access_token_scopes(actors, resource);
         let named = requested.map_or(&[][..], |requested| &requested.scopes);
         if scopes.is_empty()
             || named

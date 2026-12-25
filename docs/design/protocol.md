@@ -171,7 +171,7 @@ Some parameters are accepted and deliberately ignored. `domain_hint` skips a sea
 
 Without a session, the service does not report an unknown application. It shows the sign-in page (O LV18), or with `prompt=none` an error page with 50058 (O LV19). For an application without keys, it also showed the sign-in page and reported nothing about the redirect URI (O LV12). The rest of this order is A.
 
-1. `{tenant}` and the presence of `client_id`. A failure shows an error page.
+1. `{tenant}` and the presence of `client_id`. A failure shows an error page, and so does the `client_id` of an agent identity, as Section 12 says.
 2. The application, then the redirect URI. A failure is held until step 5, and step 3 is skipped, because no address is known to be safe for a redirect.
 3. The platform of the redirect URI, `response_type`, `response_mode`, `prompt`, PKCE, `claims`, and `scope`. A failure redirects, except for an unmodelled response or a limit of the emulator, such as the one on `nonce`, which show a page. One report describes this for a `response_type` that is not enabled (TEN), and Microsoft describes it for `prompt=none` with an invalid scope (D MSB).
 4. The session. Without a usable one, `prompt=none` fails with 50058, auto-approve signs in the user in `autoApproveUser`, or the login page appears.
@@ -359,7 +359,21 @@ The new token has these values:
 
 ## 8. UserInfo
 
-`GET` or `POST /oidc/userinfo` takes an access token for Microsoft Graph in the `Authorization: Bearer` header. Any other method gives 405, as in Section 5.1. The body has the string fields `sub`, `name`, `family_name`, `given_name`, and `email`, in this order, and no setting changes them (D UI). `sub` equals `sub` in the ID token of the same client (A: OpenID Connect Core, Section 5.3.2). The names need the scope `profile`, `email` needs `email`, and a field without a value is absent (A). Known deviation: `picture` is documented and omitted, because phase one has no photo endpoint. A token that is absent, expired, wrongly signed, for another audience, without the scope `openid`, or of a user who is disabled or deleted gives 401 with `WWW-Authenticate: Bearer` and the body `{"error":{"code":"InvalidAuthenticationToken","message":"{text}","innerError":{"date":"{time}","request-id":"{guid}","client-request-id":"{guid}"}}}`. The code is O C55, and the rest is A. The path names no tenant, so the claim `tid` of the token does. A token without a tenant that exists is refused in the same way.
+`GET` or `POST /oidc/userinfo` takes an access token for Microsoft Graph in the `Authorization: Bearer` header. Any other method gives 405, as in Section 5.1.
+
+The body has the string fields `sub`, `name`, `family_name`, `given_name`, and `email`, in this order, and no setting changes them (D UI). `sub` equals `sub` in the ID token of the same client (A: OpenID Connect Core, Section 5.3.2).
+
+The names need the scope `profile`, `email` needs `email`, and a field without a value is absent (A). Known deviation: `picture` is documented and omitted, because phase one has no photo endpoint.
+
+A token that is absent, expired, not valid yet by its `nbf`, wrongly signed, from another issuer, for another audience, without the scope `openid`, or of a user who is disabled or deleted gives 401 with `WWW-Authenticate: Bearer` and the body `{"error":{"code":"InvalidAuthenticationToken","message":"{text}","innerError":{"date":"{time}","request-id":"{guid}","client-request-id":"{guid}"}}}`. The code is O C55, and the rest is A.
+
+The issuer has to be the one that the tenant puts into a version 1.0 token, because every token for Microsoft Graph has that version. A change of `v1Issuer` therefore ends the Microsoft Graph tokens from before the change at this endpoint.
+
+A token without `nbf` is accepted (A: RFC 7519, Section 4.1.5, makes the claim optional). `exp` and `nbf` can have a fraction (A: RFC 7519, Section 2, permits it in a NumericDate).
+
+The path names no tenant, so the claim `tid` of the token does. A token without a tenant that exists is refused in the same way. Revoking the sessions of a user leaves an access token valid until it expires (A).
+
+Known deviation: with continuous access evaluation, an API can reject an access token before it expires (A). The emulator offers this only as an injected fault, as Section 11 of `docs/design/architecture.md` says. At this endpoint, the fault sets a `status` and cannot return a claims challenge.
 
 ## 9. Logout
 
@@ -459,6 +473,8 @@ A token of an agent identity has the claims of Section 10.3 and these (D AGC). I
 | `xms_act_fct` | `11` | `11` | `11` |
 | `xms_sub_fct` | `11` | Absent | `13` |
 | `xms_idrel` | `7` | `1` | Absent |
+
+The client ID in `appid` or `azp` is that of the agent identity, and `appidacr` or `azpacr` is `"2"` (A: the agent flows authenticate with an assertion). In an autonomous token, `oid` and `sub` are the object ID of the agent identity (A: by analogy with a service principal). In both kinds of token for a user, `oid` is the object ID of the user, also without the scope `profile` (A: the agent flows issue these tokens through OBO, for which Section 10.3 includes `oid`).
 
 "Absent" is A, because the page states no value. The same holds for `xms_tnt_fct`, which is always absent. The last three claims can hold several numbers with spaces between them, in any order, and Microsoft's samples contain numbers that no page explains (D AGC).
 
@@ -563,6 +579,7 @@ Entra ID acts on each of these, and phase one models none of them. Kerberos stay
 | `grant_type` of `urn:ietf:params:oauth:grant-type:device_code`, `device_code`, or `password` | `unsupported_grant_type` | D DC, ROPC. The short name is A: MSAL.js has it as a constant. |
 | `response_type` with `id_token` or `token` | `unsupported_response_type` | D IMP |
 | `requested_token_type` for SAML, and `fmi_path` | `invalid_request` | D OBO, AGO |
+| `client_id` of an agent identity at the authorize or the token endpoint | `invalid_request` | A: the agent flows name the agent identity as the client. That Entra ID acts on it at the authorize endpoint rests on no source. |
 | Tenant segment `common`, `organizations`, or `consumers`, except in Section 4.3 | `invalid_request` | D OIDC |
 | `/{tenant}/oauth2/v2.0/devicecode`, `/{tenant}/v2.0/adminconsent`, `/{tenant}/adminconsent` | `invalid_request` | D DC, ADM, CC |
 | v1.0 endpoints: `/{tenant}/oauth2/authorize`, `/oauth2/token`, `/.well-known/openid-configuration`, and `/discovery/keys` | `invalid_request` | D V1 for the first two, A for the others |
@@ -612,7 +629,7 @@ A capture from a test tenant decides each of these. Until then, the emulator beh
 | 6.4 | What do the bodies of the code, refresh, and OBO grants contain, and what is `ext_expires_in` today? Does `scope` echo a resource named by its GUID as requested? What does it hold when a client requests the full form `https://graph.microsoft.com/User.Read`? MSAL Go compares the full string. |
 | 6.5, 6.6 | Does a token always carry every granted scope? What does `{own client ID}/.default` return? Does code reuse revoke issued tokens? Does a rotated refresh token get a new 90 days? What does revoking the sessions of a user do to a browser session and to a code that is not yet redeemed? Does an ID token from a refresh have a `nonce`? Does a refresh whose own `scope` leaves out `openid` return an ID token? Does a refresh keep a client capability that only the authorize request declared? Does a code give 50105 after the user loses the assignment? Does a refresh token still work after the Application ID URI of its API changes? Does a code yield an ID token when only the token request names `openid`, as MSAL Go v1.10.1 does if the application leaves it out of the authorize request? The emulator issues one only if a grant exists. |
 | 7 | Does OBO keep `sid`, `amr`, and `auth_time`, does it cap `exp`, and how many hops work? Does it drop an OIDC scope without a grant, always issue `oid`, and answer 90009 to the caller's own Application ID URI? |
-| 8, 9 | What does UserInfo return for a bad token? Does logout echo `state`? |
+| 8, 9 | What does UserInfo return for a bad token? Does it accept a token from before a revocation of the sessions? Does logout echo `state`? |
 | 10.2 | Is `expires_in` one second below the lifetime? A sample shows `3599` with a span of 3,900 s (D IMDS). |
 | 10.6 | Is `groups` absent or empty for a user without a group? |
 | 10.4, 10.5 | Do 2.0 ID tokens hold `sid` and `login_hint` by default? Is `sub` in a delegated access token pairwise for the resource? |

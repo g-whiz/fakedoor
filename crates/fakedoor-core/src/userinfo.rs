@@ -1,6 +1,7 @@
 //! The `UserInfo` endpoint, which describes the user of an access token.
 
 use std::fmt;
+use std::time::Duration;
 
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
@@ -54,7 +55,10 @@ struct Origin {
 #[derive(Deserialize)]
 struct GraphClaims {
     aud: String,
-    exp: u64,
+    iss: String,
+    /// A number of seconds, which can have a fraction, as `nbf` can.
+    exp: f64,
+    nbf: Option<f64>,
     appid: Guid,
     oid: Guid,
     /// Absent in the token of an application without a user.
@@ -65,9 +69,14 @@ struct GraphClaims {
 impl GraphClaims {
     /// Reads a token that is valid at `now`.
     fn read(tenant: &Tenant, keys: &KeyRing, token: &BearerToken, now: UnixTime) -> Option<Self> {
-        let claims: Self = keys.verify(token.0.as_ref()?)?;
+        let claims: Self = keys.verify(tenant.active_key, token.0.as_ref()?)?;
         let (resource, _) = tenant.resource(&claims.aud)?;
-        (tenant.is_graph(resource) && claims.exp > now.as_seconds()).then_some(claims)
+        let seconds = Duration::from_secs(now.as_seconds()).as_secs_f64();
+        let is_valid = tenant.is_graph(resource)
+            && claims.iss == tenant.v1_issuer()
+            && claims.exp > seconds
+            && claims.nbf.is_none_or(|start| start <= seconds);
+        is_valid.then_some(claims)
     }
 
     fn has(&self, wanted: &str) -> bool {

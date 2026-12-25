@@ -6,6 +6,7 @@ use std::collections::HashSet;
 use serde::{Deserialize, Serialize};
 
 use crate::certificate::{ClientCertificate, Thumbprint};
+use crate::client_auth::ClientAuthentication;
 use crate::control::{ControlError, Object, Property};
 use crate::entropy::Generator;
 use crate::id::{ClientId, Guid, ObjectId, RoleId, ScopeId};
@@ -546,6 +547,18 @@ impl Application {
 
     pub(crate) fn has_identifier_uri(&self, uri: &str) -> bool {
         self.identifier_uris.iter().any(|known| known == uri)
+    }
+
+    /// How the application authenticates with what it has: a secret, else a
+    /// certificate, else nothing.
+    pub(crate) const fn usual_authentication(&self) -> ClientAuthentication {
+        if !self.password_credentials.is_empty() {
+            ClientAuthentication::Secret
+        } else if !self.key_credentials.is_empty() {
+            ClientAuthentication::Assertion
+        } else {
+            ClientAuthentication::Public
+        }
     }
 
     /// Whether access tokens to the application have the claim `name`.

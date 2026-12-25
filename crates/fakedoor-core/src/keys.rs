@@ -14,6 +14,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
 use crate::assertion::part;
+use crate::control::List;
 use crate::model::TokenVersion;
 
 struct PublicTestKey {
@@ -153,6 +154,46 @@ impl SigningKey {
     }
 }
 
+/// The committed key that signs the tokens of a tenant.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub(crate) enum ActiveKey {
+    #[default]
+    First,
+    Second,
+    Third,
+    Fourth,
+}
+
+impl ActiveKey {
+    /// The key that a rotation activates. The first follows the fourth.
+    pub(crate) const fn next(self) -> Self {
+        match self {
+            Self::First => Self::Second,
+            Self::Second => Self::Third,
+            Self::Third => Self::Fourth,
+            Self::Fourth => Self::First,
+        }
+    }
+}
+
+/// What a tenant does with a key.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+enum KeyState {
+    /// The key signs new tokens and is published.
+    Active,
+    /// The key signed tokens before the last rotation and is published.
+    Previous,
+    /// The key is not published.
+    Withdrawn,
+}
+
+#[derive(Serialize)]
+pub(crate) struct SigningKeyView<'a> {
+    kid: &'a str,
+    state: KeyState,
+}
+
 /// The four committed keys, in the order in which they take over.
 pub(crate) struct KeyRing([SigningKey; 4]);
 
@@ -162,14 +203,48 @@ impl KeyRing {
     }
 
     /// The key that signs, then the key before it, which stays published.
-    pub(crate) fn published(&self) -> [&SigningKey; 2] {
-        let [active, .., previous] = &self.0;
-        [active, previous]
+    pub(crate) const fn published(&self, active: ActiveKey) -> [&SigningKey; 2] {
+        let [first, second, third, fourth] = &self.0;
+        match active {
+            ActiveKey::First => [first, fourth],
+            ActiveKey::Second => [second, first],
+            ActiveKey::Third => [third, second],
+            ActiveKey::Fourth => [fourth, third],
+        }
+    }
+
+    /// Every key with its state, in the order in which they take over.
+    pub(crate) fn view(&self, active: ActiveKey) -> List<SigningKeyView<'_>> {
+        let [signing, previous] = self.published(active).map(|key| &key.key_id);
+        let state = |id: &String| {
+            if id == signing {
+                KeyState::Active
+            } else if id == previous {
+                KeyState::Previous
+            } else {
+                KeyState::Withdrawn
+            }
+        };
+        List {
+            value: self
+                .0
+                .iter()
+                .map(|key| SigningKeyView {
+                    kid: &key.key_id,
+                    state: state(&key.key_id),
+                })
+                .collect(),
+        }
+    }
+
+    /// Finds a key by its ID, also if no tenant publishes it.
+    pub(crate) fn find(&self, key_id: &str) -> Option<&SigningKey> {
+        self.0.iter().find(|key| key.key_id == key_id)
     }
 
     /// Reads the claims of a token that a published key signed, also if its
     /// header has a nonce. The caller checks the claims.
-    pub(crate) fn verify<T: DeserializeOwned>(&self, token: &str) -> Option<T> {
+    pub(crate) fn verify<T: DeserializeOwned>(&self, active: ActiveKey, token: &str) -> Option<T> {
         let (rest, signature) = token.rsplit_once('.')?;
         let (sent_header, claims) = rest.split_once('.')?;
         let header: ReceivedHeader = part(sent_header)?;
@@ -179,7 +254,7 @@ impl KeyRing {
             None => TokenVersion::V2,
         };
         let key = self
-            .published()
+            .published(active)
             .into_iter()
             .find(|key| key.header(version, nonce) == sent_header)?;
         let signed = format!("{}.{claims}", key.signed_header(version, nonce));
@@ -190,9 +265,10 @@ impl KeyRing {
         part(claims)
     }
 
-    pub(crate) fn active(&self) -> &SigningKey {
-        let [active, _] = self.published();
-        active
+    /// The key that signs new tokens.
+    pub(crate) const fn signing(&self, active: ActiveKey) -> &SigningKey {
+        let [signing, _] = self.published(active);
+        signing
     }
 }
 
@@ -206,7 +282,7 @@ mod tests {
     use proptest::prelude::*;
     use serde_json::{Value, json};
 
-    use super::KeyRing;
+    use super::{ActiveKey, KeyRing};
     use crate::model::TokenVersion;
 
     #[test]
@@ -216,15 +292,16 @@ mod tests {
         for (version, nonce) in [(TokenVersion::V2, None), (TokenVersion::V1, Some("n"))] {
             let [active, unpublished, ..] = &ring.0;
             let token = active.sign(&claims, version, nonce);
-            assert_eq!(ring.verify::<Value>(&token), Some(claims.clone()));
+            let verify = |token: &str| ring.verify::<Value>(ActiveKey::First, token);
+            assert_eq!(verify(&token), Some(claims.clone()));
             let unknown = unpublished.sign(&claims, version, nonce);
-            assert_eq!(ring.verify::<Value>(&unknown), None);
+            assert_eq!(verify(&unknown), None);
             for index in 0..token.len() {
                 let mut changed = token.clone().into_bytes();
                 changed[index] = if changed[index] == b'A' { b'B' } else { b'A' };
                 let changed = String::from_utf8(changed).expect("ASCII");
-                assert_eq!(ring.verify::<Value>(&changed), None, "{index}");
-                assert_eq!(ring.verify::<Value>(&token[..index]), None, "{index}");
+                assert_eq!(verify(&changed), None, "{index}");
+                assert_eq!(verify(&token[..index]), None, "{index}");
             }
         }
     }
@@ -232,7 +309,7 @@ mod tests {
     proptest! {
         #[test]
         fn arbitrary_token_never_panics(text: String) {
-            prop_assert_eq!(KeyRing::load().verify::<Value>(&text), None);
+            prop_assert_eq!(KeyRing::load().verify::<Value>(ActiveKey::First, &text), None);
         }
     }
 

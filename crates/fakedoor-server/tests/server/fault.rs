@@ -9,16 +9,11 @@ use crate::support::{
     API, Answer, CLIENT, FORM, REDIRECT, SECRET, TENANT, TestServer, encode_form, read_to_the_end,
     seed,
 };
+use crate::token::grant;
 
 const ADA: &str = "a0000000-0000-4000-8000-000000000001";
 const BEN: &str = "a0000000-0000-4000-8000-000000000002";
 const OTHER: &str = "22222222-2222-4222-8222-222222222222";
-
-fn grant() -> String {
-    format!(
-        "grant_type=client_credentials&client_id={CLIENT}&client_secret={SECRET}&scope=api://orders/.default"
-    )
-}
 
 /// The seed with object IDs for the users.
 fn seed_with_ids() -> Value {
@@ -71,7 +66,7 @@ async fn fault_applies_to_the_next_requests_until_its_count_is_used() {
         fault
     });
     for (status, left) in [(401, Some(1)), (401, None), (200, None)] {
-        let answer = server.client.token(TENANT, &grant()).await;
+        let answer = server.client.token(TENANT, &grant("api://orders")).await;
         assert_eq!(answer.status.as_u16(), status, "{}", answer.text);
         let listed = list(&server, "faults").await;
         let Some(left) = left else {
@@ -132,7 +127,7 @@ async fn fault_matches_only_a_request_that_meets_all_its_conditions() {
                 .get(&format!("{discovery}?appid={CLIENT}"))
                 .await,
             server.client.get(&keys).await,
-            server.client.token(TENANT, &grant()).await,
+            server.client.token(TENANT, &grant("api://orders")).await,
         ];
         let found = answers.map(|answer| answer.status == StatusCode::SERVICE_UNAVAILABLE);
         assert_eq!(found, hits, "{criteria}");
@@ -147,7 +142,7 @@ async fn oldest_of_several_matching_faults_applies_first() {
         inject(&server, &json!({"outcome": {"status": status}})).await;
     }
     for status in [500, 501, 502, 200] {
-        let answer = server.client.token(TENANT, &grant()).await;
+        let answer = server.client.token(TENANT, &grant("api://orders")).await;
         assert_eq!(answer.status.as_u16(), status);
     }
 }
@@ -156,7 +151,7 @@ async fn oldest_of_several_matching_faults_applies_first() {
 /// time.
 async fn injected(server: &TestServer, outcome: Value) -> (Answer, String) {
     inject(server, &json!({"outcome": outcome})).await;
-    let answer = server.client.token(TENANT, &grant()).await;
+    let answer = server.client.token(TENANT, &grant("api://orders")).await;
     let error = answer.json();
     let mut text = answer.text.clone();
     for name in ["trace_id", "correlation_id", "timestamp"] {
@@ -237,7 +232,7 @@ async fn injected_status_has_retry_after_and_no_code() {
 #[tokio::test]
 async fn retry_with_the_claims_of_a_fault_succeeds_also_after_a_client_changed_them() {
     let server = TestServer::seeded(&seed()).await;
-    let sent = |claims: &Value| format!("{}&claims={claims}", grant());
+    let sent = |claims: &Value| format!("{}&claims={claims}", grant("api://orders"));
     let capability = json!({"values": ["CP1"]});
     for (challenge, merged) in [
         (
@@ -270,7 +265,7 @@ async fn retry_with_the_claims_of_a_fault_succeeds_also_after_a_client_changed_t
 }
 
 fn raw_request() -> String {
-    let body = grant();
+    let body = grant("api://orders");
     format!(
         "POST /{TENANT}/oauth2/v2.0/token HTTP/1.1\r\nHost: x\r\nContent-Type: {FORM}\r\nContent-Length: {}\r\n\r\n{body}",
         body.len()
@@ -293,7 +288,7 @@ async fn delayed_request_is_answered_normally_after_the_delay() {
     let server = TestServer::seeded(&seed()).await;
     inject(&server, &json!({"outcome": {"delayMs": 300}})).await;
     let start = Instant::now();
-    let answer = server.client.token(TENANT, &grant()).await;
+    let answer = server.client.token(TENANT, &grant("api://orders")).await;
     assert_eq!(answer.status, StatusCode::OK);
     assert!(start.elapsed() >= Duration::from_millis(300));
 }
@@ -313,10 +308,10 @@ async fn delayed_requests_hold_up_no_other() {
     let mut delayed = JoinSet::new();
     for _ in 0..50 {
         let client = server.client.clone();
-        delayed.spawn(async move { client.token(TENANT, &grant()).await.status });
+        delayed.spawn(async move { client.token(TENANT, &grant("api://orders")).await.status });
     }
     wait_until_no_fault_is_left(&server).await;
-    let other = server.client.token(TENANT, &grant()).await;
+    let other = server.client.token(TENANT, &grant("api://orders")).await;
     assert_eq!(other.status, StatusCode::OK);
     assert!(delayed.try_join_next().is_none());
 }
@@ -351,7 +346,7 @@ async fn parallel_requests_use_a_count_exactly() {
     let mut requests = JoinSet::new();
     for _ in 0..60 {
         let client = server.client.clone();
-        requests.spawn(async move { client.token(TENANT, &grant()).await.status });
+        requests.spawn(async move { client.token(TENANT, &grant("api://orders")).await.status });
     }
     let statuses = requests.join_all().await;
     let failed = statuses

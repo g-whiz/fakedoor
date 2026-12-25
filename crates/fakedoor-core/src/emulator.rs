@@ -2,6 +2,7 @@
 //! the control API.
 
 mod objects;
+mod signing;
 
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;

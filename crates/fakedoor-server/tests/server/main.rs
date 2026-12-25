@@ -2,6 +2,8 @@
 //! its own server on a free port.
 
 #[cfg(test)]
+mod agent;
+#[cfg(test)]
 mod authorize;
 #[cfg(test)]
 mod browser;
@@ -22,9 +24,13 @@ mod logout;
 #[cfg(test)]
 mod metadata;
 #[cfg(test)]
+mod mint;
+#[cfg(test)]
 mod refresh;
 #[cfg(test)]
 mod request_log;
+#[cfg(test)]
+mod signing_keys;
 #[cfg(test)]
 mod start;
 #[cfg(test)]

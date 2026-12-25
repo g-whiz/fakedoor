@@ -28,15 +28,15 @@ fn now() -> u64 {
 }
 
 /// A self-signed certificate with its private key.
-struct Certificate {
+pub(crate) struct Certificate {
     key: RsaKeyPair,
-    pem: String,
+    pub(crate) pem: String,
     der: Vec<u8>,
 }
 
 impl Certificate {
     /// Creates a certificate that is valid from now for one hour.
-    fn valid() -> Self {
+    pub(crate) fn valid() -> Self {
         Self::between(now(), now() + HOUR)
     }
 

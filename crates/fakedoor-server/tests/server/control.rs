@@ -5,6 +5,7 @@ use hyper::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::support::{API, CLIENT, Client, SECRET, TENANT, TestServer, seed};
+use crate::token::grant;
 
 async fn get(client: &Client, path: &str) -> Value {
     let answer = client.get(&format!("/_fakedoor/v1{path}")).await;
@@ -392,9 +393,7 @@ async fn role_ends_with_its_assignment_and_tokens_with_the_service_principal() {
     let changed = server.client.control(Method::PATCH, &one, &valid).await;
     assert_eq!(changed.status, StatusCode::METHOD_NOT_ALLOWED);
 
-    let body = format!(
-        "grant_type=client_credentials&client_id={CLIENT}&client_secret={SECRET}&scope=api://orders/.default"
-    );
+    let body = grant("api://orders");
     let codes = async || {
         let answer = server.client.token(TENANT, &body).await;
         answer.json()["error_codes"].clone()
@@ -514,12 +513,7 @@ async fn request_that_reaches_no_resource_gets_an_error_of_the_control_api() {
         (Method::GET, "/_fakedoor/v1", 404, "notFound"),
         (Method::GET, "/_fakedoor/v1/nothing", 404, "notFound"),
         (Method::GET, "/_fakedoor/v1/tenants/%ff", 404, "notFound"),
-        (
-            Method::GET,
-            &format!("{tenant}/agentIdentities"),
-            404,
-            "notFound",
-        ),
+        (Method::GET, &format!("{tenant}/nothing"), 404, "notFound"),
         (
             Method::GET,
             &format!("{tenant}/applications/nothing"),

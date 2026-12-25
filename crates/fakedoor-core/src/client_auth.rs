@@ -4,6 +4,7 @@ use std::fmt;
 
 use base64::Engine;
 use base64::prelude::BASE64_STANDARD;
+use serde::Serialize;
 
 use crate::assertion::{Assertion, Expected};
 use crate::error::{Aadsts, Failure};
@@ -64,6 +65,19 @@ impl fmt::Debug for BasicCredentials {
             Basic::Present { .. } => "BasicCredentials(..)",
         })
     }
+}
+
+/// How a client authenticated, in the form of `appidacr` and `azpacr`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+pub(crate) enum ClientAuthentication {
+    /// The client is public.
+    #[serde(rename = "0")]
+    Public,
+    #[serde(rename = "1")]
+    Secret,
+    /// The client signed an assertion, such as one with a certificate.
+    #[serde(rename = "2")]
+    Assertion,
 }
 
 /// The one credential of a request.
@@ -136,8 +150,7 @@ fn two_methods() -> Failure {
 }
 
 impl Credential<'_> {
-    /// Checks the credential, and returns the value of `appidacr` and
-    /// `azpacr`.
+    /// Checks the credential, and returns how it authenticates the client.
     ///
     /// `client_id` names `application` as the request writes it.
     pub(crate) fn check(
@@ -145,11 +158,11 @@ impl Credential<'_> {
         (client_id, application): (&str, &Application),
         tenant: &Tenant,
         circumstances: &Circumstances,
-    ) -> Result<&'static str, Failure> {
+    ) -> Result<ClientAuthentication, Failure> {
         match self {
             Self::Secret(secret) => {
                 check_secret(application, secret, circumstances.now)?;
-                Ok("1")
+                Ok(ClientAuthentication::Secret)
             }
             Self::Assertion(assertion) => {
                 assertion.check(&Expected {
@@ -160,7 +173,7 @@ impl Credential<'_> {
                     },
                     real: circumstances.real,
                 })?;
-                Ok("2")
+                Ok(ClientAuthentication::Assertion)
             }
         }
     }

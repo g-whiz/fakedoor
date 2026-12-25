@@ -9,26 +9,34 @@ use crate::support::{API, Answer, CLIENT, Client, FORM, SECRET, TENANT, TestServ
 
 const GUID_LENGTH: usize = 36;
 
-fn grant(scope: &str) -> String {
+/// The body of a client credentials request of the web client for a resource.
+pub(crate) fn grant(resource: &str) -> String {
     format!(
-        "grant_type=client_credentials&client_id={CLIENT}&client_secret={SECRET}&scope={scope}/.default"
+        "grant_type=client_credentials&client_id={CLIENT}&client_secret={SECRET}&scope={resource}/.default"
     )
 }
 
-/// The header and the claims of the access token in `answer`, without a check
-/// of its signature.
-pub(crate) fn token_parts(answer: &Answer) -> [Value; 2] {
-    token_texts(answer).map(|text| serde_json::from_str(&text).expect("the part is JSON"))
+/// The header and the claims of `token`, without a check of its signature.
+pub(crate) fn parts(token: &str) -> [Value; 2] {
+    texts(token).map(|text| serde_json::from_str(&text).expect("the part is JSON"))
 }
 
-/// The same as text, which shows the order of the fields.
-fn token_texts(answer: &Answer) -> [String; 2] {
+/// The same for the access token in `answer`.
+pub(crate) fn token_parts(answer: &Answer) -> [Value; 2] {
+    parts(&access_token(answer))
+}
+
+fn access_token(answer: &Answer) -> String {
     assert_eq!(answer.status, StatusCode::OK, "{}", answer.text);
-    let body = answer.json();
-    let mut parts = body["access_token"]
+    answer.json()["access_token"]
         .as_str()
         .expect("there is a token")
-        .split('.');
+        .to_owned()
+}
+
+/// The header and the claims as text, which shows the order of the fields.
+fn texts(token: &str) -> [String; 2] {
+    let mut parts = token.split('.');
     [(); 2].map(|()| {
         let part = parts.next().expect("a token has three parts");
         let decoded = BASE64_URL_SAFE_NO_PAD
@@ -120,7 +128,7 @@ async fn version_2_token_validates_from_the_discovery_document_alone() {
     let seconds = |name: &str| claims[name].as_u64().expect("the claim is a number");
     assert_eq!(seconds("nbf"), seconds("iat"));
     assert_eq!(seconds("exp") - seconds("iat"), 3900);
-    let [header, _] = token_texts(&answer);
+    let [header, _] = texts(&access_token(&answer));
     let id = published_key_id(&server.client).await;
     assert_eq!(
         header,
@@ -161,7 +169,7 @@ async fn version_1_token_is_the_default_and_names_the_audience_as_requested() {
     let id = published_key_id(&server.client).await;
     for resource in ["api://orders", API] {
         let answer = server.client.token(TENANT, &grant(resource)).await;
-        let [header, _] = token_texts(&answer);
+        let [header, _] = texts(&access_token(&answer));
         assert_eq!(
             header,
             format!(r#"{{"typ":"JWT","alg":"RS256","x5t":"{id}","kid":"{id}"}}"#)

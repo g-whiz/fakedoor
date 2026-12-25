@@ -17,13 +17,14 @@ use crate::server::{App, JSON_MEDIA_TYPE, draw_entropy, has_media_type, real_tim
 
 type Answer = Result<ControlBody, ControlError>;
 
-const COLLECTIONS: [(&str, Collection); 6] = [
+const COLLECTIONS: [(&str, Collection); 7] = [
     ("users", Collection::Users),
     ("groups", Collection::Groups),
     ("applications", Collection::Applications),
     ("servicePrincipals", Collection::ServicePrincipals),
     ("appRoleAssignments", Collection::AppRoleAssignments),
     ("oauth2PermissionGrants", Collection::PermissionGrants),
+    ("agentIdentities", Collection::AgentIdentities),
 ];
 
 pub(crate) fn router() -> Router<Arc<App>> {
@@ -36,6 +37,12 @@ pub(crate) fn router() -> Router<Arc<App>> {
         )
         .route("/tenants/{tenant}/clock", get(get_clock))
         .route("/tenants/{tenant}/clock/advance", post(advance_clock))
+        .route("/tenants/{tenant}/signingKeys", get(list_signing_keys))
+        .route(
+            "/tenants/{tenant}/signingKeys/rotate",
+            post(rotate_signing_keys),
+        )
+        .route("/tenants/{tenant}/tokens", post(mint_token))
         .route(
             "/tenants/{tenant}/requests",
             get(list_requests).delete(clear_requests),
@@ -180,6 +187,30 @@ async fn advance_clock(
 ) -> Response {
     with_json(&app, &request, StatusCode::OK, |json| {
         app.emulator.advance_clock(&tenant, json, real_time())
+    })
+}
+
+async fn list_signing_keys(State(app): State<Arc<App>>, Path(tenant): Path<String>) -> Response {
+    respond(StatusCode::OK, app.emulator.signing_keys(&tenant))
+}
+
+async fn rotate_signing_keys(
+    State(app): State<Arc<App>>,
+    Path(tenant): Path<String>,
+    request: HttpRequest,
+) -> Response {
+    with_json(&app, &request, StatusCode::OK, |json| {
+        app.emulator.rotate_signing_keys(&tenant, json)
+    })
+}
+
+async fn mint_token(
+    State(app): State<Arc<App>>,
+    Path(tenant): Path<String>,
+    request: HttpRequest,
+) -> Response {
+    with_json(&app, &request, StatusCode::OK, |json| {
+        app.emulator.mint_token(&tenant, json, real_time())
     })
 }
 

@@ -7,7 +7,7 @@ use crate::browser::{Browser, Changes, code, parameter};
 use crate::support::{
     API, Answer, CLIENT, FORM, REDIRECT, SECRET, TENANT, TestServer, encode_form, seed,
 };
-use crate::token::{names, token_parts, validate_token};
+use crate::token::{names, parts, token_parts, validate_token};
 
 pub(crate) const ADA: &str = "a0000000-0000-4000-8000-000000000001";
 pub(crate) const PUBLIC: &str = "22222222-2222-4222-8222-222222222222";
@@ -79,11 +79,8 @@ pub(crate) async fn tokens(
 pub(crate) fn claims(answer: &Answer, token: &str) -> Value {
     let body = answer.json();
     let token = body[token].as_str().expect("there is a token");
-    let part = token.split('.').nth(1).expect("the token has claims");
-    let decoded = BASE64_URL_SAFE_NO_PAD
-        .decode(part)
-        .expect("the claims are base64url");
-    serde_json::from_slice(&decoded).expect("the claims are JSON")
+    let [_, claims] = parts(token);
+    claims
 }
 
 pub(crate) fn assert_refused(answer: &Answer, error: &str, code: u32) {
