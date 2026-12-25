@@ -9,6 +9,7 @@ use crate::fault::{AppliedFault, Endpoint, Traits};
 use crate::form::{Form, FormBody};
 use crate::id::Guid;
 use crate::logout;
+use crate::on_behalf_of::Trusted;
 use crate::reply::{Reply, Request};
 use crate::session::Browser;
 use crate::token;
@@ -101,7 +102,14 @@ impl Emulator {
                     let login = LoginForm::read(form);
                     authorize::traits(tenant, form, login.as_ref().ok(), browser, now)
                 }
-                Operation::Token { body, basic, .. } => token::traits(tenant, body, basic),
+                Operation::Token { body, basic, .. } => {
+                    let trusted = Trusted {
+                        tenant,
+                        keys: self.keys(),
+                        v2_issuer: &self.issuer(tenant.id),
+                    };
+                    token::traits(trusted, body, basic)
+                }
                 Operation::UserInfo { token } => userinfo::traits(tenant, self.keys(), token, now),
             })
         })

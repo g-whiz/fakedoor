@@ -75,6 +75,8 @@ pub(crate) struct Delegator<'a> {
     pub(crate) sign_in: &'a SignIn,
     /// The granted scopes of Microsoft Graph, which hold the OIDC scopes.
     pub(crate) graph_scopes: &'a [&'a str],
+    /// Whether an access token has `oid` also without the scope `profile`.
+    pub(crate) always_has_oid: bool,
 }
 
 impl Delegator<'_> {
@@ -107,6 +109,8 @@ pub(crate) struct Grant<'a> {
     pub(crate) roles: Vec<String>,
     /// Whether the client declared the capability `cp1`.
     pub(crate) has_capability: bool,
+    /// The longest lifetime of the token, if something limits it.
+    pub(crate) most_seconds: Option<u32>,
 }
 
 /// The claims of an access token, with what its header depends on.
@@ -206,7 +210,8 @@ impl Grant<'_> {
         let expires_in = self
             .resource
             .token_lifetime_seconds
-            .unwrap_or(randomness.lifetime);
+            .unwrap_or(randomness.lifetime)
+            .min(self.most_seconds.unwrap_or(u32::MAX));
         let has_capability = self.has_capability && self.wants(AccessTokenClaim::XmsCc);
         let mut claims = AccessTokenClaims {
             aud: match version {
@@ -284,7 +289,7 @@ impl Grant<'_> {
         let by_choice = |claim| v1 || self.wants(claim);
         let has_profile = delegator.has("profile");
         if v1 {
-            claims.acr = Some("1");
+            claims.acr = Some(sign_in.acr);
             claims.amr = Some(sign_in.methods.clone());
             claims.unique_name = name();
         } else if has_profile {
@@ -292,6 +297,8 @@ impl Grant<'_> {
         }
         if v1 || has_profile {
             claims.name.clone_from(&user.profile.display_name);
+        }
+        if v1 || has_profile || delegator.always_has_oid {
             claims.oid = Some(user.id);
         }
         if self.wants(AccessTokenClaim::Email) {

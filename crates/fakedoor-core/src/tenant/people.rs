@@ -9,7 +9,7 @@ use super::Tenant;
 use crate::control::{ControlError, ControlErrorCode, List, Object, Property};
 use crate::error::Aadsts;
 use crate::group::{Group, GroupSpec, MemberSpec, MemberView};
-use crate::id::{Guid, ObjectId, RoleId};
+use crate::id::{ClientId, Guid, ObjectId, RoleId};
 use crate::model::{Application, ServicePrincipal};
 use crate::time::UnixTime;
 use crate::user::{LONGEST_PRINCIPAL_NAME, User, UserSpec, UserView, name_key};
@@ -65,6 +65,17 @@ impl Tenant {
             .get(&id)
             .filter(|user| user.is_enabled)
             .ok_or(Aadsts::UserDisabled)
+    }
+
+    /// The user whose pairwise subject for `application` is `subject`.
+    pub(crate) fn user_with_subject(
+        &self,
+        subject: &str,
+        application: ClientId,
+    ) -> Option<ObjectId> {
+        let mut ids = self.users.keys();
+        ids.find(|id| self.subject(**id, application) == subject)
+            .copied()
     }
 
     /// The user that the parameter `login_hint` names, by the user principal

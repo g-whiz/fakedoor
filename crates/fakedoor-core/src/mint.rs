@@ -15,7 +15,7 @@ use crate::keys::{KeyRing, SigningKey};
 use crate::model::Application;
 use crate::permission::MICROSOFT_GRAPH;
 use crate::scope::Actors;
-use crate::session::SignIn;
+use crate::session::{SignIn, USUAL_ACR};
 use crate::tenant::Tenant;
 use crate::time::UnixTime;
 use crate::user::User;
@@ -212,6 +212,7 @@ impl<'a> Delegation<'a> {
                 user: self.user,
                 sign_in: &self.sign_in,
                 graph_scopes: &self.graph_scopes,
+                always_has_oid: false,
             },
             scopes: self.scopes.join(" "),
         }
@@ -253,6 +254,7 @@ pub(crate) fn mint(
             session_id,
             time: now,
             address: None,
+            acr: USUAL_ACR,
             methods: user.amr.clone(),
             revocations: user.revocations,
         };
@@ -275,6 +277,7 @@ pub(crate) fn mint(
         identifier: &spec.resource,
         roles: tenant.assigned_roles(holder, resource, resource_principal.id),
         has_capability: false,
+        most_seconds: None,
     };
     let token = grant.issue(tenant, v2_issuer, now, randomness);
     Ok(token.with_changes(changes))

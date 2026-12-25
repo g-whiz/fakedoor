@@ -8,22 +8,23 @@ use serde_json::{Map, Value};
 
 use crate::claims::{AccessToken, Grant, IdToken, Randomness, Subject};
 use crate::client_auth::{BasicCredentials, Circumstances, Client};
-use crate::code_grant;
+use crate::code_grant::{self, requesting_client};
 use crate::emulator::{Emulator, require_tenant};
 use crate::error::{Aadsts, Failure};
 use crate::fault::{Endpoint, Traits};
 use crate::form::{Form, FormBody};
-use crate::id::Guid;
-use crate::keys::ActiveKey;
+use crate::id::{ClientId, Guid};
+use crate::keys::{ActiveKey, KeyRing};
 use crate::log::Parameters;
 use crate::metadata::OIDC_SCOPES;
 use crate::model::GRAPH_URI;
+use crate::on_behalf_of::{self, Trusted, user_in};
 use crate::refresh_grant;
 use crate::reply::{Body, Outcome, Reply, Request};
 use crate::scope::first_resource;
 use crate::tenant::Tenant;
 
-const PARAMETERS: [&str; 20] = [
+const PARAMETERS: [&str; 22] = [
     "grant_type",
     "client_id",
     "client_secret",
@@ -33,6 +34,8 @@ const PARAMETERS: [&str; 20] = [
     "redirect_uri",
     "code_verifier",
     "refresh_token",
+    "assertion",
+    "requested_token_use",
     "scope",
     "resource",
     "claims",
@@ -49,13 +52,13 @@ const PARAMETERS: [&str; 20] = [
 const CLIENT_CREDENTIALS: &str = "client_credentials";
 const AUTHORIZATION_CODE: &str = "authorization_code";
 const REFRESH_TOKEN: &str = "refresh_token";
+pub(crate) const ON_BEHALF_OF: &str = "urn:ietf:params:oauth:grant-type:jwt-bearer";
 
 /// The grants that Entra ID has and the emulator does not.
-const UNMODELLED_GRANTS: [&str; 4] = [
+const UNMODELLED_GRANTS: [&str; 3] = [
     "password",
     "device_code",
     "urn:ietf:params:oauth:grant-type:device_code",
-    "urn:ietf:params:oauth:grant-type:jwt-bearer",
 ];
 
 /// What a request to the token endpoint gets, without the signatures.
@@ -103,13 +106,20 @@ pub(crate) struct TokenRequest<'a> {
     pub(crate) client: Client<'a>,
     /// The header `Origin`, which a browser sends.
     pub(crate) origin: Option<&'a str>,
+    pub(crate) keys: &'a KeyRing,
     pub(crate) v2_issuer: String,
     pub(crate) circumstances: Circumstances,
 }
 
 /// Whether Entra ID has the grant, also if the emulator does not.
 pub(crate) fn is_known_grant(grant: &str) -> bool {
-    [CLIENT_CREDENTIALS, AUTHORIZATION_CODE, REFRESH_TOKEN].contains(&grant)
+    [
+        CLIENT_CREDENTIALS,
+        AUTHORIZATION_CODE,
+        REFRESH_TOKEN,
+        ON_BEHALF_OF,
+    ]
+    .contains(&grant)
         || UNMODELLED_GRANTS.contains(&grant)
 }
 
@@ -122,7 +132,8 @@ impl<'a> TokenRequest<'a> {
 }
 
 /// What a fault is compared with.
-pub(crate) fn traits(tenant: &Tenant, body: &FormBody, basic: &BasicCredentials) -> Traits {
+pub(crate) fn traits(trusted: Trusted<'_>, body: &FormBody, basic: &BasicCredentials) -> Traits {
+    let tenant = trusted.tenant;
     let empty = Form::default();
     let form = body.form(&empty);
     let scope = form.get_text("scope");
@@ -137,9 +148,19 @@ pub(crate) fn traits(tenant: &Tenant, body: &FormBody, basic: &BasicCredentials)
             .map(|token| &token.grant),
         Some(_) | None => None,
     };
+    let client = basic.client_id(form).and_then(Guid::parse);
+    let is_on_behalf_of = form.get("grant_type") == Some(ON_BEHALF_OF);
+    let user = if is_on_behalf_of {
+        form.get("assertion")
+            .and_then(|assertion| user_in(trusted, client.map(ClientId), assertion))
+    } else {
+        grant.map(|grant| grant.sign_in.user)
+    };
     let resource = match (scope, grant) {
-        (Some(scope), Some(_)) => Some(first_resource(tenant, scope).to_owned()),
-        (Some(scope), None) => requested_resource(scope).ok().map(str::to_owned),
+        (Some(scope), _) if is_on_behalf_of || grant.is_some() => {
+            Some(first_resource(tenant, scope).to_owned())
+        }
+        (Some(scope), _) => requested_resource(scope).ok().map(str::to_owned),
         (None, Some(grant)) => {
             let resource = grant.scopes.resources.first();
             Some(resource.map_or(GRAPH_URI.to_owned(), |resource| resource.app_id.to_string()))
@@ -148,8 +169,8 @@ pub(crate) fn traits(tenant: &Tenant, body: &FormBody, basic: &BasicCredentials)
     };
     Traits {
         grant_type: form.get("grant_type").map(str::to_owned),
-        app_id: basic.client_id(form).and_then(Guid::parse),
-        user_id: grant.map(|grant| grant.sign_in.user.0),
+        app_id: client,
+        user_id: user.map(|user| user.0),
         scope: scope.map(str::to_owned),
         resource,
         ..Traits::of(Endpoint::Token)
@@ -186,6 +207,7 @@ impl Emulator {
                     form,
                     client: Client::read(form, basic)?,
                     origin,
+                    keys: self.keys(),
                     v2_issuer: self.issuer(tenant.id),
                     circumstances: Circumstances {
                         base_url: self.base_url().to_string(),
@@ -198,6 +220,7 @@ impl Emulator {
                     ModelledGrant::ClientCredentials => client_credentials(tenant, &request),
                     ModelledGrant::AuthorizationCode => code_grant::redeem(tenant, &request),
                     ModelledGrant::RefreshToken => refresh_grant::refresh(tenant, &request),
+                    ModelledGrant::OnBehalfOf => on_behalf_of::exchange(tenant, &request),
                 }?;
                 Ok(Decided {
                     issued,
@@ -240,6 +263,7 @@ enum ModelledGrant {
     ClientCredentials,
     AuthorizationCode,
     RefreshToken,
+    OnBehalfOf,
 }
 
 fn check_grant_type(form: &Form) -> Result<ModelledGrant, Failure> {
@@ -256,6 +280,7 @@ fn check_grant_type(form: &Form) -> Result<ModelledGrant, Failure> {
         CLIENT_CREDENTIALS => ModelledGrant::ClientCredentials,
         AUTHORIZATION_CODE => ModelledGrant::AuthorizationCode,
         REFRESH_TOKEN => ModelledGrant::RefreshToken,
+        ON_BEHALF_OF => ModelledGrant::OnBehalfOf,
         _ => {
             return Err(Aadsts::UnsupportedGrantType {
                 grant_type: grant_type.to_owned(),
@@ -291,8 +316,7 @@ fn client_credentials(tenant: &mut Tenant, request: &TokenRequest<'_>) -> Result
     let scope = form
         .get("scope")
         .ok_or(Aadsts::FieldMissing { name: "scope" })?;
-    let (client, principal) = tenant.client(identifier)?;
-    refuse_resource_parameter(form)?;
+    let (client, principal) = requesting_client(tenant, request, identifier)?;
     let client_auth = credential.check((identifier, client), tenant, &request.circumstances)?;
     let has_capability = asks_for_client_capability(form, tenant)?;
     let identifier = requested_resource(scope)?;
@@ -316,6 +340,7 @@ fn client_credentials(tenant: &mut Tenant, request: &TokenRequest<'_>) -> Result
         identifier,
         roles: tenant.assigned_roles(principal.id, resource, resource_principal.id),
         has_capability,
+        most_seconds: None,
     };
     Ok(Issued {
         access_token: grant.issue(

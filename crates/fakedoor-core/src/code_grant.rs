@@ -103,31 +103,68 @@ pub(crate) fn authenticate<'a>(
     identifier: &str,
     platform_of: impl FnOnce(ClientId) -> Option<Platform>,
 ) -> Result<AuthenticatedClient<'a>, Failure> {
-    let (application, principal) = tenant.client(identifier)?;
-    refuse_resource_parameter(request.form)?;
+    let (application, principal) = requesting_client(tenant, request, identifier)?;
     if let Some(origin) = request.origin {
         return Err(Aadsts::CrossOriginRedemption {
             origin: origin.to_owned(),
         }
         .into());
     }
-    let client_auth = match (&request.client.credential, platform_of(application.app_id)) {
-        (Some(_), Some(Platform::PublicClient)) => {
-            return Err(Aadsts::CredentialOfPublicClient.into());
+    let has_credential = request.client.credential.is_some();
+    match (has_credential, platform_of(application.app_id)) {
+        (true, Some(Platform::PublicClient)) => Err(Aadsts::CredentialOfPublicClient.into()),
+        (false, Some(Platform::PublicClient) | None) => Ok(AuthenticatedClient {
+            application,
+            principal,
+            client_auth: ClientAuthentication::Public,
+        }),
+        (true, None) | (_, Some(Platform::Web | Platform::Spa)) => {
+            prove(tenant, request, identifier, (application, principal))
         }
-        (Some(credential), _) => {
-            credential.check((identifier, application), tenant, &request.circumstances)?
-        }
-        (None, Some(Platform::PublicClient) | None) => ClientAuthentication::Public,
-        (None, Some(Platform::Web | Platform::Spa)) => {
-            return Err(Aadsts::CredentialParameterMissing.into());
-        }
-    };
+    }
+}
+
+/// Checks the client of a request that needs a credential in every case.
+pub(crate) fn authenticate_confidential<'a>(
+    tenant: &'a Tenant,
+    request: &TokenRequest<'_>,
+    identifier: &str,
+) -> Result<AuthenticatedClient<'a>, Failure> {
+    let client = requesting_client(tenant, request, identifier)?;
+    prove(tenant, request, identifier, client)
+}
+
+/// Checks the credential of `client`, which `identifier` names.
+fn prove<'a>(
+    tenant: &Tenant,
+    request: &TokenRequest<'_>,
+    identifier: &str,
+    (application, principal): (&'a Application, &'a ServicePrincipal),
+) -> Result<AuthenticatedClient<'a>, Failure> {
+    let credential = request
+        .client
+        .credential
+        .as_ref()
+        .ok_or(Aadsts::CredentialParameterMissing)?;
+    let client_auth =
+        credential.check((identifier, application), tenant, &request.circumstances)?;
     Ok(AuthenticatedClient {
         application,
         principal,
         client_auth,
     })
+}
+
+/// The client that `identifier` names, in a request without the parameter
+/// `resource`.
+pub(crate) fn requesting_client<'a>(
+    tenant: &'a Tenant,
+    request: &TokenRequest<'_>,
+    identifier: &str,
+) -> Result<(&'a Application, &'a ServicePrincipal), Failure> {
+    let client = tenant.client(identifier)?;
+    refuse_resource_parameter(request.form)?;
+    Ok(client)
 }
 
 /// The user who signed in, if a grant from that sign-in still counts.
@@ -159,6 +196,11 @@ pub(crate) enum Source {
         nonce: Option<String>,
     },
     RefreshToken,
+    /// The access token of a user, which an API got.
+    Assertion {
+        /// The longest lifetime of the new token, if the old one limits it.
+        most_seconds: Option<u32>,
+    },
 }
 
 /// What a request gets, before the tenant has stored the refresh token.
@@ -201,9 +243,10 @@ impl Redemption<'_> {
             client_auth,
         } = self.client;
         let user = self.user;
-        let (nonce, is_refresh) = match self.source {
-            Source::Code { nonce } => (nonce, false),
-            Source::RefreshToken => (None, true),
+        let (nonce, is_refresh, most_seconds) = match self.source {
+            Source::Code { nonce } => (nonce, false, None),
+            Source::RefreshToken => (None, true, None),
+            Source::Assertion { most_seconds } => (None, false, most_seconds),
         };
         let actors = Actors {
             client: client.app_id,
@@ -216,6 +259,7 @@ impl Redemption<'_> {
             user,
             sign_in: &self.grant.sign_in,
             graph_scopes: &graph_scopes,
+            always_has_oid: self.grant.is_on_behalf_of,
         };
         let is_wanted = |name: &str| {
             graph_scopes.contains(&name)
@@ -242,6 +286,7 @@ impl Redemption<'_> {
             identifier: target.identifier,
             roles: target.roles(tenant, user),
             has_capability: self.has_capability,
+            most_seconds,
         };
         Ok(Granted {
             access_token: grant.issue(tenant, &request.v2_issuer, now, for_access_token),

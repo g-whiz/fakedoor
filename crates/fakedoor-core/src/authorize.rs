@@ -20,7 +20,7 @@ use crate::model::Application;
 use crate::page::{Account, Action, ConsentPage, LoginPage, Permission};
 use crate::reply::{Body, Reply, Request};
 use crate::scope::{Actors, Extent, Needed, first_resource};
-use crate::session::{Authorization, Browser, SessionToken, SignIn, UserGrant};
+use crate::session::{Authorization, Browser, SessionToken, SignIn, USUAL_ACR, UserGrant};
 use crate::tenant::Tenant;
 use crate::time::UnixTime;
 use crate::token::client_info;
@@ -324,6 +324,7 @@ impl Visit<'_> {
             session_id: tenant.generator.guid(),
             time: self.now,
             address: self.address,
+            acr: USUAL_ACR,
             methods,
             revocations,
         };
@@ -512,6 +513,7 @@ impl Visit<'_> {
                     platform: client.platform,
                     scopes: details.scopes.with_first_spellings(),
                     wants_auth_time: details.max_age.is_some(),
+                    is_on_behalf_of: false,
                 }),
                 redirect_uri: client.address.uri.clone(),
                 challenge: details.challenge,

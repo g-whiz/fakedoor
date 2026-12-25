@@ -1,7 +1,6 @@
 //! The `UserInfo` endpoint, which describes the user of an access token.
 
 use std::fmt;
-use std::time::Duration;
 
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
@@ -71,7 +70,7 @@ impl GraphClaims {
     fn read(tenant: &Tenant, keys: &KeyRing, token: &BearerToken, now: UnixTime) -> Option<Self> {
         let claims: Self = keys.verify(tenant.active_key, token.0.as_ref()?)?;
         let (resource, _) = tenant.resource(&claims.aud)?;
-        let seconds = Duration::from_secs(now.as_seconds()).as_secs_f64();
+        let seconds = now.as_seconds_f64();
         let is_valid = tenant.is_graph(resource)
             && claims.iss == tenant.v1_issuer()
             && claims.exp > seconds

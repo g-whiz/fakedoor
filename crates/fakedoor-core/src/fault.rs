@@ -10,7 +10,10 @@ use crate::control::{ControlError, ControlErrorCode, List, Object};
 use crate::entropy::Generator;
 use crate::error::{Failure, InjectedError};
 use crate::id::Guid;
+use crate::token::ON_BEHALF_OF;
 
+/// The code of a user who has to enrol in multi-factor authentication.
+const MFA_ENROLMENT: u32 = 50079;
 /// Every request compares itself with the faults of its tenant.
 const MOST_FAULTS: usize = 1000;
 const LONGEST_TEXT_BYTES: usize = 8 * 1024;
@@ -86,6 +89,8 @@ enum Outcome {
     Error {
         error: InjectedError,
         has_template: bool,
+        /// Whether On-Behalf-Of has a value of `error` of its own.
+        is_mfa_enrolment: bool,
     },
     Status {
         status: u16,
@@ -247,7 +252,7 @@ impl Faults {
         fault.count = fault.count.saturating_sub(1);
         let applied = AppliedFault {
             id: fault.id,
-            effect: fault.outcome.effect(values),
+            effect: fault.outcome.effect(traits.grant_type.as_deref(), values),
         };
         if fault.count == 0 {
             self.entries.remove(index);
@@ -492,19 +497,28 @@ impl OutcomeSpec {
                 claims: self.claims.clone(),
             },
             has_template: self.message.is_none(),
+            is_mfa_enrolment: code == MFA_ENROLMENT && self.error.is_none(),
         })
     }
 }
 
 impl Outcome {
-    fn effect(&self, values: impl FnOnce() -> Vec<(&'static str, String)>) -> Effect {
+    fn effect(
+        &self,
+        grant_type: Option<&str>,
+        values: impl FnOnce() -> Vec<(&'static str, String)>,
+    ) -> Effect {
         Effect::Fail(match self {
             Self::Delay(delay) => return Effect::Delay(*delay),
             Self::Error {
                 error,
                 has_template,
+                is_mfa_enrolment,
             } => {
                 let mut error = error.clone();
+                if *is_mfa_enrolment && grant_type == Some(ON_BEHALF_OF) {
+                    "interaction_required".clone_into(&mut error.error);
+                }
                 if *has_template {
                     error.message = fill(&error.message, &values());
                 }

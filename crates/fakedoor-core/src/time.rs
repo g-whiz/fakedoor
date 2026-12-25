@@ -3,6 +3,8 @@
 
 use std::fmt;
 
+use std::time::Duration;
+
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
@@ -46,6 +48,11 @@ impl UnixTime {
     #[must_use]
     pub const fn as_seconds(self) -> u64 {
         self.0
+    }
+
+    /// The seconds since the epoch, to compare with a time that has a fraction.
+    pub(crate) const fn as_seconds_f64(self) -> f64 {
+        Duration::from_secs(self.0).as_secs_f64()
     }
 
     pub(crate) fn checked_add(self, seconds: u64) -> Option<Self> {

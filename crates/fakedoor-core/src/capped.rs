@@ -56,6 +56,11 @@ impl<T> Capped<T> {
         self.entries.get_mut(secret).map(|entry| &mut entry.value)
     }
 
+    /// The entries in no particular order.
+    pub(crate) fn values(&self) -> impl Iterator<Item = &T> {
+        self.entries.values().map(|entry| &entry.value)
+    }
+
     /// Makes an entry the newest one.
     pub(crate) fn renew(&mut self, secret: &str) -> Option<&mut T> {
         let old = self.entries.get(secret)?.place;

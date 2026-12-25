@@ -443,6 +443,41 @@ pub(crate) const RESPONSE_TYPE_NOT_ENABLED: Known = Known::elsewhere(
     "response_type '{response_type}' is not enabled for the application.",
 );
 
+pub(crate) const UNTRUSTED_USER_TOKEN: Entry = Entry::new(
+    50013,
+    "invalid_grant",
+    400,
+    "Assertion failed signature validation. Possibly because the token issuer doesn't match the API version within its valid time range, it's expired or malformed, or the refresh token in the assertion is not a primary refresh token.",
+);
+
+pub(crate) const TOKEN_FOR_OTHER_API: Entry = Entry::new(
+    500_131,
+    "invalid_grant",
+    400,
+    "Assertion audience does not match the Client app presenting the assertion. The audience in the assertion was '{token_audience}' and the expected audience is '{expected_audience}' or one of the Application Uris of this application with App ID '{client}'({client_name}). The downstream client must request a token for the expected audience (the application that made the OBO request) and this application should use that token as the assertion.",
+);
+
+pub(crate) const USER_TOKEN_OUTSIDE_ITS_TIME: Entry = Entry::new(
+    500_133,
+    "invalid_grant",
+    400,
+    "Assertion is not within its valid time range. Ensure that the access token is not expired before using it for user assertion, or request a new token. Current time: {now}, expiry time of assertion {exp_time}.",
+);
+
+pub(crate) const ID_TOKEN_AS_ASSERTION: Entry = Entry::new(
+    240_002,
+    "invalid_request",
+    400,
+    "Input id_token cannot be used as 'urn:ietf:params:oauth:grant-type:jwt-bearer' grant.",
+);
+
+pub(crate) const TOKEN_WITHOUT_USER: Entry = Entry::new(
+    7_000_114,
+    "unauthorized_client",
+    400,
+    "Application '{client}' is not allowed to make application on-behalf-of calls.",
+);
+
 /// The errors with a JSON response.
 const JSON_ERRORS: [Entry; 52] = [
     USER_NOT_ASSIGNED,
@@ -473,27 +508,12 @@ const JSON_ERRORS: [Entry; 52] = [
     MALFORMED_REQUEST,
     SEVERAL_RESOURCES,
     EMPTY_SCOPE,
-    Entry::new(
-        50013,
-        "invalid_grant",
-        400,
-        "Assertion failed signature validation. Possibly because the token issuer doesn't match the API version within its valid time range, it's expired or malformed, or the refresh token in the assertion is not a primary refresh token.",
-    ),
+    UNTRUSTED_USER_TOKEN,
     USER_DISABLED,
     GRANT_REVOKED,
     WRONG_REPLY_ADDRESS,
-    Entry::new(
-        500_131,
-        "invalid_grant",
-        400,
-        "Assertion audience does not match the Client app presenting the assertion. The audience in the assertion was '{token_audience}' and the expected audience is '{expected_audience}' or one of the Application Uris of this application with App ID '{client}'({client_name}). The downstream client must request a token for the expected audience (the application that made the OBO request) and this application should use that token as the assertion.",
-    ),
-    Entry::new(
-        500_133,
-        "invalid_grant",
-        400,
-        "Assertion is not within its valid time range. Ensure that the access token is not expired before using it for user assertion, or request a new token. Current time: {now}, expiry time of assertion {exp_time}.",
-    ),
+    TOKEN_FOR_OTHER_API,
+    USER_TOKEN_OUTSIDE_ITS_TIME,
     WRONG_CODE_VERIFIER,
     CODE_ALREADY_REDEEMED,
     CONSENT_MISSING,
@@ -502,18 +522,8 @@ const JSON_ERRORS: [Entry; 52] = [
     CREDENTIAL_OF_PUBLIC_CLIENT,
     REFRESH_TOKEN_EXPIRED,
     TOKEN_FOR_ITSELF,
-    Entry::new(
-        240_002,
-        "invalid_request",
-        400,
-        "Input id_token cannot be used as 'urn:ietf:params:oauth:grant-type:jwt-bearer' grant.",
-    ),
-    Entry::new(
-        7_000_114,
-        "unauthorized_client",
-        400,
-        "Application '{client}' is not allowed to make application on-behalf-of calls.",
-    ),
+    ID_TOKEN_AS_ASSERTION,
+    TOKEN_WITHOUT_USER,
     CREDENTIAL_PARAMETER_MISSING,
     CROSS_ORIGIN_REDEMPTION,
     Entry::with_suberror(

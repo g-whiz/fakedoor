@@ -9,7 +9,7 @@ use crate::token::parts;
 
 const NO_ROLE: &str = "00000000-0000-0000-0000-000000000000";
 
-fn group(number: usize) -> String {
+pub(crate) fn group(number: usize) -> String {
     format!("90000000-0000-4000-8000-{number:012}")
 }
 

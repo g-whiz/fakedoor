@@ -60,11 +60,13 @@ struct Header {
     crit: Property<IgnoredAny>,
 }
 
-struct Jwt<'a> {
-    header: Header,
-    claims: Map<String, Value>,
-    signed: &'a str,
-    signature: Vec<u8>,
+/// A signed JWT in its compact form, whose signature nobody has checked.
+pub(crate) struct Jwt<'a, H, C> {
+    pub(crate) header: H,
+    pub(crate) claims: C,
+    /// The encoded header and claims, with the dot between them.
+    pub(crate) signed: &'a str,
+    pub(crate) signature: Vec<u8>,
 }
 
 impl Assertion<'_> {
@@ -75,7 +77,7 @@ impl Assertion<'_> {
             }
             .into());
         }
-        let jwt = Jwt::parse(self.token).ok_or(Aadsts::MalformedAssertion)?;
+        let jwt = Jwt::<Header, Map<_, _>>::parse(self.token).ok_or(Aadsts::MalformedAssertion)?;
         if !matches!(jwt.header.crit, Property::Absent) {
             return Err(Failure::unmodelled(
                 "invalid_request",
@@ -105,8 +107,8 @@ impl Assertion<'_> {
     }
 }
 
-impl<'a> Jwt<'a> {
-    fn parse(token: &'a str) -> Option<Self> {
+impl<'a, H: DeserializeOwned, C: DeserializeOwned> Jwt<'a, H, C> {
+    pub(crate) fn parse(token: &'a str) -> Option<Self> {
         let (signed, signature) = token.rsplit_once('.')?;
         let (header, claims) = signed.split_once('.')?;
         Some(Self {
@@ -116,7 +118,9 @@ impl<'a> Jwt<'a> {
             signature: BASE64_URL_SAFE_NO_PAD.decode(signature).ok()?,
         })
     }
+}
 
+impl Jwt<'_, Header, Map<String, Value>> {
     fn check_claims(&self, expected: &Expected<'_>) -> Result<(), Aadsts> {
         let text = |name| self.claims.get(name).and_then(Value::as_str);
         if ["iss", "sub"].map(text) != [Some(expected.client_id); 2] {
@@ -181,7 +185,7 @@ fn algorithm(name: &str) -> Option<&'static RsaParameters> {
 }
 
 /// Reads one part of a JWT, a JSON object in base64url.
-pub(crate) fn part<T: DeserializeOwned>(encoded: &str) -> Option<T> {
+fn part<T: DeserializeOwned>(encoded: &str) -> Option<T> {
     let json = BASE64_URL_SAFE_NO_PAD.decode(encoded).ok()?;
     let Object(value) = serde_json::from_slice(&json).ok()?;
     Some(value)
@@ -201,7 +205,7 @@ fn decode_thumbprint<const LENGTH: usize>(text: &str) -> Option<[u8; LENGTH]> {
 
 /// The time in a claim such as `exp`, which can have a fraction. A time after
 /// the last one that the emulator knows counts as the last one.
-fn numeric_date(value: &Value) -> Option<UnixTime> {
+pub(crate) fn numeric_date(value: &Value) -> Option<UnixTime> {
     let seconds = value.as_number().and_then(Number::as_f64)?;
     let last = Duration::from_secs(UnixTime::LAST.as_seconds());
     let since_epoch = Duration::try_from_secs_f64(seconds.min(last.as_secs_f64())).ok()?;
@@ -212,12 +216,14 @@ fn numeric_date(value: &Value) -> Option<UnixTime> {
 mod tests {
     use proptest::prelude::*;
 
-    use super::Jwt;
+    use serde::de::IgnoredAny;
+
+    use super::{Header, Jwt};
 
     proptest! {
         #[test]
         fn arbitrary_assertion_never_panics(text: String) {
-            drop(Jwt::parse(&text).map(|jwt| jwt.header.thumbprints()));
+            drop(Jwt::<Header, IgnoredAny>::parse(&text).map(|jwt| jwt.header.thumbprints()));
         }
     }
 }

@@ -107,6 +107,9 @@ impl Revocations {
     }
 }
 
+/// The claim `acr` of a sign-in at the login page.
+pub(crate) const USUAL_ACR: &str = "1";
+
 /// What a tenant remembers about one sign-in of a user, and shows in each
 /// token.
 #[derive(Clone)]
@@ -117,6 +120,8 @@ pub(crate) struct SignIn {
     pub(crate) session_id: Guid,
     pub(crate) time: UnixTime,
     pub(crate) address: Option<IpAddr>,
+    /// The claim `acr`, which is `0` or `1`.
+    pub(crate) acr: &'static str,
     /// The authentication methods of the user at that time.
     pub(crate) methods: Vec<String>,
     /// The revocations of the user at that time.
@@ -152,6 +157,8 @@ pub(crate) struct UserGrant {
     pub(crate) scopes: ScopeRequest,
     /// Whether the ID token has to state the time of the sign-in.
     pub(crate) wants_auth_time: bool,
+    /// Whether an API got the grant for the token of a user.
+    pub(crate) is_on_behalf_of: bool,
 }
 
 /// What a client gets for a code.
@@ -203,6 +210,14 @@ impl SignIns {
             .map(|session| &session.sign_in)
     }
 
+    /// The sign-in of the session that tokens name in the claim `sid`.
+    pub(crate) fn with_id(&self, id: Guid) -> Option<&SignIn> {
+        self.0
+            .values()
+            .map(|session| &session.sign_in)
+            .find(|sign_in| sign_in.session_id == id)
+    }
+
     /// Lets the session of the browser last for its full time from now on.
     pub(crate) fn extend(&mut self, tenant: TenantId, browser: &Browser, now: UnixTime) {
         let session = browser
@@ -236,6 +251,7 @@ impl UserGrant {
                 session_id: Guid::from_u128(2),
                 time: UnixTime::from_seconds(0).expect("the time is valid"),
                 address: None,
+                acr: USUAL_ACR,
                 methods: Vec::new(),
                 revocations: Revocations::default(),
             },
@@ -243,6 +259,7 @@ impl UserGrant {
             platform: Platform::Web,
             scopes: ScopeRequest::default(),
             wants_auth_time: false,
+            is_on_behalf_of: false,
         }
     }
 }
@@ -251,7 +268,7 @@ impl UserGrant {
 mod tests {
     use std::num::NonZeroUsize;
 
-    use super::{Browser, Revocations, SessionToken, SignIn, SignIns};
+    use super::{Browser, Revocations, SessionToken, SignIn, SignIns, USUAL_ACR};
     use crate::entropy::Generator;
     use crate::id::{Guid, ObjectId, TenantId};
     use crate::time::UnixTime;
@@ -266,6 +283,7 @@ mod tests {
             session_id: Guid::from_u128(2),
             time: at(seconds),
             address: None,
+            acr: USUAL_ACR,
             methods: Vec::new(),
             revocations: Revocations::default(),
         }

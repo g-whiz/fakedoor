@@ -332,7 +332,9 @@ This grant has the `grant_type` `urn:ietf:params:oauth:grant-type:jwt-bearer` at
 | `requested_token_use` | `on_behalf_of` | Absent: 900144. Other: 90023. | D OBO. The errors are A. |
 | `assertion` | A user's access token for the calling application, version 1.0 or 2.0 | Absent: 900144. Otherwise as below. | D OBO. Accepting both versions is A: published examples use each. |
 | `scope` | Required. One resource, plus OIDC scopes. | Absent: 90014. Several resources: 70011. | D OBO. The errors are A: 90014 follows client credentials. |
-| `requested_token_type` | Absent, or `urn:ietf:params:oauth:token-type:access_token` | For `saml2`: unmodelled response | D OBO for `saml2`. The rest is A. |
+| `requested_token_type` | Absent, or `urn:ietf:params:oauth:token-type:access_token` | For `saml2`: unmodelled response. Other: 90023. | D OBO for `saml2`. The rest is A. |
+
+The three required parameters have to be present, in the order of this table, before any value counts (A). The client needs a credential, and the header `Origin` has no effect (A: Section 6.2 names codes and refresh tokens only).
 
 The assertion is checked in this order (A):
 
@@ -344,15 +346,24 @@ The assertion is checked in this order (A):
 | It has a user, so it contains `scp` | 7000114 | O C41. The test on `scp` is A. |
 | `aud` is the client ID or an Application ID URI of the caller, with or without a trailing slash | 500131 | O C38, D ATREF |
 | `exp` is in the future by the emulated clock, with no tolerance | 500133 | O C39: refused 0.18 s late |
+| `nbf` is absent or in the past | 500133 | A: the message speaks of the valid time range |
 | The user exists and is enabled | 50057 | A: as for a refresh token |
+| If the caller requires an assignment, the user has one | 50105 | A: as for a refresh token |
 | The resource exists, and each resource scope has a grant (Section 6.5) | 500011, 65001 | O C13, C10. Neither capture is confirmed as OBO. |
+
+- The user is the one in `oid`. A version 2.0 token without the scope `profile` has no `oid`, so its user is the one whose pairwise `sub` for the caller the token has (A).
+- Revoking the sessions of the user leaves an assertion valid until it expires, as at UserInfo (A). A refresh token from the exchange counts as issued after that revocation (A).
+- An access token that an agent identity has for a user is an assertion like any other (A).
+- Known deviation: `{token_audience}` in the message of 500131 repeats `aud` only if it names an API of the tenant, and is `unknown` otherwise. The value comes from the token that the caller sent, and no other part of a token reaches an error.
 
 The new token has these values:
 
 - `aud`, `scp`, and `roles` are the next API, the user's grants to the caller for it, and the user's app roles on it (D OBO).
 - `appid` or `azp`, and `appidacr` or `azpacr`, are the caller and its credential type (A: the definition of the claims, D ATREF).
 - `oid`, `tid`, `amr`, and `acr` are copied (A: the user stays the principal, D OBO). `oid` is always present, even without the scope `profile` or when the assertion lacks it (A). `sub`, `uti`, `iat`, and `nbf` are new, under Section 10 (A).
-- `sid` is copied by default, because tokens of one session share it (A: no source mentions OBO). The tenant property `oboCopySid` turns this off.
+- `sid` is copied by default, because tokens of one session share it (A: no source mentions OBO). The tenant property `oboCopySid` turns this off, and each exchange then gets a new `sid` (A). An assertion without `sid` also gets a new one (A).
+- If the assertion lacks `amr` or `ipaddr`, they come from the session named by `sid` while it exists. After that, `amr` comes from the user's settings, and `ipaddr` is absent (A). The session of another user does not count (A). Without `acr`, the value is `1` (A).
+- An `amr`, `acr`, `sid`, or `ipaddr` that is unreadable counts as absent (A). This includes an `amr` that is empty, or that has more than 16 methods or 1,024 bytes, and an `acr` other than `0` and `1`. A refresh token keeps these values, so the limit bounds its size.
 - `exp` follows Section 10.2, and the assertion does not limit it (A: no source states a limit). The tenant property `oboCapExpiry`, off by default, ends the token 1 to 2 s before the assertion instead. If that leaves no lifetime, the result is 500133.
 - No source settles either behaviour, so an application that relies on one needs tests with both values of its property.
 - A refresh token is returned only with `offline_access` (D OBO). It belongs to the caller, and the assertion does not limit it (A). A chain can have any number of hops (A: no source gives a limit).
@@ -628,7 +639,7 @@ A capture from a test tenant decides each of these. Until then, the emulator beh
 | 6.3 | What clock skew applies to assertions, does a repeated `jti` fail, which other `aud` values work, and is `ES256` accepted with an EC certificate? |
 | 6.4 | What do the bodies of the code, refresh, and OBO grants contain, and what is `ext_expires_in` today? Does `scope` echo a resource named by its GUID as requested? What does it hold when a client requests the full form `https://graph.microsoft.com/User.Read`? MSAL Go compares the full string. |
 | 6.5, 6.6 | Does a token always carry every granted scope? What does `{own client ID}/.default` return? Does code reuse revoke issued tokens? Does a rotated refresh token get a new 90 days? What does revoking the sessions of a user do to a browser session and to a code that is not yet redeemed? Does an ID token from a refresh have a `nonce`? Does a refresh whose own `scope` leaves out `openid` return an ID token? Does a refresh keep a client capability that only the authorize request declared? Does a code give 50105 after the user loses the assignment? Does a refresh token still work after the Application ID URI of its API changes? Does a code yield an ID token when only the token request names `openid`, as MSAL Go v1.10.1 does if the application leaves it out of the authorize request? The emulator issues one only if a grant exists. |
-| 7 | Does OBO keep `sid`, `amr`, and `auth_time`, does it cap `exp`, and how many hops work? Does it drop an OIDC scope without a grant, always issue `oid`, and answer 90009 to the caller's own Application ID URI? |
+| 7 | In what order are the checks of an OBO request made? What do a lost assignment and a revocation of the sessions do to an assertion? Which error does an assertion before its `nbf` give, and which another `requested_token_type`? How does the service find the user of an assertion without `oid`? From where do `amr` and `ipaddr` come if the assertion lacks them, and what does a malformed `amr`, `acr`, or `sid` do? Does OBO keep `sid`, `amr`, and `auth_time`, does it cap `exp`, and how many hops work? Does it drop an OIDC scope without a grant, always issue `oid`, and answer 90009 to the caller's own Application ID URI? |
 | 8, 9 | What does UserInfo return for a bad token? Does it accept a token from before a revocation of the sessions? Does logout echo `state`? |
 | 10.2 | Is `expires_in` one second below the lifetime? A sample shows `3599` with a span of 3,900 s (D IMDS). |
 | 10.6 | Is `groups` absent or empty for a user without a group? |

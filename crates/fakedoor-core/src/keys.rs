@@ -13,7 +13,7 @@ use base64::prelude::{BASE64_STANDARD, BASE64_URL_SAFE_NO_PAD};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 
-use crate::assertion::part;
+use crate::assertion::Jwt;
 use crate::control::List;
 use crate::model::TokenVersion;
 
@@ -245,9 +245,13 @@ impl KeyRing {
     /// Reads the claims of a token that a published key signed, also if its
     /// header has a nonce. The caller checks the claims.
     pub(crate) fn verify<T: DeserializeOwned>(&self, active: ActiveKey, token: &str) -> Option<T> {
-        let (rest, signature) = token.rsplit_once('.')?;
-        let (sent_header, claims) = rest.split_once('.')?;
-        let header: ReceivedHeader = part(sent_header)?;
+        let Jwt {
+            header,
+            claims,
+            signed,
+            signature,
+        } = Jwt::<ReceivedHeader, T>::parse(token)?;
+        let (sent_header, sent_claims) = signed.split_once('.')?;
         let nonce = header.nonce.as_deref();
         let version = match header.x5t {
             Some(_) => TokenVersion::V1,
@@ -257,12 +261,11 @@ impl KeyRing {
             .published(active)
             .into_iter()
             .find(|key| key.header(version, nonce) == sent_header)?;
-        let signed = format!("{}.{claims}", key.signed_header(version, nonce));
-        let signature = BASE64_URL_SAFE_NO_PAD.decode(signature).ok()?;
+        let signed = format!("{}.{sent_claims}", key.signed_header(version, nonce));
         UnparsedPublicKey::new(&RSA_PKCS1_2048_8192_SHA256, key.key.public_key())
             .verify(signed.as_bytes(), &signature)
             .ok()?;
-        part(claims)
+        Some(claims)
     }
 
     /// The key that signs new tokens.

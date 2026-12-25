@@ -26,6 +26,8 @@ mod metadata;
 #[cfg(test)]
 mod mint;
 #[cfg(test)]
+mod on_behalf_of;
+#[cfg(test)]
 mod refresh;
 #[cfg(test)]
 mod request_log;

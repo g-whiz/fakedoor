@@ -38,6 +38,7 @@ mod logout;
 mod metadata;
 mod mint;
 mod model;
+mod on_behalf_of;
 mod operation;
 mod page;
 mod permission;

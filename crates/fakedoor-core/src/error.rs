@@ -135,6 +135,23 @@ pub(crate) enum Aadsts {
     CrossOriginRedemption {
         origin: String,
     },
+    /// The tenant did not issue the token that an API sent.
+    UntrustedUserToken,
+    IdTokenAsAssertion,
+    TokenWithoutUser {
+        client: ClientId,
+    },
+    TokenForOtherApi {
+        /// The audience of the token, if it is an API of the tenant.
+        audience: Option<String>,
+        client: ClientId,
+        client_name: String,
+    },
+    UserTokenOutsideItsTime {
+        now: UnixTime,
+        /// The time in `exp`, unless it is absent or unreadable.
+        expiry: Option<UnixTime>,
+    },
     UnregisteredReplyAddress {
         reply_address: String,
         client: ClientId,
@@ -242,6 +259,34 @@ impl Aadsts {
                 catalogue::CROSS_ORIGIN_REDEMPTION,
                 vec![("origin", origin.clone())],
             ),
+            Self::UntrustedUserToken => (catalogue::UNTRUSTED_USER_TOKEN, vec![]),
+            Self::IdTokenAsAssertion => (catalogue::ID_TOKEN_AS_ASSERTION, vec![]),
+            Self::TokenWithoutUser { client } => (
+                catalogue::TOKEN_WITHOUT_USER,
+                vec![("client", client.to_string())],
+            ),
+            Self::TokenForOtherApi {
+                audience,
+                client,
+                client_name,
+            } => {
+                let mut values = vec![
+                    ("expected_audience", client.to_string()),
+                    ("client", client.to_string()),
+                    ("client_name", client_name.clone()),
+                ];
+                values.extend(
+                    audience
+                        .clone()
+                        .map(|audience| ("token_audience", audience)),
+                );
+                (catalogue::TOKEN_FOR_OTHER_API, values)
+            }
+            Self::UserTokenOutsideItsTime { now, expiry } => {
+                let mut values = vec![("now", now.to_rfc3339())];
+                values.extend(expiry.map(|expiry| ("exp_time", expiry.to_rfc3339())));
+                (catalogue::USER_TOKEN_OUTSIDE_ITS_TIME, values)
+            }
             Self::UnknownInstance => (catalogue::UNKNOWN_INSTANCE, vec![]),
             Self::ResourceNotFound { name, tenant } => (
                 catalogue::RESOURCE_NOT_FOUND,

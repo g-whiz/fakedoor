@@ -37,7 +37,7 @@ async fn signed_in(server: &TestServer) -> String {
     refresh_token(&tokens(server, &[("scope", SCOPE)], &[]).await)
 }
 
-async fn advance(server: &TestServer, seconds: u64) {
+pub(crate) async fn advance(server: &TestServer, seconds: u64) {
     let body = json!({"seconds": seconds});
     let client = &server.client;
     client.change(Method::POST, "/clock/advance", &body).await;

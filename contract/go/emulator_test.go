@@ -341,6 +341,12 @@ func (own tenant) inject(t *testing.T, count int, outcome object) {
 // grant gives the client the scopes of each resource for every user.
 func (own tenant) grant(t *testing.T, scopes map[string]string) {
 	t.Helper()
+	own.grantTo(t, clientID, scopes)
+}
+
+// grantTo gives an application the scopes of each resource for every user.
+func (own tenant) grantTo(t *testing.T, client string, scopes map[string]string) {
+	t.Helper()
 	path := "/tenants/" + own.id
 	var principals struct{ Value []struct{ AppID, ID string } }
 	control(t, http.MethodGet, path+"/servicePrincipals", nil, &principals)
@@ -350,7 +356,7 @@ func (own tenant) grant(t *testing.T, scopes map[string]string) {
 	}
 	for resource, scope := range scopes {
 		control(t, http.MethodPost, path+"/oauth2PermissionGrants", object{
-			"clientId": ids[clientID], "resourceId": ids[resource], "consentType": "AllPrincipals", "scope": scope,
+			"clientId": ids[client], "resourceId": ids[resource], "consentType": "AllPrincipals", "scope": scope,
 		}, nil)
 	}
 }

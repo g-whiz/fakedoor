@@ -56,6 +56,8 @@ pub(crate) struct TenantSpec {
     id: Option<Guid>,
     domains: Vec<String>,
     v1_issuer: Option<String>,
+    obo_copy_sid: Property<bool>,
+    obo_cap_expiry: Property<bool>,
     seed: Option<u64>,
     users: Vec<Object<UserSpec>>,
     groups: Vec<Object<GroupSpec>>,
@@ -78,6 +80,8 @@ pub(crate) struct SeedSpec {
 pub(crate) struct TenantPatch {
     domains: Property<Vec<String>>,
     v1_issuer: Property<String>,
+    obo_copy_sid: Property<bool>,
+    obo_cap_expiry: Property<bool>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -86,10 +90,17 @@ pub(crate) struct ClockAdvance {
     seconds: u64,
 }
 
+/// The default of [`Settings::obo_copy_sid`].
+const COPIES_SID: bool = true;
+
 /// The properties of a tenant that a change can replace.
 pub(crate) struct Settings {
     pub(crate) domains: Vec<String>,
     pub(crate) v1_issuer: Option<String>,
+    /// Whether On-Behalf-Of gives a token the `sid` of the assertion.
+    pub(crate) obo_copy_sid: bool,
+    /// Whether a token from On-Behalf-Of ends before the assertion.
+    pub(crate) obo_cap_expiry: bool,
 }
 
 impl Settings {
@@ -135,7 +146,19 @@ impl Settings {
                 .map(|domain| domain.to_ascii_lowercase())
                 .collect(),
             v1_issuer,
+            obo_copy_sid: COPIES_SID,
+            obo_cap_expiry: false,
         })
+    }
+
+    fn with_obo(mut self, copy_sid: Property<bool>, cap_expiry: Property<bool>) -> Self {
+        match copy_sid {
+            Property::Absent => {}
+            Property::Null => self.obo_copy_sid = COPIES_SID,
+            Property::Set(copies) => self.obo_copy_sid = copies,
+        }
+        cap_expiry.apply_to(&mut self.obo_cap_expiry);
+        self
     }
 }
 
@@ -191,7 +214,8 @@ impl Tenant {
         entropy: &Entropy,
         limits: Limits,
     ) -> Result<Self, ControlError> {
-        let settings = Settings::new(spec.domains, spec.v1_issuer)?;
+        let settings = Settings::new(spec.domains, spec.v1_issuer)?
+            .with_obo(spec.obo_copy_sid, spec.obo_cap_expiry);
         let mut generator = spec
             .seed
             .map_or_else(|| Generator::from_entropy(entropy), Generator::from_seed);
@@ -277,7 +301,12 @@ impl Tenant {
         patch.domains.apply_to(&mut domains);
         let mut v1_issuer = self.settings.v1_issuer.clone();
         patch.v1_issuer.apply_to_option(&mut v1_issuer);
-        Settings::new(domains, v1_issuer)
+        let current = Settings {
+            obo_copy_sid: self.settings.obo_copy_sid,
+            obo_cap_expiry: self.settings.obo_cap_expiry,
+            ..Settings::new(domains, v1_issuer)?
+        };
+        Ok(current.with_obo(patch.obo_copy_sid, patch.obo_cap_expiry))
     }
 
     /// The issuer of version 1.0 tokens.
@@ -871,6 +900,8 @@ impl Tenant {
             authority: format!("{base}/{}", self.id),
             domains: self.settings.domains.clone(),
             v1_issuer: self.settings.v1_issuer.clone(),
+            obo_copy_sid: self.settings.obo_copy_sid,
+            obo_cap_expiry: self.settings.obo_cap_expiry,
         }
     }
 
@@ -908,6 +939,8 @@ pub(crate) struct TenantView {
     authority: String,
     domains: Vec<String>,
     v1_issuer: Option<String>,
+    obo_copy_sid: bool,
+    obo_cap_expiry: bool,
 }
 
 #[derive(Serialize)]
