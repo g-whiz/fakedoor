@@ -1,0 +1,141 @@
+name: Publish the image
+
+on:
+  push:
+    tags: ["v[0-9]*"]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  # This job calls the script and not its recipe, because installing just would add third-party code.
+  check:
+    name: Check the tag
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      version: ${{ steps.tag.outputs.version }}
+    steps:
+      # The whole history shows whether the commit is on main.
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Check that the tag names a pre-release of a commit on main
+        id: tag
+        run: |
+          set -euo pipefail
+          version="$(scripts/publish-image check "${GITHUB_REF_NAME}")"
+          printf 'version=%s\n' "${version}" >>"${GITHUB_OUTPUT}"
+
+  image:
+    name: Build and test the image on ${{ matrix.runner }}
+    needs: check
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install just and uv
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+        with:
+          tool: just@1.59.0,uv@0.13.10
+          fallback: none
+      - name: Install Go
+        env:
+          GO_VERSION: 1.27.5
+          GO_SHA256_X64: 174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
+          GO_SHA256_ARM64: 6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb
+        run: |
+          set -euo pipefail
+          case "${RUNNER_ARCH}" in
+              X64) architecture=amd64 checksum="${GO_SHA256_X64}" ;;
+              ARM64) architecture=arm64 checksum="${GO_SHA256_ARM64}" ;;
+              *) exit 1 ;;
+          esac
+          archive="go${GO_VERSION}.linux-${architecture}.tar.gz"
+          work="$(mktemp -d)"
+          curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 --output "${work}/${archive}" \
+            "https://go.dev/dl/${archive}"
+          printf '%s  %s\n' "${checksum}" "${work}/${archive}" | sha256sum --check --strict -
+          mkdir -p "${HOME}/.local"
+          tar -xzf "${work}/${archive}" -C "${HOME}/.local"
+          printf '%s\n' "${HOME}/.local/go/bin" >>"${GITHUB_PATH}"
+      - name: Build the image
+        env:
+          # A provenance record of the builder is unsigned, so it proves nothing to a reader.
+          BUILDX_NO_DEFAULT_ATTESTATIONS: 1
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          just image --label "org.opencontainers.image.version=${VERSION}" \
+            --label "org.opencontainers.image.revision=$(git rev-parse HEAD)"
+      - name: Store the image as it will be published
+        run: |
+          set -euo pipefail
+          image="$(just publish-image stage fakedoor "${RUNNER_TEMP}/image")"
+          printf 'FAKEDOOR_IMAGE=%s\n' "${image}" >>"${GITHUB_ENV}"
+      - name: Test the stored image
+        run: just check-image
+      - name: Run the contract tests against the stored image
+        run: just contract-image
+      - name: Hand the stored image to the job that publishes it
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: image-${{ matrix.runner }}
+          path: ${{ runner.temp }}/image
+          if-no-files-found: error
+          retention-days: 7
+
+  # Only this job can write packages, so it builds nothing and installs nothing. It calls the script and not its
+  # recipe, because installing just would add third-party code.
+  publish:
+    name: Publish the tested images
+    needs: [check, image]
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Get the tested images
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: image-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/images
+      - name: Log in to the registry
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          printf '%s' "${TOKEN}" | docker login ghcr.io --username "${GITHUB_ACTOR}" --password-stdin
+      - name: Publish both images under the version
+        env:
+          VERSION: ${{ needs.check.outputs.version }}
+        run: |
+          set -euo pipefail
+          reference="$(scripts/publish-image push ghcr.io/g-whiz/fakedoor "${VERSION}" "${RUNNER_TEMP}/images")"
+          {
+            printf '## Pre-release %s\n\n' "${VERSION}"
+            printf 'The image for x86-64 and ARM64, pinned by its digest:\n\n~~~text\n%s\n~~~\n\n' "${reference}"
+            printf 'The signing keys of fakedoor are public. No system with real data may trust them.\n'
+          } >>"${GITHUB_STEP_SUMMARY}"

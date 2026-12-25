@@ -132,6 +132,8 @@ jobs:
         run: just check-image
       - name: Run the contract tests against the image
         run: just contract-image
+      - name: Test the steps that publish the image
+        run: just publish-image-self-test
 
   coverage:
     name: Measure test coverage on Linux

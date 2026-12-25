@@ -340,7 +340,7 @@ dependencies = [
 
 [[package]]
 name = "fakedoor-cli"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "clap",
  "fakedoor-server",
@@ -349,7 +349,7 @@ dependencies = [
 
 [[package]]
 name = "fakedoor-core"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "aws-lc-rs",
  "base64",
@@ -364,7 +364,7 @@ dependencies = [
 
 [[package]]
 name = "fakedoor-server"
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 dependencies = [
  "aws-lc-rs",
  "axum",

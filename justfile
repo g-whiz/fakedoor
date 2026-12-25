@@ -89,7 +89,7 @@ check-doc-headings-self-test:
 check-workflows:
     actionlint
 
-# Check that every workflow and composite action pins each action to a full commit SHA, and that every workflow grants read access only and avoids pull_request_target, in the given files or in every one when none are given
+# Check that every workflow and composite action pins each action to a full commit SHA, and that every workflow avoids pull_request_target and grants read access only, except for the job that pushes the image, in the given files or in every one when none are given
 [group('checks')]
 [no-cd]
 [no-exit-message]
@@ -259,11 +259,11 @@ tenant *ARGS:
         PYTHONPATH="{{ justfile_directory() }}/contract/python:{{ justfile_directory() }}/scripts" PYTHONDONTWRITEBYTECODE=1 \
         uv run --quiet --locked --no-build --project "{{ justfile_directory() }}/contract/python" python -m observations "$@"
 
-# Build the container image for the platform of this computer, named fakedoor or as FAKEDOOR_IMAGE says. CARGO_BUILD_JOBS limits the parallel compiler processes. Needs Docker and network access
+# Build the container image for the platform of this computer, named fakedoor or as FAKEDOOR_IMAGE says, with further options of docker build when given. CARGO_BUILD_JOBS limits the parallel compiler processes. Needs Docker and network access
 [group('image')]
-image:
+image *OPTIONS:
     docker build --check .
-    docker build --build-arg CARGO_BUILD_JOBS --tag "${FAKEDOOR_IMAGE:-fakedoor}" .
+    docker build --build-arg CARGO_BUILD_JOBS --tag "${FAKEDOOR_IMAGE:-fakedoor}" "$@" .
 
 # Test the built image: its files, its user, its health check, the compose examples of mode a and mode b, a supplied certificate, and the shutdown. Needs Docker with Compose, OpenSSL, and network access
 [group('image')]
@@ -274,6 +274,17 @@ check-image:
 [group('image')]
 contract-image *MODES:
     @scripts/contract-tests --image "$@"
+
+# Run one step of publishing the image as a pre-release: check TAG, stage IMAGE DIRECTORY, or push REPOSITORY VERSION DIRECTORY. A push cannot be taken back, so only the publishing workflow runs it against a public registry
+[group('image')]
+[no-exit-message]
+publish-image *ARGS:
+    @scripts/publish-image "$@"
+
+# Check with throwaway repositories, tiny images, and a registry on this computer that publish-image publishes exactly the images it staged, repeats a push of the same images without a change, and refuses every other tag. Needs Docker with Buildx, and network access for the image of the registry
+[group('image')]
+publish-image-self-test:
+    @scripts/self-test-publish-image
 
 # Write the licence texts of the crates in the binary to container/THIRD-PARTY-NOTICES.txt
 [group('image')]

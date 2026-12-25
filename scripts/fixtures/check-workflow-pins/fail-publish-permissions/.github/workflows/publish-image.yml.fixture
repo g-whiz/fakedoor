@@ -1,0 +1,26 @@
+on: push
+permissions:
+  contents: read
+  packages: write
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+  flow:
+    permissions: { packages: write, actions: write }
+    runs-on: ubuntu-latest
+  other:
+    runs-on: ubuntu-latest
+    permissions:
+      packages: write
+  scalar:
+    permissions: write-all
+    runs-on: ubuntu-latest
+  level:
+    permissions:
+      packages: admin
+    runs-on: ubuntu-latest

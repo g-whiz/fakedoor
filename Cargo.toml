@@ -8,7 +8,7 @@ members = [
 
 [workspace.package]
 authors = ["George Gianacopoulos"]
-version = "0.1.0"
+version = "0.1.0-alpha.1"
 edition = "2024"
 rust-version = "1.100"
 license = "AGPL-3.0-or-later"
@@ -31,8 +31,8 @@ clap = { version = "4.6", default-features = false, features = [
     "suggestions",
     "usage",
 ] }
-fakedoor-core = { version = "0.1.0", path = "crates/fakedoor-core" }
-fakedoor-server = { version = "0.1.0", path = "crates/fakedoor-server" }
+fakedoor-core = { version = "0.1.0-alpha.1", path = "crates/fakedoor-core" }
+fakedoor-server = { version = "0.1.0-alpha.1", path = "crates/fakedoor-server" }
 http-body-util = "0.1.5"
 hyper = { version = "1.13", default-features = false, features = ["http1"] }
 hyper-util = { version = "0.1.22", default-features = false, features = [

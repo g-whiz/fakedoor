@@ -628,7 +628,7 @@ The emulator assumes that everyone who can reach it is trusted. It defends its h
 
 | Threat | Treatment | Residual risk |
 | --- | --- | --- |
-| Forged tokens. The signing keys are public. | The start page says so. The default v2.0 issuer names the emulator's host. | v1.0 tokens carry the real `sts.windows.net` issuer, and mode B uses the real v2.0 issuer. A system that skips signature checks, or trusts the public keys, accepts them. |
+| Forged tokens. The signing keys are public. | The start page and the description in the image say so. The default v2.0 issuer names the emulator's host. | v1.0 tokens carry the real `sts.windows.net` issuer, and mode B uses the real v2.0 issuer. A system that skips signature checks, or trusts the public keys, accepts them. |
 | Anyone who reaches the control API controls the emulator. | The default bind address is loopback. | A container binds a wider address. |
 | A web page sends requests to the control API. | The control API requires the JSON content type and sends no cross-origin headers. | A local program is not stopped. |
 | A page of another site answers the login page or the consent page. | The emulator refuses the form if `Sec-Fetch-Site` is present and is not `same-origin`, or if only `Origin` is present and names another origin. No page can remove these headers. Other sites cannot show either page in a frame (`X-Frame-Options: DENY`). | A client that sends neither header is accepted, because it is no browser. |
@@ -654,7 +654,7 @@ An open port does not mean that the emulator is ready, because connections wait 
 
 The program listens for these signals before it reads the seed file or binds the address, because the kernel discards a signal that the first process of a container does not handle. A signal also ends a start that still waits, such as for a seed file that is a pipe, with status 0.
 
-No crate has a Cargo feature. Linux on x86-64 and ARM64 is proposed for the binary and the image.
+No crate has a Cargo feature. The published image covers Linux on x86-64 and ARM64. The same platforms are proposed for a published binary.
 
 ### 18.1. Container Image
 
@@ -696,7 +696,7 @@ Another port on the computer needs `--base-url` with that port, such as `--publi
 
 A seed file is mounted into the container, such as with `--volume /tmp/seed.json:/seed.json:ro` before the name of the image and `--seed-file /seed.json` after it. User 65532 has to be able to read the file, and also a file for `--outbound-ca-file`, which is mounted in the same way. Section 9 gives the format of a seed file, and Section 7.4 what each client library needs to use the emulator.
 
-A CI service that starts a container for a job, such as a service container of GitHub Actions, pulls its image from a registry. It therefore needs a published image. The option `--ca-file /ca/ca.pem` belongs in the command of that container, and a step of the job gets the file with `docker cp` and the ID of the container.
+A CI service that starts a container for a job, such as a service container of GitHub Actions, pulls its image from a registry. It therefore needs a published image, which Section 18.4 describes. The option `--ca-file /ca/ca.pem` belongs in the command of that container, and a step of the job gets the file with `docker cp` and the ID of the container.
 
 A job that itself runs in a container reaches the emulator under the name of the service, so `--base-url` has to contain that name.
 
@@ -731,6 +731,51 @@ The other choice is to run the container as root with that one capability. Root 
 | A client reports an unknown authority or issuer | The client stops before it requests a token | Check the base URL and the setting in Section 7.4 |
 | The process restarts | All state is gone | Create the tenants again, or use a seed file |
 
+### 18.4. Published Pre-releases
+
+**The signing keys of the emulator are public. No system with real data may trust them, and a published image does not change that.**
+
+Only pre-releases are published. Each version has one tag, such as `0.1.0-alpha.1`, and there is no `latest` and no other tag that moves.
+
+The image has the name `ghcr.io/g-whiz/fakedoor`, which covers Linux on x86-64 and on ARM64.
+
+A user pins the image by its digest, because whoever can write the package can move a tag. The summary of the workflow run that published the version prints the full reference, which has this form:
+
+```text
+ghcr.io/g-whiz/fakedoor:0.1.0-alpha.1@sha256:<64 hexadecimal digits>
+```
+
+After the version `0.1.0-alpha.1` is published, this command prints its digest:
+
+```sh
+docker buildx imagetools inspect ghcr.io/g-whiz/fakedoor:0.1.0-alpha.1
+```
+
+The workflow `.github/workflows/publish-image.yml` starts when a version tag of git is pushed, such as `v0.1.0-alpha.1`, and works in three steps:
+
+1. It refuses a tag without a pre-release part, a tag on a commit that is not on `main`, and a tag that differs from the version in `Cargo.toml`. The workspace version therefore holds the pre-release part, and `fakedoor --version` prints it.
+2. On a computer of each platform, it builds the image, stores it in a registry on that computer, and runs `just check-image` and `just contract-image` against the stored image.
+3. When both platforms have passed, a job copies the two stored images to the public registry by their digests and joins them under the version. If the version exists with the same two images, the job changes nothing and prints the reference. It refuses a version that exists with other images, and two images with different commits.
+
+The tested images are the published ones, because the digests stay the same. Only the third step can write packages, and it neither builds nor starts the emulator. `just publish-image-self-test` tests the first and the third step with a registry on the same computer.
+
+The image carries its version and its commit in the labels `org.opencontainers.image.version` and `org.opencontainers.image.revision`. It has no software bill of materials and no record of its provenance. A record without a signature proves nothing, and a signed one would need another permission for the workflow.
+
+Three facts limit what the workflow protects:
+
+- Its checks guard against mistakes and not against a person with push access, because GitHub runs the workflow file of the tagged commit. The control is who has push access.
+- It does not check the result of CI. The owner pushes the tag only after CI has passed for that commit, and pushes that one tag by its full name, such as `refs/tags/v0.1.0-alpha.1`. GitHub starts no workflow when more than three tags are pushed at once [GH-PUSH].
+- The page of the package on GitHub shows no warning about the public keys. GitHub takes that text from annotations of the joined manifest [GH-CONTAINER], and the manifest lists that Docker makes on the runners have none. The warning is in the label `org.opencontainers.image.description` of the image and in the summary of the run.
+
+After a failed run, the owner first looks whether the version exists, with the command above:
+
+- If it does not exist, all jobs are run again. The answer 403 means that the package does not exist or is private. The list of packages of the account on GitHub shows which.
+- If it exists, it is published, and the command shows its digest. Running only the failed job again, within the 7 days for which the tested images are kept and before all jobs are run again, prints the reference in the summary. Running all jobs builds images with other digests, which the third step refuses.
+
+**Nobody may delete untagged versions of the package as a clean-up.** The two platform images of a good version have no tag of their own. They look the same as the images that a failed run can leave behind.
+
+A published version with a defect stays as it is, and the next version replaces it.
+
 ## 19. References
 
 All pages were read on 2026-12-24 unless an entry says otherwise.
@@ -739,6 +784,8 @@ All pages were read on 2026-12-24 unless an entry says otherwise.
 - [ASSIGN] Microsoft, "appRoleAssignment resource type", Microsoft Graph, read on 2026-12-25, <https://learn.microsoft.com/en-us/graph/api/resources/approleassignment>.
 - [CERT] Microsoft, "Certificate credentials", <https://learn.microsoft.com/en-us/entra/identity-platform/certificate-credentials>.
 - [DELETED] Microsoft, "directory resource type", Microsoft Graph, read on 2026-12-25, <https://learn.microsoft.com/en-us/graph/api/resources/directory>.
+- [GH-CONTAINER] GitHub, "Working with the Container registry", read on 2026-12-25, <https://docs.github.com/en/packages/working-with-a-github-packages-registry/working-with-the-container-registry>.
+- [GH-PUSH] GitHub, "Events that trigger workflows", section "push", read on 2026-12-25, <https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#push>.
 - [MSAL-GO] Microsoft, MSAL Go, `apps/confidential/confidential.go` at v1.10.1, <https://github.com/AzureAD/microsoft-authentication-library-for-go/blob/v1.10.1/apps/confidential/confidential.go>.
 - [MSAL-JAVA] Microsoft, "Instance discovery", MSAL Java, <https://learn.microsoft.com/en-us/entra/msal/java/advanced/instance-discovery>.
 - [MSAL-JS] Microsoft, MSAL.js, `UrlString.ts` and `Authority.ts` on the branch `dev`, <https://raw.githubusercontent.com/AzureAD/microsoft-authentication-library-for-js/dev/lib/msal-common/src/url/UrlString.ts>.

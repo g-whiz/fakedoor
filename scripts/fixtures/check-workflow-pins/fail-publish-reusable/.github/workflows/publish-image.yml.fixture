@@ -1,0 +1,10 @@
+on: push
+permissions:
+  contents: read
+jobs:
+  publish:
+    uses: ./.github/workflows/reusable.yml
+    permissions:
+      packages: write
+  other:
+    uses: ./.github/workflows/reusable.yml

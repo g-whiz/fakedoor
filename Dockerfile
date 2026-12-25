@@ -18,7 +18,7 @@ RUN mkdir -p /image/ca /image/licenses \
 
 FROM scratch
 LABEL org.opencontainers.image.title="fakedoor" \
-    org.opencontainers.image.description="An unofficial Microsoft Entra ID emulator for CI." \
+    org.opencontainers.image.description="An unofficial Microsoft Entra ID emulator for CI. Its signing keys are public, so no system with real data may trust them." \
     org.opencontainers.image.licenses="AGPL-3.0-or-later" \
     org.opencontainers.image.source="https://github.com/g-whiz/fakedoor"
 COPY --from=build /image/fakedoor /fakedoor

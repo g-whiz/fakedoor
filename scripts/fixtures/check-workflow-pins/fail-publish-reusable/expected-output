@@ -1,0 +1,1 @@
+.github/workflows/publish-image.yml:6: the job 'publish' calls a reusable workflow, which can receive its write permission

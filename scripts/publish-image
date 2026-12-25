@@ -1,0 +1,165 @@
+#!/usr/bin/env bash
+set -euo pipefail
+# In another locale, the ranges of a pattern such as a-z match letters outside ASCII.
+export LC_ALL=C
+
+usage() {
+    printf '%s\n' "usage: publish-image check TAG" \
+        "       publish-image stage IMAGE DIRECTORY" \
+        "       publish-image push REPOSITORY VERSION DIRECTORY" "" \
+        "The steps that publish the container image as a pre-release. The registry" \
+        "that holds the image between them runs in a container on this computer." "" \
+        "check accepts a tag such as v0.1.0-alpha.1 and prints its version. The tag has" \
+        "to have a pre-release part, name the commit that is checked out, which has to" \
+        "be on main of the remote origin, and agree with the version in Cargo.toml." "" \
+        "stage takes a built image through that registry, writes the content of the" \
+        "registry to DIRECTORY, and prints the reference of the image by its digest. A" \
+        "test of that reference tests what push publishes." "" \
+        "push reads what stage wrote for amd64 and for arm64, copies both images" \
+        "unchanged to REPOSITORY, such as ghcr.io/owner/name, joins them under the tag" \
+        "VERSION, and prints the reference with the digest. When VERSION exists with the" \
+        "same two images, it publishes nothing and prints that reference. It refuses a" \
+        "version that exists with other images. It needs a login to the registry, and" \
+        "nobody can take back what it publishes." "" \
+        "Needs git and python3 for check, and Docker with Buildx and curl for the" \
+        "others. Exits 1 when a step refuses or fails."
+}
+
+architectures=(amd64 arm64)
+temporary_tag=""
+
+fail() {
+    printf 'publish-image: %s\n' "$1" >&2
+    exit 1
+}
+
+# shellcheck source=scripts/registry.bash
+source "$(dirname "${BASH_SOURCE[0]}")/registry.bash"
+
+clean_up() {
+    [[ -z "${temporary_tag}" ]] || docker image rm "${temporary_tag}" >/dev/null 2>&1 || true
+    [[ -z "${registry}" ]] || docker rm --force --volumes "${registry}" >/dev/null 2>&1 || true
+}
+trap clean_up EXIT
+
+inspect() {
+    docker buildx imagetools inspect --format "$2" "$1"
+}
+
+require_prerelease() {
+    local number='(0|[1-9][0-9]*)' identifier='(0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)'
+    [[ "$1" =~ ^v${number}\.${number}\.${number}(-${identifier}(\.${identifier})*)?$ ]] ||
+        fail "the tag '$1' is not a v and a semantic version without build metadata, such as v0.1.0-alpha.1"
+    [[ "$1" == *-* ]] ||
+        fail "the tag '$1' names a full release, and only a pre-release may be published, such as $1-alpha.1"
+}
+
+check() {
+    local tag="$1" commit version
+    require_prerelease "${tag}"
+    commit="$(git rev-parse --verify --quiet "refs/tags/${tag}^{commit}")" || fail "the tag '${tag}' does not exist"
+    [[ "${commit}" == "$(git rev-parse HEAD)" ]] || fail "the tag '${tag}' does not name the commit that is checked out"
+    git merge-base --is-ancestor "${commit}" refs/remotes/origin/main ||
+        fail "the tag '${tag}' names the commit ${commit}, which is not on main"
+    version="$(git show "${commit}:Cargo.toml" |
+        python3 -I -c 'import sys, tomllib; print(tomllib.load(sys.stdin.buffer)["workspace"]["package"]["version"])')"
+    [[ "${tag}" == "v${version}" ]] || fail "the tag '${tag}' does not agree with the version ${version} in Cargo.toml"
+    printf '%s\n' "${version}"
+}
+
+stage() {
+    local image="$1" directory="$2" architecture candidate digest
+    architecture="$(docker image inspect --format '{{.Architecture}}' "${image}")"
+    create_registry
+    start_registry
+    candidate="${address}/candidate"
+    temporary_tag="${candidate}:${architecture}"
+    docker tag "${image}" "${temporary_tag}"
+    docker push --quiet "${temporary_tag}" >/dev/null
+    docker image rm "${temporary_tag}" >/dev/null
+    temporary_tag=""
+    digest="$(inspect "${candidate}:${architecture}" '{{.Manifest.Digest}}')"
+    docker pull --quiet "${candidate}@${digest}" >/dev/null
+    mkdir -p "${directory}"
+    docker cp --quiet "${registry}:/var/lib/registry/." - >"${directory}/${architecture}.tar"
+    printf '%s\n' "${candidate}@${digest}"
+}
+
+# Prints the digest, absent, or the error, because only the answer "not found" shows that a tag is free.
+tag_state() {
+    local output
+    if output="$(inspect "$1" '{{.Manifest.Digest}}' 2>&1)"; then
+        printf '%s\n' "${output}"
+    elif [[ "${output}" == *"$1: not found" ]]; then
+        printf 'absent\n'
+    else
+        printf '%s\n' "${output}"
+    fi
+}
+
+# Sets state to what tag_state prints. When the version exists, prints its
+# reference and ends the script if it joins exactly the given digests, because an
+# earlier run can have published them without learning it. Refuses it otherwise.
+settle_existing() {
+    local repository="$1" version="$2" found
+    shift 2
+    state="$(tag_state "${repository}:${version}")"
+    [[ "${state}" =~ ^sha256:[0-9a-f]{64}$ ]] || return 0
+    found="$(inspect "${repository}@${state}" '{{range .Manifest.Manifests}}{{println .Digest}}{{end}}')" ||
+        fail "${repository}:${version} exists already, and its images cannot be compared with these"
+    [[ "$(sort <<<"${found}" | sed '/^$/d')" == "$(printf '%s\n' "$@" | sort)" ]] ||
+        fail "${repository}:${version} exists already with other images, and a published version never changes"
+    printf 'publish-image: %s:%s exists already with these images, so nothing is published\n' "${repository}" "${version}" >&2
+    printf '%s:%s@%s\n' "${repository}" "${version}" "${state}"
+    exit 0
+}
+
+push() {
+    local repository="$1" version="$2" directory="$3" architecture source digest found state revision revisions=()
+    local target="$1:$2" digests=()
+    require_prerelease "v${version}"
+    for architecture in "${architectures[@]}"; do
+        [[ -f "${directory}/${architecture}.tar" ]] ||
+            fail "there is no image for ${architecture} in ${directory}. In a rerun, the artifacts of the first run may have expired, and then all jobs have to run again"
+    done
+
+    create_registry
+    for architecture in "${architectures[@]}"; do
+        docker cp --quiet - "${registry}:/var/lib/registry" <"${directory}/${architecture}.tar"
+    done
+    start_registry
+    for architecture in "${architectures[@]}"; do
+        source="${address}/candidate:${architecture}"
+        found="$(inspect "${source}" '{{.Image.OS}}/{{.Image.Architecture}} {{index .Image.Config.Labels "org.opencontainers.image.version"}}')"
+        [[ "${found}" == "linux/${architecture} ${version}" ]] ||
+            fail "the image for ${architecture} has the platform and version '${found}', not 'linux/${architecture} ${version}'"
+        digest="$(inspect "${source}" '{{.Manifest.Digest}}')"
+        digests+=("${digest}")
+        revision="$(inspect "${source}" '{{index .Image.Config.Labels "org.opencontainers.image.revision"}}')"
+        [[ -n "${revision}" ]] || fail "the image for ${architecture} has no revision label"
+        revisions+=("${revision}")
+    done
+    [[ "${revisions[0]}" == "${revisions[1]}" ]] ||
+        fail "the images come from different commits, ${revisions[0]} and ${revisions[1]}"
+
+    settle_existing "${repository}" "${version}" "${digests[@]}"
+    for digest in "${digests[@]}"; do
+        docker buildx imagetools create --prefer-index=false --tag "${repository}@${digest}" "${address}/candidate@${digest}" >&2
+    done
+    # A registry can refuse a request for a repository that does not exist yet, so the check that decides has to follow the first push.
+    settle_existing "${repository}" "${version}" "${digests[@]}"
+    [[ "${state}" == "absent" ]] || fail "cannot tell whether ${target} exists: ${state}"
+    docker buildx imagetools create --tag "${target}" "${digests[@]/#/${repository}@}" >&2
+    digest="$(inspect "${target}" '{{.Manifest.Digest}}')" ||
+        fail "${target} is published, but its digest cannot be read. Start the failed job again, or run: docker buildx imagetools inspect ${target}"
+    printf '%s@%s\n' "${target}" "${digest}"
+}
+
+case "${1:-} $#" in
+    "check 2" | "stage 3" | "push 4") "$@" ;;
+    "-h 1" | "--help 1") usage ;;
+    *)
+        usage >&2
+        exit 2
+        ;;
+esac

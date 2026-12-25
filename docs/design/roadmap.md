@@ -102,7 +102,7 @@ Exit criteria:
 
 Depends on: M1 to M4, a test tenant, and the owner's go-ahead to publish.
 
-Scope: the injected outcomes in Section 11.1 of `docs/design/protocol.md`, a test of every error code, parallel load, a full contract run against a real tenant, the start page at the base URL, and the first release.
+Scope: the injected outcomes in Section 11.1 of `docs/design/protocol.md`, a test of every error code, parallel load, a full contract run against a real tenant, the start page at the base URL, and the first release. Pre-releases of the container image, which Section 18.4 of `docs/design/architecture.md` describes, do not wait for this milestone.
 
 Exit criteria:
 
@@ -202,4 +202,4 @@ A run against a real tenant uses real credentials, which never enter the reposit
 
 The residual risk is a recording that still holds an identifier after the review in Section 14 of `docs/design/architecture.md`.
 
-The first release makes the public signing keys widely available. A release therefore states that no system with real data may trust them.
+A published image makes the public signing keys widely available. Each release and each pre-release therefore states that no system with real data may trust them.

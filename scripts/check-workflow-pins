@@ -22,7 +22,12 @@ action, which starts with ./, and a docker:// reference pinned by an
 @sha256: digest. In every workflow, also reports the pull_request_target
 event or an alias under the top-level on: key, a workflow without a
 top-level permissions: key, and a permission of the workflow or of a job
-other than read or none, such as write-all or contents: write. A file
+other than read or none, such as write-all or contents: write. The one
+exception is packages: write on the job publish of the file
+.github/workflows/publish-image.yml at the root of the git repository that
+contains the current directory, because that job pushes the image. A uses:
+of that job itself is reported, because the reusable workflow that it calls
+would receive the permission. A file
 named action.yml or action.yaml outside .github/workflows/ is read as a
 composite action, and any other file as a workflow.
 The files are read line by line, not with a YAML parser. Anything that
@@ -50,6 +55,8 @@ COMMIT_SHA = re.compile(r"^[^@\s]+@[0-9a-f]{40}$")
 DOCKER_DIGEST = re.compile(r"^docker://[^@\s]+@sha256:[0-9a-f]{64}$")
 PULL_REQUEST_TARGET = re.compile(r"(^|[^A-Za-z0-9_-])pull_request_target([^A-Za-z0-9_-]|$)")
 READ_ONLY = ("read", "none")
+PUBLISHING_WORKFLOW = ".github/workflows/publish-image.yml"
+PUBLISHING_JOB = ["jobs", "publish"]
 WORKFLOW_PATTERNS = (".github/workflows/*.yml", ".github/workflows/*.yaml")
 ACTION_PATTERNS = (":(glob)**/action.yml", ":(glob)**/action.yaml")
 FOREIGN_BREAK = re.compile("\r(?!\n)|[\x85\u2028\u2029]")
@@ -191,16 +198,18 @@ def flow_permissions(value):
     return pairs
 
 
-def check_permission(scope, name, level):
+def check_permission(scope, name, level, publishing_job):
     if level in READ_ONLY:
+        return None
+    if publishing_job and (scope, name, level) == ("job-level", "packages", "write"):
         return None
     return f"{scope} permission '{name}: {level}' grants more than read access"
 
 
-def check_permissions_value(scope, value):
+def check_permissions_value(scope, value, publishing_job):
     level = unquote(value)
     if level.startswith("{"):
-        messages = [check_permission(scope, name, entry) for name, entry in flow_permissions(level)]
+        messages = [check_permission(scope, name, entry, publishing_job) for name, entry in flow_permissions(level)]
         return [message for message in messages if message]
     if level != "read-all":
         return [f"{scope} permissions '{level}' grant more than read access"]
@@ -223,7 +232,7 @@ def permissions_scope(path):
     return None
 
 
-def check_text(text, workflow):
+def check_text(text, workflow, publishes):
     findings = []
     parents = []
     has_top_level = False
@@ -243,18 +252,22 @@ def check_text(text, workflow):
         if key is not None:
             parents.append((column, key))
         path = [name for _, name in parents]
+        if publishes and key is not None and path == [*PUBLISHING_JOB, "uses"]:
+            findings.append((number, "the job 'publish' calls a reusable workflow, which can receive its write permission"))
         plain = PROPERTIES.sub("", value)
         scope = permissions_scope(path) if key is not None else None
+        publishing_job = publishes and path[:2] == PUBLISHING_JOB
         if block is not None:
             block[3] += 1
-            message = check_permission(block[2], key if key is not None else value, unquote(value) if key is not None else "")
+            name, level = (key, unquote(value)) if key is not None else (value, "")
+            message = check_permission(block[2], name, level, publishing_job)
             if message:
                 findings.append((number, message))
         elif scope is not None:
             has_top_level = has_top_level or scope == "top-level"
             block = [column, number, scope, 1 if value else 0]
             if value:
-                findings.extend((number, message) for message in check_permissions_value(scope, value))
+                findings.extend((number, message) for message in check_permissions_value(scope, value, publishing_job))
         elif path[:1] == ["jobs"] and len(path) <= 2:
             message = check_job_value(plain)
             if message:
@@ -282,6 +295,14 @@ def is_action(path):
     return path.name in ("action.yml", "action.yaml") and not in_workflows
 
 
+def publishing_workflow():
+    try:
+        root = rust_lexer.git("rev-parse", "--show-toplevel").rstrip("\n")
+    except rust_lexer.SetupError:
+        return None
+    return os.path.join(os.path.realpath(root), PUBLISHING_WORKFLOW)
+
+
 def main(argv):
     if any(a in ("-h", "--help") for a in argv):
         print(USAGE)
@@ -291,12 +312,14 @@ def main(argv):
     except rust_lexer.SetupError as error:
         rust_lexer.emit(f"check-workflow-pins: {error}", sys.stderr)
         return 2
+    publishing = publishing_workflow()
     findings = []
     unreadable = False
     for path in paths:
         shown = rust_lexer.display(path)
         try:
-            found = check_text(rust_lexer.read_source(path), not is_action(path))
+            publishes = os.path.realpath(path) == publishing and not os.path.islink(path)
+            found = check_text(rust_lexer.read_source(path), not is_action(path), publishes)
         except OSError as error:
             rust_lexer.emit(f"check-workflow-pins: cannot read {shown}: {rust_lexer.os_error(error)}", sys.stderr)
             unreadable = True

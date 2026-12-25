@@ -1,0 +1,180 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    printf '%s\n' "usage: self-test-publish-image" "" \
+        "Tests publish-image with throwaway repositories, with tiny images for two" \
+        "platforms, and with a registry on this computer. Publishes nothing." "" \
+        "Needs git, python3, curl, and Docker with Buildx, and network access when the" \
+        "image of the registry is not on this computer yet. Exits 1 when a test fails."
+}
+
+if [[ $# -gt 0 ]]; then
+    usage
+    [[ "$1" == "-h" || "$1" == "--help" ]] && exit 0
+    exit 2
+fi
+
+scripts="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+publish="${scripts}/publish-image"
+# shellcheck source=scripts/registry.bash
+source "${scripts}/registry.bash"
+work="$(mktemp -d)"
+image="fakedoor-publish-self-test-$$"
+
+clean_up() {
+    [[ -z "${registry}" ]] || docker rm --force --volumes "${registry}" >/dev/null 2>&1 || true
+    docker image rm "${image}:amd64" "${image}:arm64" "${staged[@]}" "${staged_mixed}" "${staged_unlabelled}" >/dev/null 2>&1 || true
+    rm -rf -- "${work}"
+}
+staged=()
+staged_mixed=""
+staged_unlabelled=""
+trap clean_up EXIT
+
+fail() {
+    printf 'self-test-publish-image: %s\n' "$1" >&2
+    exit 1
+}
+
+accepts() {
+    local expected="$1" output
+    shift
+    output="$("${publish}" "$@" 2>"${work}/errors")" || fail "refused '$*': $(<"${work}/errors")"
+    [[ "${output}" =~ ^${expected}$ ]] || fail "'$*' printed '${output}'"
+    printf 'self-test-publish-image: passed: %s %s\n' "$1" "$2"
+}
+
+refuses() {
+    local expected="$1"
+    shift
+    if "${publish}" "$@" >"${work}/output" 2>"${work}/errors"; then
+        fail "accepted '$*'"
+    fi
+    [[ "$(<"${work}/errors")" == *"${expected}"* ]] || fail "refused '$*' for another reason: $(<"${work}/errors")"
+    [[ ! -s "${work}/output" ]] || fail "printed '$(<"${work}/output")' for the refused '$*'"
+    printf 'self-test-publish-image: passed: refuses %s: %s\n' "$*" "${expected}"
+}
+
+git_test() {
+    git -c user.name=test -c user.email=test@example.com -c commit.gpgsign=false -c tag.gpgsign=false "$@"
+}
+
+while IFS= read -r name; do
+    unset "${name}"
+done < <(git rev-parse --local-env-vars)
+export GIT_CONFIG_GLOBAL=/dev/null GIT_CONFIG_NOSYSTEM=1
+git init --quiet --initial-branch main "${work}/repository"
+cd "${work}/repository"
+printf '[workspace.package]\nversion = "0.1.0-alpha.1"\n' >Cargo.toml
+git add Cargo.toml
+git_test commit --quiet --message main
+git update-ref refs/remotes/origin/main HEAD
+for tag in v0.1.0-alpha.1 v0.1.0 v0.1.0-alpha.2 v0.1.0-alpha.01 v0.1.0-alpha+build latest; do
+    git_test tag --annotate --message test "${tag}"
+done
+accepts '0\.1\.0-alpha\.1' check v0.1.0-alpha.1
+refuses "names a full release" check v0.1.0
+refuses "does not agree with the version 0.1.0-alpha.1 in Cargo.toml" check v0.1.0-alpha.2
+refuses "is not a v and a semantic version" check v0.1.0-alpha.01
+refuses "is not a v and a semantic version" check v0.1.0-alpha+build
+refuses "is not a v and a semantic version" check latest
+refuses "does not exist" check v0.1.0-alpha.3
+git_test commit --quiet --allow-empty --message branch
+refuses "does not name the commit that is checked out" check v0.1.0-alpha.1
+git_test tag --force v0.1.0-alpha.1 >/dev/null
+refuses "is not on main" check v0.1.0-alpha.1
+
+build() {
+    printf 'FROM scratch\nCOPY Cargo.toml /\n' |
+        BUILDX_NO_DEFAULT_ATTESTATIONS=1 docker build --quiet --platform "linux/$1" --tag "${image}:$1" --file - \
+            --label org.opencontainers.image.version=0.1.0-alpha.1 --label "org.opencontainers.image.revision=$2" . >/dev/null
+}
+create_registry
+start_registry
+tags() {
+    curl --silent "http://${address}/v2/owner/name/tags/list"
+}
+index() {
+    docker buildx imagetools inspect --raw "${address}/owner/name:0.1.0-alpha.1"
+}
+
+for architecture in amd64 arm64; do
+    build "${architecture}" first
+    staged+=("$("${publish}" stage "${image}:${architecture}" "${work}/images")")
+    docker image inspect "${staged[-1]}" >/dev/null || fail "the printed reference names no image: ${staged[-1]}"
+    [[ "${architecture}" == "arm64" ]] ||
+        refuses "there is no image for arm64" push "${address}/owner/name" 0.1.0-alpha.1 "${work}/images"
+done
+refuses "names a full release" push "${address}/owner/name" 0.1.0 "${work}/images"
+refuses "has the platform and version" push "${address}/owner/name" 0.1.0-alpha.2 "${work}/images"
+build arm64 second
+mkdir "${work}/mixed"
+staged_mixed="$("${publish}" stage "${image}:arm64" "${work}/mixed")"
+cp "${work}/images/amd64.tar" "${work}/mixed"
+refuses "come from different commits, first and second" push "${address}/owner/name" 0.1.0-alpha.1 "${work}/mixed"
+build arm64 ""
+staged_unlabelled="$("${publish}" stage "${image}:arm64" "${work}/mixed")"
+refuses "has no revision label" push "${address}/owner/name" 0.1.0-alpha.1 "${work}/mixed"
+[[ "$(tags)" == *NAME_UNKNOWN* ]] || fail "a refused image reached the registry: $(tags)"
+
+accepts "${address}/owner/name:0\.1\.0-alpha\.1@sha256:[0-9a-f]{64}" push "${address}/owner/name" 0.1.0-alpha.1 "${work}/images"
+[[ "$(tags)" == '{"name":"owner/name","tags":["0.1.0-alpha.1"]}'* ]] || fail "the registry has other tags: $(tags)"
+published="$(index)"
+python3 -I - "${published}" "${staged[@]}" <<'PYTHON' || fail "the published index is not the two tested images: ${published}"
+import json
+import sys
+
+index = json.loads(sys.argv[1])
+found = [(m["platform"]["os"], m["platform"]["architecture"], m["digest"]) for m in index["manifests"]]
+expected = [("linux", a, r.split("@")[1]) for a, r in zip(("amd64", "arm64"), sys.argv[2:], strict=True)]
+sys.exit(sorted(found) != expected)
+PYTHON
+printf 'self-test-publish-image: passed: the published digests are the tested ones\n'
+
+# This docker fails the lookup of the reference FAIL_REFERENCE whose number is FAIL_LOOKUP, and runs everything else.
+mkdir "${work}/bin"
+cat >"${work}/bin/docker" <<'WRAPPER'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ "$*" == "buildx imagetools inspect "*" ${FAIL_REFERENCE}" ]]; then
+    printf . >>"${LOOKUPS}"
+    if [[ "$(wc -c <"${LOOKUPS}")" -eq "${FAIL_LOOKUP}" ]]; then
+        printf 'ERROR: 503 Service Unavailable\n' >&2
+        exit 1
+    fi
+fi
+exec "${REAL_DOCKER}" "$@"
+WRAPPER
+chmod +x "${work}/bin/docker"
+with_failed_lookup() {
+    : >"${work}/lookups"
+    REAL_DOCKER="$(command -v docker)" PATH="${work}/bin:${PATH}" LOOKUPS="${work}/lookups" FAIL_LOOKUP="$1" FAIL_REFERENCE="$2" "${@:3}"
+    [[ "$(wc -c <"${work}/lookups")" -ge "$1" ]] || fail "'${*:4}' made no lookup number $1 of $2"
+}
+
+reference="${address}/owner/name:0.1.0-alpha.1@sha256:$(printf '%s' "${published}" | sha256sum | cut -d ' ' -f 1)"
+accepts "${reference}" push "${address}/owner/name" 0.1.0-alpha.1 "${work}/images"
+[[ "$(<"${work}/errors")" == *"nothing is published" ]] || fail "a second push of the same images did more: $(<"${work}/errors")"
+with_failed_lookup 1 "${address}/owner/name@${reference#*@}" \
+    refuses "cannot be compared" push "${address}/owner/name" 0.1.0-alpha.1 "${work}/images"
+
+for architecture in amd64 arm64; do
+    build "${architecture}" second
+    staged+=("$("${publish}" stage "${image}:${architecture}" "${work}/others")")
+done
+refuses "exists already with other images" push "${address}/owner/name" 0.1.0-alpha.1 "${work}/others"
+for other in "${staged[@]:2}"; do
+    if docker buildx imagetools inspect "${address}/owner/name@${other#*@}" >/dev/null 2>&1; then
+        fail "a refused image reached the registry: ${other}"
+    fi
+done
+with_failed_lookup 1 "${address}/owner/name:0.1.0-alpha.1" \
+    refuses "exists already with other images" push "${address}/owner/name" 0.1.0-alpha.1 "${work}/others"
+[[ "$(index)" == "${published}" ]] || fail "a later push changed the tag"
+
+with_failed_lookup 2 "${address}/owner/lost:0.1.0-alpha.1" \
+    refuses "cannot tell whether" push "${address}/owner/lost" 0.1.0-alpha.1 "${work}/images"
+with_failed_lookup 3 "${address}/owner/lost:0.1.0-alpha.1" \
+    refuses "is published, but its digest cannot be read" push "${address}/owner/lost" 0.1.0-alpha.1 "${work}/images"
+accepts "${address}/owner/lost:0\.1\.0-alpha\.1@${reference#*@}" push "${address}/owner/lost" 0.1.0-alpha.1 "${work}/images"

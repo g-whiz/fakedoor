@@ -1,0 +1,12 @@
+.github/workflows/ci.yml:8: job-level permission 'packages: write' grants more than read access
+.github/workflows/publish-image.yaml:8: job-level permission 'packages: write' grants more than read access
+.github/workflows/publish-image.yml:4: top-level permission 'packages: write' grants more than read access
+.github/workflows/publish-image.yml:9: job-level permission 'contents: write' grants more than read access
+.github/workflows/publish-image.yml:11: job-level permission 'id-token: write' grants more than read access
+.github/workflows/publish-image.yml:12: job-level permission 'attestations: write' grants more than read access
+.github/workflows/publish-image.yml:14: job-level permission 'packages: write' grants more than read access
+.github/workflows/publish-image.yml:14: job-level permission 'actions: write' grants more than read access
+.github/workflows/publish-image.yml:19: job-level permission 'packages: write' grants more than read access
+.github/workflows/publish-image.yml:21: job-level permissions 'write-all' grant more than read access
+.github/workflows/publish-image.yml:25: job-level permission 'packages: admin' grants more than read access
+nested/.github/workflows/publish-image.yml:8: job-level permission 'packages: write' grants more than read access
