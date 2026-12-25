@@ -32,7 +32,7 @@ texts are all read, and reports:
   with any other prefix, such as UTF-8, SHA-256, or RUSTSEC-2026-0441, is
   not reported.
 With no files, checks every .rs, .toml, .yml, .yaml, and .json file, the
-justfile, and every file under scripts/ of the repository, tracked or not
+Dockerfile, the justfile, and every file under scripts/ of the repository, tracked or not
 ignored, except the cases of this checker under
 scripts/fixtures/check-doc-references/, and prints paths relative to its
 root. Prints one path:line: message line per finding. Exits 1 if there
@@ -42,7 +42,7 @@ identifier, or the setup is broken, after checking every readable file."""
 
 NAME = "check-doc-references"
 DOCUMENTS = ":(top)docs/*.md"
-PATTERNS = ("*.rs", "*.toml", "*.yml", "*.yaml", "*.json", "justfile", "scripts/*")
+PATTERNS = ("*.rs", "*.toml", "*.yml", "*.yaml", "*.json", "Dockerfile", "justfile", "scripts/*")
 OWN_FIXTURES = "scripts/fixtures/check-doc-references/"
 TABLE_DEFINITION = re.compile(r"^\s*\|\s*([A-Z][A-Z0-9]*)-[0-9]+\s*\|")
 LABEL_DEFINITION = re.compile(r"^(\*\*)?([A-Z][A-Z0-9]*)-[0-9]+\.(?(1)\*\*)\s+\S")

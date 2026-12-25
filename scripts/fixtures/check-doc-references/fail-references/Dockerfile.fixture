@@ -1,0 +1,2 @@
+# The base image follows docs/guide.md.
+FROM scratch

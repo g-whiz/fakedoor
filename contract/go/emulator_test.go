@@ -3,6 +3,7 @@ package contract
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"context"
 	"crypto"
 	"crypto/rand"
@@ -43,7 +44,8 @@ const (
 	startTime = 20 * time.Second
 )
 
-// emulator is the process under test. TestMain sets it.
+// emulator is the process under test. TestMain starts it, unless
+// FAKEDOOR_BASE_URL names one that already runs.
 var emulator struct {
 	mode    string
 	base    string
@@ -63,6 +65,17 @@ func runTests(m *testing.M) (code int, err error) {
 	emulator.mode = os.Getenv("CONTRACT_MODE")
 	if err := refuseTheRealService(emulator.mode); err != nil {
 		return 1, err
+	}
+	if base := os.Getenv("FAKEDOOR_BASE_URL"); base != "" {
+		emulator.base = base
+		caFile := os.Getenv("FAKEDOOR_CA_FILE")
+		if caFile == "" {
+			return 1, fmt.Errorf("FAKEDOOR_BASE_URL needs FAKEDOOR_CA_FILE")
+		}
+		if err := os.Setenv("SSL_CERT_FILE", caFile); err != nil {
+			return 1, err
+		}
+		return m.Run(), nil
 	}
 	directory, err := os.MkdirTemp("", "contract")
 	if err != nil {
@@ -123,7 +136,7 @@ func refuseTheRealService(mode string) error {
 	switch mode {
 	case "a":
 	case "b":
-		expected = []string{"127.0.0.1"}
+		expected = []string{cmp.Or(os.Getenv("FAKEDOOR_ADDRESS"), "127.0.0.1")}
 	default:
 		return fmt.Errorf("CONTRACT_MODE is %q and has to be a or b", mode)
 	}

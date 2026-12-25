@@ -1,7 +1,9 @@
-use std::fs;
+use std::fs::{self, Permissions};
 use std::io::{self, Read, Write};
 use std::net::TcpStream;
 use std::num::NonZeroUsize;
+use std::os::unix::fs::{MetadataExt, PermissionsExt, symlink};
+use std::path::Path;
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
@@ -191,6 +193,41 @@ async fn second_start_on_an_address_fails_and_keeps_the_ca_file_of_the_first() {
     fs::remove_file(ca_file).expect("the file can be removed");
 }
 
+#[tokio::test]
+async fn restart_replaces_the_ca_file_in_one_step_and_keeps_its_mode_and_a_link() {
+    let directory = temporary_path("restart");
+    fs::create_dir(&directory).expect("the directory can be created");
+    let ca_file = directory.join("ca.pem");
+    let link = directory.join("link.pem");
+    symlink(&ca_file, &link).expect("the link can be created");
+    let start = |path: &Path| {
+        let config = Config::default()
+            .with_address(([127, 0, 0, 1], 0).into())
+            .with_certificates(Certificates::Generated {
+                ca_file: Some(path.to_path_buf()),
+            });
+        drop(Server::bind(&config).expect("the server starts"));
+        fs::read_to_string(&ca_file).expect("the CA file is written")
+    };
+    let first = start(&ca_file);
+    fs::set_permissions(&ca_file, Permissions::from_mode(0o640)).expect("the mode can be set");
+    let mut reader = fs::File::open(&ca_file).expect("the CA file is there");
+    let second = start(&ca_file);
+    let mut read = String::new();
+    reader
+        .read_to_string(&mut read)
+        .expect("the file can be read");
+    assert_eq!(read, first);
+    assert_ne!(second, first);
+    let mode = fs::metadata(&ca_file).expect("the CA file is there").mode();
+    assert_eq!(mode & 0o777, 0o640);
+    assert_ne!(start(&link), second);
+    assert!(link.is_symlink());
+    let files = fs::read_dir(&directory).expect("the directory can be read");
+    assert_eq!(files.count(), 2);
+    fs::remove_dir_all(directory).expect("the directory can be removed");
+}
+
 #[test]
 fn file_or_seed_that_cannot_be_used_stops_the_start() {
     let config = Config::default().with_address(([127, 0, 0, 1], 0).into());
@@ -208,6 +245,39 @@ fn file_or_seed_that_cannot_be_used_stops_the_start() {
         .with_seed(br#"{"tenants":[]}"#.to_vec());
     let error = Server::bind(&large).expect_err("the seed is too large");
     assert_eq!(error.to_string(), "the seed file exceeds 10 bytes");
+}
+
+#[tokio::test]
+async fn new_ca_file_avoids_a_planted_link_and_a_failure_keeps_the_old_file() {
+    let directory = temporary_path("planted");
+    fs::create_dir(&directory).expect("the directory can be created");
+    let start = |path: &Path| {
+        let config = Config::default()
+            .with_address(([127, 0, 0, 1], 0).into())
+            .with_certificates(Certificates::Generated {
+                ca_file: Some(path.to_path_buf()),
+            });
+        Server::bind(&config).map(drop)
+    };
+    let ca_file = directory.join("ca.pem");
+    let victim = directory.join("victim");
+    let planted = directory.join(format!("ca.pem.{}-0.tmp", std::process::id()));
+    fs::write(&victim, "precious").expect("the file can be written");
+    symlink(&victim, &planted).expect("the link can be created");
+    start(&ca_file).expect("the server starts");
+    assert_eq!(
+        fs::read_to_string(&victim).ok().as_deref(),
+        Some("precious")
+    );
+    assert!(ca_file.is_file() && !ca_file.is_symlink());
+
+    let without_room_for_a_suffix = directory.join("a".repeat(255));
+    fs::write(&without_room_for_a_suffix, "old").expect("the file can be written");
+    let error = start(&without_room_for_a_suffix).expect_err("no new file can be created");
+    assert!(matches!(error, StartError::CaFile { .. }), "{error}");
+    let kept = fs::read_to_string(&without_room_for_a_suffix);
+    assert_eq!(kept.ok().as_deref(), Some("old"));
+    fs::remove_dir_all(directory).expect("the directory can be removed");
 }
 
 #[test]

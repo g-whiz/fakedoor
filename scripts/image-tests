@@ -1,0 +1,128 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    printf '%s\n' "usage: image-tests" "" \
+        "Tests the container image that FAKEDOOR_IMAGE names, fakedoor by default: its" \
+        "files, its user, its health check, both compose examples, the CA file, a" \
+        "supplied certificate, and the shutdown." "" \
+        "The clients run on networks without outside access. To show that the test for" \
+        "that can fail, one container without such a network requests example.com." "" \
+        "Needs network access, Docker with Compose, and OpenSSL. Exits 1 when a test" \
+        "fails."
+}
+
+if [[ $# -gt 0 ]]; then
+    usage
+    [[ "$1" == "-h" || "$1" == "--help" ]] && exit 0
+    exit 2
+fi
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+project="fakedoor-image-$$"
+# shellcheck source=scripts/compose.bash
+source "${root}/scripts/compose.bash"
+work="$(mktemp -d)"
+files="${project}-files"
+other_port="${project}-other-port"
+outside="${project}-outside"
+supplied="${project}-supplied"
+
+clean_up() {
+    local status="${1:-$?}"
+    trap '' INT TERM
+    trap - EXIT
+    remove_emulators "${files}" "${other_port}" "${outside}" "${supplied}"
+    rm -rf -- "${work}"
+    exit "${status}"
+}
+trap clean_up EXIT
+# These call clean_up and not exit, because exit does not run the EXIT trap again
+# when the signal arrives just as that trap starts.
+trap 'clean_up 130' INT
+trap 'clean_up 143' TERM
+
+fail() {
+    printf 'image-tests: %s\n' "$1" >&2
+    exit 1
+}
+
+expect() {
+    [[ "$2" == "$3" ]] || fail "$1: expected '$3', found '$2'"
+}
+
+passed() {
+    printf 'image-tests: passed: %s\n' "$1"
+}
+
+# The client trusts only the CA of the emulator, so without --insecure the
+# certificate of a public host would fail and look like a missing network.
+request_outside=(--insecure --silent --output /dev/null --max-time 10 https://example.com)
+
+docker create --name "${files}" "${FAKEDOOR_IMAGE}" >/dev/null
+# Docker adds these paths to every container.
+found="$(docker export "${files}" | tar -t | grep -vE '^(\.dockerenv|(dev|etc|proc|sys)/.*)$' | sort)"
+expect "the files of the image" "${found}" "$(printf '%s\n' ca/ fakedoor licenses/ licenses/LICENSE \
+    licenses/THIRD-PARTY-NOTICES.txt licenses/musl-COPYRIGHT.txt licenses/rust-library-COPYRIGHT.html | sort)"
+docker cp --quiet "${files}:/licenses" "${work}/licenses"
+for text in LICENSE container/THIRD-PARTY-NOTICES.txt container/musl-COPYRIGHT.txt; do
+    cmp -- "${root}/${text}" "${work}/licenses/${text##*/}" || fail "the image has another ${text}"
+done
+grep -q "Copyright notices for The Rust Standard Library" "${work}/licenses/rust-library-COPYRIGHT.html" ||
+    fail "the notices of the Rust library are missing"
+expect "the user of the image" "$(docker image inspect --format '{{.Config.User}}' "${FAKEDOOR_IMAGE}")" 65532:65532
+passed "only the binary and the licences, and a user other than root"
+
+docker run --detach --name "${other_port}" --health-start-period 0s --health-interval 1s --health-retries 1 \
+    "${FAKEDOOR_IMAGE}" --bind 127.0.0.1:9443 >/dev/null
+health=starting
+for ((attempt = 0; attempt < 60; attempt++)); do
+    [[ "${health}" == "starting" ]] || break
+    sleep 1
+    health="$(docker inspect --format '{{.State.Health.Status}}' "${other_port}")"
+done
+expect "the health of an emulator that does not listen at FAKEDOOR_BIND" "${health}" unhealthy
+[[ "$(docker logs "${other_port}" 2>&1)" == *"warning: --bind"* ]] || fail "no warning names the two addresses"
+passed "a health check that can fail"
+
+image_of_client="$(compose a config --images | grep '^curlimages/curl:')"
+docker run --rm --name "${outside}" "${image_of_client}" --retry 5 --retry-all-errors --retry-delay 2 "${request_outside[@]}" ||
+    fail "a client with outside access cannot reach example.com, so the test of the isolation proves nothing"
+for mode in a b; do
+    start_emulator "${mode}"
+    expect "the restrictions of mode ${mode}" "$(docker inspect --format \
+        '{{.HostConfig.ReadonlyRootfs}} {{.HostConfig.CapDrop}} {{.HostConfig.SecurityOpt}}' "${emulator}")" \
+        "true [ALL] [no-new-privileges:true]"
+    status=0
+    compose "${mode}" run --rm --no-deps client "${request_outside[@]}" || status=$?
+    # The statuses of curl for a name that does not resolve, a failed connection, and a timeout.
+    [[ "${status}" =~ ^(6|7|28)$ ]] || fail "a client of mode ${mode} is not cut off from example.com: curl exited with ${status}"
+    expect "the health that the client of mode ${mode} sees" "$(compose "${mode}" run --rm client)" '{"status":"ok"}'
+    compose "${mode}" cp entra:/ca/ca.pem "${work}/ca.pem"
+    openssl x509 -in "${work}/ca.pem" -noout -subject | grep -q "Real Fake Doors Test CA" || fail "the copied file is not the CA"
+    stop_emulator "${mode}"
+    passed "the compose example of mode ${mode}, the CA file, and the shutdown"
+done
+
+make_certificates() {
+    openssl req -x509 -newkey rsa:2048 -nodes -days 2 -subj "/CN=image test CA" \
+        -keyout "${work}/ca.key" -out "${work}/ca.pem" &&
+        openssl req -newkey rsa:2048 -nodes -subj "/CN=entra.test" -keyout "${work}/server.key" -out "${work}/server.csr" &&
+        openssl x509 -req -in "${work}/server.csr" -CA "${work}/ca.pem" -CAkey "${work}/ca.key" -days 2 \
+            -extfile <(printf 'subjectAltName=DNS:entra.test\n') -out "${work}/server.pem"
+}
+make_certificates 2>"${work}/openssl.log" || fail "cannot create the supplied certificate: $(<"${work}/openssl.log")"
+mkdir "${work}/tls"
+cp "${work}/ca.pem" "${work}/server.pem" "${work}/server.key" "${work}/tls"
+# The user of the image has to read the key, and the parent directory keeps other users of this computer out.
+chmod 0755 "${work}/tls"
+chmod 0644 "${work}/tls/"*
+docker run --detach --name "${supplied}" --network "${project}-a_private" --network-alias entra.test \
+    --read-only --cap-drop ALL --security-opt no-new-privileges --volume "${work}/tls:/tls:ro" "${FAKEDOOR_IMAGE}" \
+    --base-url https://entra.test:8443 --tls-cert-file /tls/server.pem --tls-key-file /tls/server.key >/dev/null
+health="$(compose a run --rm --no-deps --volume "${work}/tls:/tls:ro" --env CURL_CA_BUNDLE=/tls/ca.pem client \
+    --fail --silent --show-error --retry 10 --retry-delay 1 --retry-connrefused https://entra.test:8443/_fakedoor/v1/health)" ||
+    fail "no answer with a supplied certificate: $(docker logs "${supplied}" 2>&1)"
+expect "the health with a supplied certificate" "${health}" '{"status":"ok"}'
+docker exec "${supplied}" /fakedoor --check-health || fail "the health check does not accept a supplied certificate"
+passed "a supplied certificate"

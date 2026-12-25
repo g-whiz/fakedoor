@@ -6,7 +6,8 @@
 //!
 //! The program reads the command line and the seed file, starts the server of
 //! the crate `fakedoor-server`, prints its base URL on standard output, and
-//! serves until the process receives `SIGTERM` or `SIGINT`.
+//! serves until the process receives `SIGTERM` or `SIGINT`. With
+//! `--check-health`, it instead asks a running emulator whether it is ready.
 //!
 //! # Features
 //!
@@ -17,10 +18,11 @@ mod options;
 
 use std::ffi::OsString;
 use std::io::{self, Write};
+use std::pin::pin;
 use std::process::ExitCode;
 
 use clap::Parser;
-use fakedoor_server::Server;
+use fakedoor_server::{Server, check_health};
 use tokio::signal::unix::{SignalKind, signal};
 
 use crate::error::ProgramError;
@@ -33,10 +35,12 @@ type ProcessLog = Box<dyn Write + Send>;
 #[non_exhaustive]
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Status {
-    /// The program printed the help or the version, or it served until a
-    /// signal stopped it.
+    /// The program printed the help or the version, a signal stopped it during
+    /// the start or while it served, or the emulator that it asked for its
+    /// health is ready.
     Success,
-    /// The server could not start, or a write to standard output failed.
+    /// The server could not start, a write to standard output failed, or the
+    /// emulator that the program asked for its health is not ready.
     Failure,
     /// The command line is wrong, such as an unknown option.
     Usage,
@@ -57,9 +61,12 @@ impl From<Status> for ExitCode {
 /// [`Status`].
 ///
 /// `args` holds the program name first, as [`std::env::args_os`] gives it.
-/// Unless they ask for the help or the version, the function starts the server,
-/// writes its base URL to `stdout` as one line, and returns after the process
-/// received `SIGTERM` or `SIGINT`.
+/// The environment variable `FAKEDOOR_BIND` replaces the default of `--bind`.
+/// With `--check-health`, the function asks a running emulator whether it is
+/// ready. Unless `args` ask for that, the help, or the version, it starts the
+/// server, writes its base URL to `stdout` as one line, and returns after the process
+/// received `SIGTERM` or `SIGINT`. A signal also ends a start that waits for its
+/// seed file, and a thread that still reads that file is then left behind.
 ///
 /// Requests that name no existing tenant appear in `process_log`, one line of
 /// JSON each. A thread of the server owns that writer, so a reader that stops
@@ -108,7 +115,21 @@ fn run_args(
     process_log: ProcessLog,
 ) -> Status {
     let error = match Options::try_parse_from(args) {
-        Ok(options) => return serve(options, stdout, stderr, process_log),
+        Ok(options) if options.check_health => {
+            return match check_health(options.bind) {
+                Ok(()) => Status::Success,
+                Err(error) => {
+                    write_stderr(stderr, &format!("error: {error}\n"));
+                    Status::Failure
+                }
+            };
+        }
+        Ok(options) => {
+            if let Some(warning) = options.bind_warning() {
+                write_stderr(stderr, &format!("warning: {warning}\n"));
+            }
+            return serve(options, stdout, stderr, process_log);
+        }
         Err(error) => error,
     };
     let text = error.render().to_string();
@@ -119,43 +140,67 @@ fn run_args(
     print(stdout, stderr, &text)
 }
 
+/// Serves until a signal arrives, and reports an error on `stderr`. A blocked
+/// read of the seed file cannot be cancelled, so the runtime does not wait for
+/// its thread at the end.
 fn serve(
     options: Options,
     stdout: &mut dyn Write,
     stderr: &mut dyn Write,
     process_log: ProcessLog,
 ) -> Status {
-    let outcome = options
-        .into_config()
-        .and_then(|config| Server::bind(&config).map_err(ProgramError::Server))
-        .and_then(|server| {
-            let runtime = tokio::runtime::Runtime::new().map_err(ProgramError::Runtime)?;
-            runtime.block_on(async {
-                let mut terminate =
-                    signal(SignalKind::terminate()).map_err(ProgramError::Runtime)?;
-                let mut interrupt =
-                    signal(SignalKind::interrupt()).map_err(ProgramError::Runtime)?;
-                let status = print(stdout, stderr, &format!("{}\n", server.base_url()));
-                if status != Status::Success {
-                    return Ok(status);
-                }
-                let shutdown = async {
-                    tokio::select! {
-                        _ = terminate.recv() => {}
-                        _ = interrupt.recv() => {}
-                    }
-                };
-                server
-                    .run(shutdown, process_log)
-                    .await
-                    .map_err(ProgramError::Server)?;
-                Ok(Status::Success)
-            })
+    let outcome = tokio::runtime::Runtime::new()
+        .map_err(ProgramError::Runtime)
+        .and_then(|runtime| {
+            let outcome = runtime.block_on(start_and_run(options, stdout, stderr, process_log));
+            runtime.shutdown_background();
+            outcome
         });
     outcome.unwrap_or_else(|error| {
         write_stderr(stderr, &format!("error: {error}\n"));
         Status::Failure
     })
+}
+
+/// Listens for signals before it reads or binds anything, because the kernel
+/// discards a signal that the first process of a container does not handle, and
+/// a stop during the start would then wait until the container runtime kills the
+/// process.
+///
+/// The start runs on a thread of its own, because a seed file such as a pipe
+/// can keep it waiting.
+async fn start_and_run(
+    options: Options,
+    stdout: &mut dyn Write,
+    stderr: &mut dyn Write,
+    process_log: ProcessLog,
+) -> Result<Status, ProgramError> {
+    let mut terminate = signal(SignalKind::terminate()).map_err(ProgramError::Runtime)?;
+    let mut interrupt = signal(SignalKind::interrupt()).map_err(ProgramError::Runtime)?;
+    let mut stopped = pin!(async {
+        tokio::select! {
+            _ = terminate.recv() => {}
+            _ = interrupt.recv() => {}
+        }
+    });
+    let start = tokio::task::spawn_blocking(|| {
+        options
+            .into_config()
+            .and_then(|config| Server::bind(&config).map_err(ProgramError::Server))
+    });
+    let server = tokio::select! {
+        started = start => started.map_err(|error| ProgramError::Runtime(error.into()))??,
+        () = &mut stopped => return Ok(Status::Success),
+    };
+    let status = print(stdout, stderr, &format!("{}\n", server.base_url()));
+    if status != Status::Success {
+        return Ok(status);
+    }
+    server
+        .run(stopped, process_log)
+        .await
+        .map_err(ProgramError::Server)?;
+    Ok(Status::Success)
 }
 
 /// Writes `text` to `stdout`, and reports a failure unless the reader closed

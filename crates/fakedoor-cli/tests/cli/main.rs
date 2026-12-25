@@ -1,6 +1,7 @@
 //! Integration tests of `fakedoor-cli`, which call `run` with in-memory streams, except the tests that start the binary.
 
 use std::io::{self, BufRead, BufReader, Write};
+use std::net::TcpListener;
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicU32, Ordering};
@@ -138,6 +139,101 @@ fn binary_prints_its_base_url_and_exits_with_success_on_either_signal() {
             std::fs::remove_file(file).expect("the file can be removed");
         }
     }
+}
+
+#[test]
+fn signal_ends_a_start_that_still_waits_for_its_seed_file() {
+    let seed_file = temporary_path("seed.pipe");
+    let created = Command::new("mkfifo")
+        .arg(&seed_file)
+        .status()
+        .expect("mkfifo runs");
+    assert!(created.success());
+    let mut fakedoor = Command::new(env!("CARGO_BIN_EXE_fakedoor"))
+        .args(["--bind", "127.0.0.1:0", "--seed-file"])
+        .arg(&seed_file)
+        .stdout(Stdio::null())
+        .spawn()
+        .expect("the binary starts");
+    let seed = std::fs::OpenOptions::new()
+        .write(true)
+        .open(&seed_file)
+        .expect("the binary opens the seed file");
+    let killed = Command::new("kill")
+        .args(["-TERM", &fakedoor.id().to_string()])
+        .status()
+        .expect("kill runs");
+    assert!(killed.success());
+    let status = fakedoor.wait().expect("the binary exits");
+    drop(seed);
+    assert_eq!(status.code(), Some(0), "{status}");
+    std::fs::remove_file(&seed_file).expect("the file can be removed");
+}
+
+#[test]
+fn health_check_asks_the_address_in_the_environment_and_fails_once_the_emulator_is_gone() {
+    let fakedoor = env!("CARGO_BIN_EXE_fakedoor");
+    let mut server = Command::new(fakedoor)
+        .args(["--bind", "0.0.0.0:0"])
+        .env("FAKEDOOR_BIND", "0.0.0.0:8443")
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .expect("the binary starts");
+    let mut line = String::new();
+    BufReader::new(server.stdout.take().expect("standard output is piped"))
+        .read_line(&mut line)
+        .expect("the binary prints a line");
+    let port = line
+        .trim_end()
+        .rsplit(':')
+        .next()
+        .expect("the URL has a port");
+    let check = || {
+        Command::new(fakedoor)
+            .arg("--check-health")
+            .env("FAKEDOOR_BIND", format!("0.0.0.0:{port}"))
+            .output()
+            .expect("the binary starts")
+    };
+    let ready = check();
+    server.kill().expect("the emulator is stopped");
+    let output = server.wait_with_output().expect("the emulator exits");
+    let warning = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        warning.starts_with("warning: --bind 0.0.0.0:0 overrides FAKEDOOR_BIND=0.0.0.0:8443"),
+        "{warning}"
+    );
+    let gone = check();
+    assert_eq!(ready.status.code(), Some(0), "{ready:?}");
+    assert_eq!(gone.status.code(), Some(1), "{gone:?}");
+    let stderr = String::from_utf8_lossy(&gone.stderr);
+    assert!(stderr.contains(&format!("127.0.0.1:{port}")), "{stderr}");
+}
+
+#[test]
+fn address_from_the_environment_alone_gives_no_warning() {
+    let output = Command::new(env!("CARGO_BIN_EXE_fakedoor"))
+        .args(["--seed-file", "/dev/null/missing"])
+        .env("FAKEDOOR_BIND", "127.0.0.1:0")
+        .output()
+        .expect("the binary starts");
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(stderr.starts_with("error:"), "{stderr}");
+}
+
+#[test]
+fn health_check_does_not_take_an_open_port_for_a_ready_emulator() {
+    let listener = TcpListener::bind("127.0.0.1:0").expect("a port is free");
+    let address = listener.local_addr().expect("the listener has an address");
+    let closing = std::thread::spawn(move || listener.accept().map(drop));
+    let (status, _, stderr) = run_args(&["--check-health", "--bind", &address.to_string()]);
+    assert_eq!(status, Status::Failure);
+    assert!(stderr.contains("no answer from"), "{stderr}");
+    closing
+        .join()
+        .expect("the thread ends")
+        .expect("the health check connected");
 }
 
 #[test]

@@ -1,6 +1,7 @@
 .claude/settings.json:1: cites the project document guide.md
 .github/workflows/ci.yml:1: cites a section of a project document: 'SECTION 8'
 Cargo.toml:1: cites the rule identifier ZZQ-1 of a project document
+Dockerfile:1: cites the project document docs/guide.md
 config.yaml:1: cites the rule identifier ZZQ-2 of a project document
 justfile:1: cites the rule identifier ZZQ-2 of a project document
 scripts/tool:3: cites the project document docs/guide.md

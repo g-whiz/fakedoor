@@ -193,21 +193,26 @@ One emulator has one base URL, by default `https://localhost:8443`. The bind add
 
 A browser on the host and a service in a container must therefore reach the emulator under the same name, or the issuer will not match for one of them. `localhost` cannot be that name, because inside a container it means the container itself.
 
-This compose file shares the name `entra.test`. The image is proposed and does not exist yet:
+This compose file shares the name `entra.test`, and the invented application `orders` finds the CA certificate in a shared volume:
 
 ```yaml
 services:
   entra:
     image: fakedoor
-    command: ["--base-url", "https://entra.test:8443"]
+    command: ["--base-url", "https://entra.test:8443", "--ca-file", "/ca/ca.pem"]
     ports: ["127.0.0.1:8443:8443"]
+    volumes: ["ca:/ca"]
     networks: {default: {aliases: ["entra.test"]}}
   orders:
     image: orders
-    environment: {AUTHORITY: "https://entra.test:8443/{tid}"}
+    environment: {AUTHORITY: "https://entra.test:8443/{tid}", SSL_CERT_FILE: /ca/ca.pem}
+    volumes: ["ca:/ca:ro"]
+    depends_on: {entra: {condition: service_healthy}}
+volumes:
+  ca: {}
 ```
 
-The hosts file of the computer that runs the browser maps `entra.test` to `127.0.0.1`. A browser that runs in a container of the same network needs no such entry.
+The hosts file of the computer that runs the browser maps `entra.test` to `127.0.0.1`. A browser that runs in a container of the same network needs no such entry. `container/mode-a.compose.yaml` and `container/mode-b.compose.yaml` are complete examples for the two modes of Section 7.3, on networks without outside access.
 
 Section 10.3 of `docs/design/protocol.md` gives the issuer of each token version. The tenant property `v1Issuer` replaces the v1.0 issuer.
 
@@ -221,7 +226,7 @@ Section 10.3 of `docs/design/protocol.md` gives the issuer of each token version
 | Client library | Authority, and instance discovery disabled | No change |
 | Main risk | A client that still performs instance discovery contacts Microsoft | A missing alias sends the test to the real service |
 
-In mode B on a container network, the emulator itself listens on port 443, under the condition in Section 18, and has the network alias `login.microsoftonline.com`. Such a network does not apply port mappings.
+In mode B on a container network, the emulator itself listens on port 443, under the condition in Section 18.2, and has the network alias `login.microsoftonline.com`. Such a network does not apply port mappings.
 
 An application that calls `graph.microsoft.com` directly still reaches the real Microsoft Graph in mode B, because only the login host is aliased.
 
@@ -444,9 +449,11 @@ Up to 10,000 codes with their parameters can therefore stay in memory, and nearl
 
 Contract tests drive the emulator with real client libraries: MSAL Python in `contract/python/` and MSAL Go in `contract/go/`. CI runs them against the emulator on every change, which shows that the libraries accept its responses. `uv.lock` pins every Python package by hash, and `go.sum` every Go module.
 
-Each run covers mode A and mode B. The tests, the libraries, and the emulator share one container that has no network, so no request can reach the real service.
+`just contract` runs them against the built binary, and `just contract-image` against the container image.
 
-For mode B, the hosts file of the container maps the login host to the loopback address. The suite resolves the login host before it starts the emulator, and it fails unless mode B finds only that address and mode A finds none.
+Each run covers mode A and mode B, and no request in it can reach the real service. For the binary, the tests, the libraries, and the emulator share one container that has no network, and in mode B the hosts file of that container maps the login host to the loopback address. For the image, the emulator runs from the compose examples of Section 7.2, and the tests run in a second container on their network, which has no outside access and in mode B gives the emulator the alias of the login host.
+
+The suite resolves the login host before its first request, and it fails unless mode B finds only the address of the emulator and mode A finds none.
 
 Both libraries tolerate wrong content in the instance discovery document, so the suite proves only that the emulator serves it. The metadata tests of the crate `fakedoor-server` check its content.
 
@@ -502,15 +509,81 @@ It then prints the base URL on standard output and accepts connections. Port 0 s
 
 An open port does not mean that the emulator is ready, because connections wait until the start is complete. A script waits for that line, or for HTTP 200 from `/_fakedoor/v1/health`. On `SIGTERM` or `SIGINT`, the server stops accepting connections, finishes open requests within a short limit, and exits with status 0.
 
-The container image holds the static binary, runs as a user other than root, and binds `0.0.0.0:8443` by default. The user sets the base URL to the name that clients use and mounts a directory for the CA file. The binary checks its own health, because the image has no shell.
-
-Some container runtimes do not let a user other than root bind a port below 1024. On such a runtime, port 443 for mode B needs the runtime's setting for unprivileged ports or the capability to bind such ports. This has not been verified on any runtime.
+The program listens for these signals before it reads the seed file or binds the address, because the kernel discards a signal that the first process of a container does not handle. A signal also ends a start that still waits, such as for a seed file that is a pipe, with status 0.
 
 No crate has a Cargo feature. Linux on x86-64 and ARM64 is proposed for the binary and the image.
+
+### 18.1. Container Image
+
+The image holds the static binary `/fakedoor`, the licence texts in `/licenses`, and the empty directory `/ca`. It has no shell, runs as user and group 65532, and works with a read-only root file system and without any capability. `just image` builds it.
+
+The user sets `--base-url` to the name that clients use. The image sets the environment variable `FAKEDOOR_BIND` to `0.0.0.0:8443`, which replaces the default of `--bind`.
+
+The health check of the image is `/fakedoor --check-health`. It asks for `/_fakedoor/v1/health` at the address in `FAKEDOOR_BIND`, and it accepts any certificate, because it sends no secret and may not know the CA. For `[::]`, it tries `[::1]` and then `127.0.0.1`, because a container can have IPv6 turned off.
+
+The check gives up after 4 s, so that it can report the cause before Docker ends it after 5 s. Docker repeats it every second during the first 10 s and then every 5 s, and three failures after the first 10 s make the container unhealthy. These numbers are design choices.
+
+A health check cannot see the command of its container, so a container that sets another port with `--bind` counts as unhealthy, and so does one that binds port 0. The container has to set the port in `FAKEDOOR_BIND` instead. When both are set and differ, the emulator writes a warning to standard error.
+
+A client gets a CA certificate that it can trust in one of these ways:
+
+- With `--ca-file /ca/ca.pem` and a named volume at `/ca`, other containers mount the same volume. The emulator writes the file before it becomes healthy, so a client that waits for the health check finds it.
+- The computer that runs the container copies the file out of it, such as with `docker compose cp entra:/ca/ca.pem .` after `docker compose up --detach --wait entra`.
+- A directory of that computer, mounted at `/ca`, has to be writable for the user of the container. With Docker that runs as root, the option `--user` can name the numeric user and group that own the directory. With rootless Docker, the person who runs Docker is root in the container, so that option is `--user 0` for a directory of that person.
+- With a supplied certificate, the mounted files have to be readable for the user of the container, and `/ca` is not used.
+
+A new volume takes over the owner of `/ca`. A volume that already has content keeps its own owner, and a new volume at another path belongs to root. The emulator cannot write to a volume that belongs to another user.
+
+A restart replaces the CA file in one step and keeps its permissions, so no client reads a part of it. A client that mounts only the file and not its directory keeps the old one. The emulator writes in place when it cannot replace the file without a change to its owner or group, or when the file is itself a mount point.
+
+Tests that run on the computer itself, or in the steps of a CI job, need no compose file. These commands use the default base URL `https://localhost:8443`, and the image has to exist on the computer:
+
+```sh
+docker run --detach --name entra --publish 127.0.0.1:8443:8443 fakedoor --ca-file /ca/ca.pem
+for _ in $(seq 60); do
+    [ "$(docker inspect --format '{{.State.Health.Status}}' entra)" = healthy ] && break
+    sleep 1
+done
+docker cp entra:/ca/ca.pem /tmp/ca.pem
+```
+
+The loop has a limit, because a container that stopped never becomes healthy. The file has to come from a layer or a volume, because `docker cp` cannot read a tmpfs, so a container with `--read-only` needs a volume at `/ca`.
+
+Another port on the computer needs `--base-url` with that port, such as `--publish 127.0.0.1:9443:8443` with `--base-url https://localhost:9443`, because the emulator cannot see the mapping.
+
+A seed file is mounted into the container, such as with `--volume /tmp/seed.json:/seed.json:ro` before the name of the image and `--seed-file /seed.json` after it. User 65532 has to be able to read the file. Section 9 gives its format, and Section 7.4 what each client library needs to use the emulator.
+
+A CI service that starts a container for a job, such as a service container of GitHub Actions, pulls its image from a registry. It therefore needs a published image. The option `--ca-file /ca/ca.pem` belongs in the command of that container, and a step of the job gets the file with `docker cp` and the ID of the container.
+
+A job that itself runs in a container reaches the emulator under the name of the service, so `--base-url` has to contain that name.
+
+The setting `ports` has no effect on the internal network of the two compose examples, so a client on the computer needs a network like the one in Section 7.2.
+
+`container/THIRD-PARTY-NOTICES.txt` holds the licence texts of the crates in the binary. `just notices` generates it from `Cargo.lock`, and `just check-notices` fails when it is out of date. The image also carries the notices of the Rust standard library, which come with the toolchain, and of musl, because the static binary contains both.
+
+### 18.2. Port 443 in a Container
+
+Docker lets the user of the image bind port 443 without a capability, because it sets `net.ipv4.ip_unprivileged_port_start` to 0 in the network namespace of each container. This was observed on 2026-12-25 with rootless Docker Engine 29.10.2 on Linux. No other runtime has been checked.
+
+The same test with that setting at 1024, the default of Linux, shows what a stricter runtime needs:
+
+| Container | Result on port 443 |
+| --- | --- |
+| User of the image | The start fails with `Permission denied` |
+| User of the image, with the capability `NET_BIND_SERVICE` | The start fails in the same way |
+| Root, with only `NET_BIND_SERVICE` | The emulator listens |
+
+Such a runtime therefore has to set `net.ipv4.ip_unprivileged_port_start` to 443 or less for the container, as Docker does with `--sysctl`. A container on the network of its host uses the setting of the host.
+
+The other choice is to run the container as root with that one capability. Root without the capability `DAC_OVERRIDE` cannot write the CA file to `/ca`, which belongs to the user of the image, so such a container also needs that capability, a directory that root owns, or a supplied certificate.
+
+### 18.3. Failures and Recovery
 
 | Failure | Behaviour | Recovery |
 | --- | --- | --- |
 | The address is in use, the seed file is invalid, or a certificate path cannot be used | The start fails and names the cause | Correct the cause |
+| The container stays unhealthy although the emulator started | A client that waits for the health check never starts | Set the port with `FAKEDOOR_BIND` and not with `--bind` |
+| The CA file cannot be written in a container | The start fails and names the file | Mount a volume at `/ca`, or check the owner of the mounted directory |
 | A client rejects the certificate | The TLS handshake fails | Trust the CA file of the current start, or supply a certificate and CA (Section 7.1) |
 | A client reports an unknown authority or issuer | The client stops before it requests a token | Check the base URL and the setting in Section 7.4 |
 | The process restarts | All state is gone | Create the tenants again, or use a seed file |

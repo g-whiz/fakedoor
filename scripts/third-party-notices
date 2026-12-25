@@ -1,0 +1,47 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    printf '%s\n' "usage: third-party-notices write|check" "" \
+        "Generates the licence texts of the crates in the binary from Cargo.lock." \
+        "write replaces container/THIRD-PARTY-NOTICES.txt, and check compares it and" \
+        "exits 1 when it is out of date. Both exit 2 when a crate has no licence that" \
+        "container/about.toml accepts, or when the copyright holder of a licence text" \
+        "is missing. Needs cargo-about, and network access for crates not yet fetched."
+}
+
+case "${1:-}" in
+    write | check) ;;
+    -h | --help)
+        usage
+        exit 0
+        ;;
+    *)
+        usage >&2
+        exit 2
+        ;;
+esac
+
+root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+cd "${root}"
+notices="container/THIRD-PARTY-NOTICES.txt"
+work="$(mktemp -d)"
+trap 'rm -rf -- "${work}"' EXIT
+
+cargo fetch --locked --quiet || exit 2
+# Without --offline, the texts could depend on what a server returns.
+cargo about generate --frozen --fail --config container/about.toml \
+    --manifest-path crates/fakedoor-cli/Cargo.toml --output-file "${work}/raw" container/about.hbs || exit 2
+if grep -nE '<(year|owner|copyright holders?)>' "${work}/raw"; then
+    printf 'third-party-notices: cargo-about found no licence file of a crate and used a template. Clarify the crate in container/about.toml\n' >&2
+    exit 2
+fi
+text="$(sed -e 's/[[:space:]]*$//' "${work}/raw")"
+printf '%s\n' "${text}" >"${work}/notices"
+
+if [[ "$1" == "write" ]]; then
+    cp -- "${work}/notices" "${notices}"
+elif ! diff --unified=1 -- "${notices}" "${work}/notices"; then
+    printf 'third-party-notices: %s is out of date. Run just notices\n' "${notices}" >&2
+    exit 1
+fi

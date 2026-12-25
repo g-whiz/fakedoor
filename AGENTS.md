@@ -41,8 +41,9 @@ As of 2026-12-25, the owner has approved the design, and milestone M1 in `docs/d
 | Token endpoint | Client credentials and authorization codes, for public clients and for clients with a secret, in the body or in HTTP Basic, or with a signed assertion. Access tokens of version 1.0 and 2.0, and ID tokens. |
 | UserInfo | The name and the email address of the user of an access token for Microsoft Graph |
 | Control API | Health, tenants, users, groups, applications, service principals, app role assignments, permission grants, the clock, faults, and the request log |
-| Contract tests | MSAL Python and MSAL Go against the built binary, with app-only tokens and with sign-ins on the login page and through auto-approve, in mode A and mode B, in a container without a network |
-| Missing from milestone M2 | Refresh tokens with rotation and revocation, `revokeSignInSessions`, resource switching, `groupMembershipClaims` with the `groups` claim and its overage, logout, and the container image. A granted `offline_access` has no effect yet. |
+| Contract tests | MSAL Python and MSAL Go against the built binary and against the container image, with app-only tokens and with sign-ins on the login page and through auto-approve, in mode A and mode B, without access to a public network |
+| Container image | A static binary without a shell, with a health check, licence texts, and a compose example for each mode. CI builds and tests it on x86-64 and on ARM64. No image is published. |
+| Missing from milestone M2 | Refresh tokens with rotation and revocation, `revokeSignInSessions`, resource switching, `groupMembershipClaims` with the `groups` claim and its overage, and logout. A granted `offline_access` has no effect yet. |
 | Everything else that the design lists | The unmodelled response at the protocol endpoints, and an unknown path or field in the control API and the seed file |
 
 The start page at the base URL does not exist yet and belongs to M5. The contract tests cannot run against a real tenant yet, although each test that uses the emulator itself is marked.
@@ -71,6 +72,8 @@ The server depends on the core, and the core depends on neither of the others.
 | `crates/fakedoor-<name>/` | One crate each |
 | `crates/fakedoor-core/public-test-keys/` | The four public signing keys with their certificates, in DER |
 | `contract/python/`, `contract/go/` | Contract tests with MSAL Python and with MSAL Go, each with its lock file |
+| `Dockerfile`, `.dockerignore` | The container image |
+| `container/` | The compose examples, the licence texts of what the binary contains, and the `cargo-about` configuration and template for them |
 | `docs/writing-documentation.md` | The structure, sources, and style of all documentation |
 | `docs/avoiding-claudelish.md` | The prose habits to avoid |
 | `docs/rust-coding-standards.md` | The rules for Rust code |
@@ -106,6 +109,8 @@ The path `contract/recordings/` is planned and does not exist yet. It will hold 
 | A Markdown file | `just check-prose <path>`, `just check-typos` |
 | A manifest | `just check-deny`, `just check-unused-deps`, `just check-toml` |
 | A response of the emulator, or a contract test | `just contract`, or `just contract a` for one mode |
+| The image, or a compose example | `just image`, then `just check-image` and `just contract-image` |
+| `Cargo.lock` | `just notices`, then `just check-notices` |
 | The error catalogue, in the code or in `docs/design/protocol.md` | `just check-error-catalogue` |
 | Cargo features, or the `rust-version` | `just check-features`, `just check-msrv` |
 | Code or configuration that might cite a document | `just check-doc-references` |
@@ -114,7 +119,7 @@ The path `contract/recordings/` is planned and does not exist yet. It will hold 
 | A commit message in a file | `just check-commit-message <path>` |
 | Test coverage | `just coverage` |
 
-CI also runs `check-features`, `check-msrv`, `contract`, and `coverage`, which `just check` leaves out. They are needed locally only when a change affects them. `just contract` needs Linux, uv, Go, and Docker, and it builds with network access.
+CI also runs `check-features`, `check-msrv`, `contract`, `image`, `check-image`, `contract-image`, and `coverage`, which `just check` leaves out. They are needed locally only when a change affects them. `just contract` and `just contract-image` need Linux, uv, Go, and Docker, and they build with network access. `just contract-image` and `just check-image` also need Compose, and `just check-image` needs OpenSSL and network access.
 
 ## References
 

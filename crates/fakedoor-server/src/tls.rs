@@ -14,6 +14,7 @@ use rustls::pki_types::pem::{self, PemObject};
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
 use time::{Duration, OffsetDateTime};
 
+use crate::ca_file;
 use crate::config::Certificates;
 use crate::error::StartError;
 
@@ -32,7 +33,7 @@ pub(crate) fn server_config(
             let generated =
                 generate(host, now).map_err(|error| StartError::Tls(error.to_string()))?;
             if let Some(path) = ca_file {
-                fs::write(path, &generated.ca_pem).map_err(|source| StartError::CaFile {
+                ca_file::write(path, &generated.ca_pem).map_err(|source| StartError::CaFile {
                     path: path.clone(),
                     source,
                 })?;

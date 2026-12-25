@@ -34,7 +34,7 @@ jobs:
       - name: Install the check tools
         uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
         with:
-          tool: just@1.59.0,shellcheck@0.11.0,typos@1.53.0,taplo@0.10.0,cargo-machete@0.10.1,cargo-deny@0.22.3,cargo-nextest@0.9.154
+          tool: just@1.59.0,shellcheck@0.11.0,typos@1.53.0,taplo@0.10.0,cargo-machete@0.10.1,cargo-deny@0.22.3,cargo-about@0.9.3,cargo-nextest@0.9.154
           fallback: none
       - name: Install actionlint
         env:
@@ -86,22 +86,52 @@ jobs:
         with:
           tool: just@1.59.0,uv@0.13.10
           fallback: none
-      - name: Install Go
+      - &go
+        name: Install Go
         env:
           GO_VERSION: 1.27.5
-          GO_SHA256: 174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
+          GO_SHA256_X64: 174b28eaedab04ef98bf14ee72d24122d14f66fcde618c76028b61d9f88fff91
+          GO_SHA256_ARM64: 6646f0fca41f88090aef3ebbfc2b93a80b33c329f16f8a140302809eea0ebbdb
         run: |
           set -euo pipefail
-          archive="go${GO_VERSION}.linux-amd64.tar.gz"
+          case "${RUNNER_ARCH}" in
+              X64) architecture=amd64 checksum="${GO_SHA256_X64}" ;;
+              ARM64) architecture=arm64 checksum="${GO_SHA256_ARM64}" ;;
+              *) exit 1 ;;
+          esac
+          archive="go${GO_VERSION}.linux-${architecture}.tar.gz"
           work="$(mktemp -d)"
           curl --fail --silent --show-error --location --proto '=https' --tlsv1.2 --output "${work}/${archive}" \
             "https://go.dev/dl/${archive}"
-          printf '%s  %s\n' "${GO_SHA256}" "${work}/${archive}" | sha256sum --check --strict -
+          printf '%s  %s\n' "${checksum}" "${work}/${archive}" | sha256sum --check --strict -
           mkdir -p "${HOME}/.local"
           tar -xzf "${work}/${archive}" -C "${HOME}/.local"
           printf '%s\n' "${HOME}/.local/go/bin" >>"${GITHUB_PATH}"
       - name: Run the contract tests
         run: just contract
+
+  image:
+    name: Build and test the container image on ${{ matrix.runner }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, ubuntu-24.04-arm]
+    steps:
+      - *checkout
+      - name: Install just and uv
+        uses: taiki-e/install-action@f3a5dec8ce3745cc672898b7480dc5425573cb87 # v2.91.8
+        with:
+          tool: just@1.59.0,uv@0.13.10
+          fallback: none
+      - *go
+      - name: Build the image
+        run: just image
+      - name: Test the image
+        run: just check-image
+      - name: Run the contract tests against the image
+        run: just contract-image
 
   coverage:
     name: Measure test coverage on Linux

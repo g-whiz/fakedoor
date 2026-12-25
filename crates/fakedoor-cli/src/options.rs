@@ -12,6 +12,7 @@ use fakedoor_server::{BaseUrl, Certificates, Config, Limits};
 
 use crate::error::ProgramError;
 
+const BIND_VARIABLE: &str = "FAKEDOOR_BIND";
 /// The longest delay in whole seconds that a fault can name in milliseconds.
 const LONGEST_DELAY_SECONDS: u32 = u32::MAX / 1000;
 
@@ -19,8 +20,17 @@ const LONGEST_DELAY_SECONDS: u32 = u32::MAX / 1000;
 #[command(name = "fakedoor", version, about)]
 pub(crate) struct Options {
     /// Address and port to bind, where port 0 selects a free port
-    #[arg(long, value_name = "ADDRESS", default_value_t = Config::DEFAULT_ADDRESS)]
-    bind: SocketAddr,
+    #[arg(
+        long,
+        value_name = "ADDRESS",
+        env = BIND_VARIABLE,
+        default_value_t = Config::DEFAULT_ADDRESS
+    )]
+    pub(crate) bind: SocketAddr,
+
+    /// Ask the emulator that is bound to the address of --bind whether it is ready, then exit. Other options have no effect
+    #[arg(long)]
+    pub(crate) check_health: bool,
 
     /// Public address that clients use [default: `https://localhost` with the bound port]
     #[arg(long, value_name = "URL")]
@@ -81,6 +91,19 @@ pub(crate) struct Options {
 }
 
 impl Options {
+    /// Says that `--bind` overrides a different address in the environment. The
+    /// health check of a container sees only the environment, so it would ask
+    /// at the wrong address.
+    pub(crate) fn bind_warning(&self) -> Option<String> {
+        let variable = std::env::var(BIND_VARIABLE).ok()?;
+        (variable.parse() != Ok(self.bind)).then(|| {
+            format!(
+                "--bind {} overrides {BIND_VARIABLE}={variable}, and a health check in another process asks at the address in {BIND_VARIABLE}",
+                self.bind
+            )
+        })
+    }
+
     /// Reads the seed file and returns the settings.
     pub(crate) fn into_config(self) -> Result<Config, ProgramError> {
         let limits = Limits::default()

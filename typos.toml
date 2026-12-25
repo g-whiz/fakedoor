@@ -1,3 +1,9 @@
+[files]
+extend-exclude = [
+    "container/THIRD-PARTY-NOTICES.txt",
+    "container/musl-COPYRIGHT.txt",
+]
+
 [default.extend-identifiers]
 # A fragment of the shell name pattern in the shebang checks.
 ba = "ba"

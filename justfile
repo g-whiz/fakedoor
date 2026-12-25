@@ -1,6 +1,9 @@
 set positional-arguments
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
+# The emulator reads this variable, so a value in the shell of a developer would change the result of a test.
+unexport FAKEDOOR_BIND
+
 # CI is set by GitHub Actions. There, ${CI:+--locked} makes a stale Cargo.lock an error instead of resolving again.
 
 # List the available recipes
@@ -165,9 +168,9 @@ fmt:
     cargo fmt --all -- "${files[@]}"
     taplo fmt
 
-# Run the Rust checks: comments, headings, formatting, unused and denied dependencies, Clippy, documentation, doctests, and tests
+# Run the Rust checks: comments, headings, formatting, unused and denied dependencies, licence notices, Clippy, documentation, doctests, and tests
 [group('checks')]
-check-rust: check-rust-comments check-doc-headings check-fmt check-unused-deps check-deny check-clippy check-doc check-doctest test
+check-rust: check-rust-comments check-doc-headings check-fmt check-unused-deps check-deny check-notices check-clippy check-doc check-doctest test
 
 # Check that the Rust code of the workspace and every Rust file that git tracks or does not ignore, which includes the files that a crate pulls in with include!, is formatted
 [group('checks')]
@@ -246,6 +249,33 @@ check-msrv:
 [group('rust')]
 contract *MODES:
     @scripts/contract-tests "$@"
+
+# Build the container image for the platform of this computer, named fakedoor or as FAKEDOOR_IMAGE says. CARGO_BUILD_JOBS limits the parallel compiler processes. Needs Docker and network access
+[group('image')]
+image:
+    docker build --check .
+    docker build --build-arg CARGO_BUILD_JOBS --tag "${FAKEDOOR_IMAGE:-fakedoor}" .
+
+# Test the built image: its files, its user, its health check, the compose examples of mode a and mode b, a supplied certificate, and the shutdown. Needs Docker with Compose, OpenSSL, and network access
+[group('image')]
+check-image:
+    @scripts/image-tests
+
+# Run the contract tests against the built image, in mode a, mode b, or both when none is given. Needs what contract needs, and Compose
+[group('image')]
+contract-image *MODES:
+    @scripts/contract-tests --image "$@"
+
+# Write the licence texts of the crates in the binary to container/THIRD-PARTY-NOTICES.txt
+[group('image')]
+notices:
+    @scripts/third-party-notices write
+
+# Check that the licence texts for the image match Cargo.lock, which needs network access
+[group('checks')]
+[no-exit-message]
+check-notices:
+    @scripts/third-party-notices check
 
 # Write a coverage report of the tests to target/lcov.info, run by CI only
 [group('rust')]

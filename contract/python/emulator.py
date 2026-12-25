@@ -31,7 +31,7 @@ def refuse_the_real_service(mode):
         found = {entry[4][0] for entry in socket.getaddrinfo(LOGIN_HOST, 443)}
     except socket.gaierror:
         found = set()
-    expected = {"a": set(), "b": {"127.0.0.1"}}[mode]
+    expected = {"a": set(), "b": {os.environ.get("FAKEDOOR_ADDRESS", "127.0.0.1")}}[mode]
     if found != expected:
         raise RuntimeError(f"{LOGIN_HOST} resolves to {sorted(found)}, and mode {mode} needs {sorted(expected)}")
 
@@ -43,6 +43,12 @@ class Emulator:
     def __init__(self, mode, directory):
         refuse_the_real_service(mode)
         self.mode = mode
+        self.secrets = []
+        self.process = None
+        if "FAKEDOOR_BASE_URL" in os.environ:
+            self.base = os.environ["FAKEDOOR_BASE_URL"]
+            self.ca_file = os.environ["FAKEDOOR_CA_FILE"]
+            return
         self.ca_file = directory / "ca.pem"
         address = {"a": ["--bind", "127.0.0.1:0"], "b": ["--bind", "127.0.0.1:443", "--base-url", f"https://{LOGIN_HOST}"]}
         self.process = subprocess.Popen(
@@ -51,7 +57,6 @@ class Emulator:
             stderr=subprocess.PIPE,
             text=True,
         )
-        self.secrets = []
         self._lines = []
         self._reader = threading.Thread(target=lambda: self._lines.extend(self.process.stderr), daemon=True)
         self._reader.start()
@@ -64,7 +69,9 @@ class Emulator:
             raise RuntimeError(f"the emulator did not start: {self._lines}")
 
     def stop(self):
-        """Stops the process and returns everything that it wrote."""
+        """Stops the process and returns everything that it wrote, or None for an emulator that runs elsewhere."""
+        if self.process is None:
+            return None
         self.process.terminate()
         try:
             self.process.wait(timeout=START_SECONDS)

@@ -2,19 +2,30 @@
 set -euo pipefail
 
 usage() {
-    printf '%s\n' "usage: contract-tests [a|b ...]" "" \
-        "Builds fakedoor and runs the contract tests with the Python and Go client" \
-        "libraries against it. In mode a the emulator has its own host name. In mode b" \
-        "it takes the place of login.microsoftonline.com. With no mode, runs both." "" \
-        "The tests run in a container without a network, so no request can leave it. In" \
-        "mode b, the hosts file of the container maps the login host to the emulator." \
-        "Without that entry the name does not resolve, and the tests fail." "" \
-        "Needs Linux on x86_64 or aarch64, cargo, uv, go, and docker. Building needs a" \
-        "network. Everything that it writes is under target/contract/." \
+    printf '%s\n' "usage: contract-tests [--image] [a|b ...]" "" \
+        "Runs the contract tests with the Python and Go client libraries against" \
+        "fakedoor. In mode a the emulator has its own host name. In mode b it takes the" \
+        "place of login.microsoftonline.com. With no mode, runs both." "" \
+        "Without --image, the script builds fakedoor, and the tests and the emulator" \
+        "share one container without a network, so no request can leave it. In mode b," \
+        "the hosts file of the container maps the login host to the emulator. Without" \
+        "that entry the name does not resolve, and the tests fail." "" \
+        "With --image, the emulator runs in the container image that FAKEDOOR_IMAGE" \
+        "names, fakedoor by default, and the tests in a second container. Their network" \
+        "has no outside access, and in mode b it gives the emulator the login host as" \
+        "an alias." "" \
+        "Needs Linux on x86_64 or aarch64, uv, go, and docker, and also cargo, or" \
+        "Compose with --image. Building needs a network. Cargo builds in target/, and" \
+        "everything else that the script writes is under target/contract/." \
         "Exits 1 when a test fails or is skipped, or when fewer tests pass than the" \
         "file minimum-tests beside them says. Exits 2 when a tool is missing."
 }
 
+with_image=""
+if [[ "${1:-}" == "--image" ]]; then
+    with_image=1
+    shift
+fi
 modes=("$@")
 [[ $# -gt 0 ]] || modes=(a b)
 for mode in "${modes[@]}"; do
@@ -35,7 +46,9 @@ if [[ "$(uname -s)" != "Linux" ]]; then
     printf 'contract-tests: the tests run in a Linux container and need a Linux build of fakedoor\n' >&2
     exit 2
 fi
-for tool in cargo uv go docker; do
+tools=(uv go docker)
+[[ -n "${with_image}" ]] || tools+=(cargo)
+for tool in "${tools[@]}"; do
     if ! command -v "${tool}" >/dev/null 2>&1; then
         printf 'contract-tests: %s not found on PATH\n' "${tool}" >&2
         exit 2
@@ -48,15 +61,17 @@ login_host="login.microsoftonline.com"
 image="ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd"
 mkdir -p "${output}"
 
-binary="$(
-    cd "${root}"
-    CARGO_BUILD_WARNINGS=deny cargo build --locked --package fakedoor-cli --target-dir "${root}/target" \
-        --message-format=json-render-diagnostics |
-        sed -n 's/.*"executable":"\([^"]*\)".*/\1/p'
-)"
-if [[ ! -x "${binary}" ]]; then
-    printf 'contract-tests: cargo built no executable, but "%s"\n' "${binary}" >&2
-    exit 1
+if [[ -z "${with_image}" ]]; then
+    binary="$(
+        cd "${root}"
+        CARGO_BUILD_WARNINGS=deny cargo build --locked --package fakedoor-cli --target-dir "${root}/target" \
+            --message-format=json-render-diagnostics |
+            sed -n 's/.*"executable":"\([^"]*\)".*/\1/p'
+    )"
+    if [[ ! -x "${binary}" ]]; then
+        printf 'contract-tests: cargo built no executable, but "%s"\n' "${binary}" >&2
+        exit 1
+    fi
 fi
 
 UV_PYTHON_INSTALL_DIR="${output}/python" UV_PROJECT_ENVIRONMENT="${output}/venv" UV_MANAGED_PYTHON=1 \
@@ -76,23 +91,47 @@ go_version="$(awk '$1 == "go" { print $2 }' "${root}/contract/go/go.mod")"
     go test -c -o "${output}/go.test" .
 )
 
+use_binary() {
+    emulator_options=(--network none --sysctl net.ipv4.ip_unprivileged_port_start=0
+        --volume "${binary}:/usr/local/bin/fakedoor:ro" --env FAKEDOOR_BINARY=/usr/local/bin/fakedoor)
+    [[ "$1" == "a" ]] || emulator_options+=(--add-host "${login_host}:127.0.0.1")
+}
+
+use_image() {
+    local mode="$1" base="https://entra.test:8443" address
+    [[ "${mode}" == "a" ]] || base="https://${login_host}"
+    start_emulator "${mode}"
+    address="$(docker inspect --format "{{(index .NetworkSettings.Networks \"${network}\").IPAddress}}" "${emulator}")"
+    emulator_options=(--network "${network}" --volume "${project}-${mode}_ca:/ca:ro"
+        --env "FAKEDOOR_BASE_URL=${base}" --env FAKEDOOR_CA_FILE=/ca/ca.pem --env "FAKEDOOR_ADDRESS=${address}")
+}
+
+# The tests cannot read the output of an emulator in another container, so its
+# checks are here. The secrets that the tests register start with "secret-", and
+# every token starts with "eyJ".
+check_image_output() {
+    local mode="$1" log discovery=a
+    log="$(emulator_log "${mode}")"
+    [[ "${log}" != *"/common/discovery/instance"* ]] || discovery=b
+    if [[ "${log}" != *"/oauth2/v2.0/token"* || "${log}" == *"secret-"* || "${log}" == *"eyJ"* || "${discovery}" != "${mode}" ]]; then
+        printf 'contract-tests: the output lacks the request for an unknown tenant, holds a secret or a token, or shows the instance discovery of the other mode\n' >&2
+        return 1
+    fi
+}
+
 # The session of its own keeps a signal to the process group away from the client.
 # The container then exists for certain before a trap removes it.
 create_container() {
     local mode="$1"
     shift
-    local redirection=()
-    [[ "${mode}" == "a" ]] || redirection=(--add-host "${login_host}:127.0.0.1")
-    setsid --wait docker create --pull never --rm --name "${container}" --init --network none "${redirection[@]}" \
-        --sysctl net.ipv4.ip_unprivileged_port_start=0 \
+    setsid --wait docker create --pull never --rm --name "${container}" --init "${emulator_options[@]}" \
         --user "$(id -u):$(id -g)" --cap-drop ALL --security-opt no-new-privileges \
         --read-only --tmpfs /tmp \
-        --volume "${binary}:/usr/local/bin/fakedoor:ro" \
         --volume "${root}/contract:${root}/contract:ro" \
         --volume "${output}:${output}:ro" \
         --workdir "${root}/contract/go" \
         --env HOME=/tmp --env PYTHONDONTWRITEBYTECODE=1 \
-        --env FAKEDOOR_BINARY=/usr/local/bin/fakedoor --env "CONTRACT_MODE=${mode}" \
+        --env "CONTRACT_MODE=${mode}" \
         "${image}" timeout --kill-after=10 "${time_limit}" "$@" >/dev/null
 }
 
@@ -136,12 +175,21 @@ clean_up() {
     if [[ -n "${client}" ]] && kill -KILL "${client}" 2>/dev/null; then
         wait "${client}" 2>/dev/null || true
     fi
-    setsid --wait docker rm --force "${container}" >/dev/null 2>&1 || true
+    if [[ -n "${with_image}" ]]; then
+        remove_emulators "${container}"
+    else
+        setsid --wait docker rm --force "${container}" >/dev/null 2>&1 || true
+    fi
     exit "${status}"
 }
 
 time_limit=600
-container="fakedoor-contract-$$"
+project="fakedoor-contract-$$"
+container="${project}"
+if [[ -n "${with_image}" ]]; then
+    # shellcheck source=scripts/compose.bash
+    source "${root}/scripts/compose.bash"
+fi
 trap clean_up EXIT
 # These call clean_up and not exit, because exit does not run the EXIT trap again
 # when the signal arrives just as that trap starts.
@@ -155,8 +203,17 @@ fi
 
 status=0
 for mode in "${modes[@]}"; do
+    if [[ -n "${with_image}" ]]; then
+        use_image "${mode}"
+    else
+        use_binary "${mode}"
+    fi
     suite "${mode}" python 's/^=* ?([0-9]+) passed.*/\1/p' \
         "${output}/venv/bin/python" -m pytest --rootdir "${root}/contract/python" "${root}/contract/python" || status=1
     suite "${mode}" go 's/^--- PASS: .*/1/p' "${output}/go.test" -test.v -test.timeout=300s || status=1
+    if [[ -n "${with_image}" ]]; then
+        stop_emulator "${mode}" || status=1
+        check_image_output "${mode}" || status=1
+    fi
 done
 ((status == 0))

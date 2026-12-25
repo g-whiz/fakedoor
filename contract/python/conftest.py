@@ -37,6 +37,8 @@ def emulator(tmp_path_factory):
     unknown = f"{started.base}/{uuid.uuid4()}/oauth2/v2.0/token"
     requests.post(unknown, data={"client_secret": "secret-for-no-tenant"}, timeout=10)
     output = started.stop()
+    if output is None:
+        return
     assert started.process.returncode == 0
     assert unknown.removeprefix(started.base) in output
     assert ("/common/discovery/instance" in output) == (started.mode == "b")

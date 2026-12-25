@@ -1,0 +1,25 @@
+# Mode B: the emulator takes the place of the real login host. The internal network keeps a client from reaching that host.
+services:
+  entra:
+    # `just image` builds this image, and FAKEDOOR_IMAGE names another local image.
+    image: ${FAKEDOOR_IMAGE:-fakedoor}
+    pull_policy: never
+    command: ["--base-url", "https://login.microsoftonline.com", "--ca-file", "/ca/ca.pem"]
+    # The health check cannot see an option in the command, so the port is set here.
+    environment: {FAKEDOOR_BIND: "0.0.0.0:443"}
+    volumes: ["ca:/ca"]
+    networks: {private: {aliases: ["login.microsoftonline.com"]}}
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+  client:
+    image: curlimages/curl:8.24.0@sha256:7e4453d5b75226300a567e6b7b865d8c0da503d1550bbf5cd57849d69c8d9d4c
+    command: ["--fail", "--silent", "--show-error", "https://login.microsoftonline.com/_fakedoor/v1/health"]
+    environment: {CURL_CA_BUNDLE: /ca/ca.pem}
+    volumes: ["ca:/ca:ro"]
+    networks: [private]
+    depends_on: {entra: {condition: service_healthy}}
+networks:
+  private: {internal: true}
+volumes:
+  ca: {}

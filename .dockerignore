@@ -1,0 +1,10 @@
+*
+!Cargo.toml
+!Cargo.lock
+!LICENSE
+!rust-toolchain.toml
+!crates/*/Cargo.toml
+!crates/*/src/**/*.rs
+!crates/fakedoor-core/public-test-keys/*.der
+!container/THIRD-PARTY-NOTICES.txt
+!container/musl-COPYRIGHT.txt

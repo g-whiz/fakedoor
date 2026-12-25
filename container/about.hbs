@@ -1,0 +1,16 @@
+Third-Party Notices
+
+The program fakedoor contains the crates below. Each block names the crates
+that it applies to, with the place of their source code.
+{{#each licenses}}
+
+--------------------------------------------------------------------------------
+{{{name}}}
+
+{{#each used_by}}
+  {{{crate.name}}} {{{crate.version}}}  https://crates.io/crates/{{{crate.name}}}/{{{crate.version}}}
+{{/each}}
+--------------------------------------------------------------------------------
+
+{{{text}}}
+{{/each}}
