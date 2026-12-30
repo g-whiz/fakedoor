@@ -2,6 +2,7 @@
 extend-exclude = [
     "container/THIRD-PARTY-NOTICES.txt",
     "container/musl-COPYRIGHT.txt",
+    "crates/fakedoor-graph/tables/",
 ]
 
 [default.extend-identifiers]

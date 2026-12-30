@@ -1,0 +1,2122 @@
+# The input of just graph-tables. After a change here, run it and review the difference of the tables.
+
+# These permissions cover every object and property of the operations that have them. A permission that is neither here
+# nor in a limit is refused.
+unlimited = [
+    "AppRegistration.Create",
+    "AppRoleAssignment.ReadWrite.All",
+    "Application.Read.All",
+    "Application.ReadWrite.All",
+    "DelegatedPermissionGrant.ReadWrite.All",
+    "Directory.Read.All",
+    "Group.Create",
+    "Group.Read.All",
+    "Group.ReadWrite.All",
+    "Organization.Read.All",
+    "Organization.ReadWrite.All",
+    "User.Create",
+    "User.DeleteRestore.All",
+    "User.Read.All",
+    "User.RevokeSessions.All",
+]
+
+[[sources]]
+repository = "microsoftgraph/msgraph-metadata"
+commit = "b6cd925918d9cdb2a6b05399c0b332aa42315681"
+licence = "MIT"
+files = [
+    { table = "types", path = "schemas/v1.0-Prod.csdl", sha256 = "124f6c6b2e26b04a2bcf9fa864f2acadc438dd679069cd14f9570e63fd25d382" },
+    { licence_file = "msgraph-metadata-LICENSE.txt", path = "LICENSE", sha256 = "da696d247a18f637251566c3b43799d8ac8c1d3f9aa8e0dfef33ff017f9b5213" },
+]
+
+[[sources]]
+repository = "microsoftgraph/microsoft-graph-devx-content"
+commit = "0b87c1becbd664ced1b411789afba194a240dd0a"
+licence = "MIT"
+files = [
+    { table = "permissions", path = "permissions/new/permissions.json", sha256 = "266277fd1e38a8537bc401c95d69039acefc9941b098494cbe775d04a7b36e05" },
+    { table = "descriptions", path = "permissions/permissions-descriptions.json", sha256 = "0afc5904f4c9e4fc278645532f452ea03032f25b2831a84c1d1cb4da437f366b" },
+    { table = "deployments", path = "permissions/new/provisioningInfo.json", sha256 = "4b43759c2b4eef104832c3d0fab8b9990773fc80582603b56a7de750f1f03f09" },
+    { licence_file = "microsoft-graph-devx-content-LICENSE.txt", path = "LICENSE", sha256 = "96c8e154f8de830af02f9b39d763d01e7e32b77619c6e7a9df93938bceaa9d22" },
+]
+
+# A property is listed if the emulator holds a value for it, or if a response has it without $select.
+
+[types.directoryObject]
+properties = ["deletedDateTime", "id"]
+
+[types.user]
+properties = [
+    "accountEnabled",
+    "businessPhones",
+    "city",
+    "companyName",
+    "country",
+    "createdDateTime",
+    "deletedDateTime",
+    "department",
+    "displayName",
+    "employeeId",
+    "givenName",
+    "id",
+    "jobTitle",
+    "mail",
+    "mailNickname",
+    "mobilePhone",
+    "officeLocation",
+    "otherMails",
+    "passwordProfile",
+    "postalCode",
+    "preferredLanguage",
+    "state",
+    "streetAddress",
+    "surname",
+    "usageLocation",
+    "userPrincipalName",
+    "userType",
+]
+navigations = [
+    "appRoleAssignments",
+    "directReports",
+    "manager",
+    "memberOf",
+    "ownedObjects",
+    "transitiveMemberOf",
+]
+
+[types.passwordProfile]
+properties = ["password"]
+
+[types.group]
+properties = [
+    "classification",
+    "createdDateTime",
+    "deletedDateTime",
+    "description",
+    "displayName",
+    "expirationDateTime",
+    "groupTypes",
+    "id",
+    "isAssignableToRole",
+    "mail",
+    "mailEnabled",
+    "mailNickname",
+    "membershipRule",
+    "membershipRuleProcessingState",
+    "onPremisesDomainName",
+    "onPremisesLastSyncDateTime",
+    "onPremisesNetBiosName",
+    "onPremisesProvisioningErrors",
+    "onPremisesSamAccountName",
+    "onPremisesSecurityIdentifier",
+    "onPremisesSyncEnabled",
+    "preferredDataLocation",
+    "preferredLanguage",
+    "proxyAddresses",
+    "renewedDateTime",
+    "resourceProvisioningOptions",
+    "securityEnabled",
+    "securityIdentifier",
+    "theme",
+    "visibility",
+]
+navigations = [
+    "appRoleAssignments",
+    "memberOf",
+    "members",
+    "owners",
+    "transitiveMemberOf",
+    "transitiveMembers",
+]
+
+[types.application]
+properties = [
+    "addIns",
+    "api",
+    "appId",
+    "appRoles",
+    "applicationTemplateId",
+    "certification",
+    "createdDateTime",
+    "defaultRedirectUri",
+    "deletedDateTime",
+    "description",
+    "disabledByMicrosoftStatus",
+    "displayName",
+    "groupMembershipClaims",
+    "id",
+    "identifierUris",
+    "info",
+    "isDeviceOnlyAuthSupported",
+    "isFallbackPublicClient",
+    "keyCredentials",
+    "nativeAuthenticationApisEnabled",
+    "notes",
+    "optionalClaims",
+    "parentalControlSettings",
+    "passwordCredentials",
+    "publicClient",
+    "publisherDomain",
+    "requestSignatureVerification",
+    "requiredResourceAccess",
+    "samlMetadataUrl",
+    "serviceManagementReference",
+    "servicePrincipalLockConfiguration",
+    "signInAudience",
+    "spa",
+    "tags",
+    "tokenEncryptionKeyId",
+    "uniqueName",
+    "verifiedPublisher",
+    "web",
+]
+navigations = ["owners"]
+
+[types.servicePrincipal]
+properties = [
+    "accountEnabled",
+    "addIns",
+    "alternativeNames",
+    "appDescription",
+    "appDisplayName",
+    "appId",
+    "appOwnerOrganizationId",
+    "appRoleAssignmentRequired",
+    "appRoles",
+    "applicationTemplateId",
+    "createdDateTime",
+    "deletedDateTime",
+    "description",
+    "disabledByMicrosoftStatus",
+    "displayName",
+    "homepage",
+    "id",
+    "info",
+    "keyCredentials",
+    "loginUrl",
+    "logoutUrl",
+    "notes",
+    "notificationEmailAddresses",
+    "oauth2PermissionScopes",
+    "passwordCredentials",
+    "preferredSingleSignOnMode",
+    "preferredTokenSigningKeyThumbprint",
+    "replyUrls",
+    "resourceSpecificApplicationPermissions",
+    "samlSingleSignOnSettings",
+    "servicePrincipalNames",
+    "servicePrincipalType",
+    "signInAudience",
+    "tags",
+    "tokenEncryptionKeyId",
+    "verifiedPublisher",
+]
+navigations = [
+    "appRoleAssignedTo",
+    "appRoleAssignments",
+    "memberOf",
+    "owners",
+    "transitiveMemberOf",
+]
+
+# The published types lack this property, and the service returns it. The type is that of application.createdDateTime.
+[[types.servicePrincipal.added]]
+name = "createdDateTime"
+type = "Edm.DateTimeOffset"
+nullable = true
+source = "https://raw.githubusercontent.com/Azure/azure-cli/5af7f6b7cc7c74fb9432db9b5f1718882d0b359f/src/azure-cli/azure/cli/command_modules/role/tests/latest/recordings/test_service_principal_scenario.yaml"
+
+[types.organization]
+properties = ["displayName", "id", "tenantType", "verifiedDomains"]
+
+[types.verifiedDomain]
+properties = ["isDefault", "name"]
+
+[types.appRoleAssignment]
+properties = [
+    "appRoleId",
+    "createdDateTime",
+    "id",
+    "principalDisplayName",
+    "principalId",
+    "principalType",
+    "resourceDisplayName",
+    "resourceId",
+]
+
+[types.oAuth2PermissionGrant]
+properties = [
+    "clientId",
+    "consentType",
+    "id",
+    "principalId",
+    "resourceId",
+    "scope",
+]
+
+[types.apiApplication]
+properties = [
+    "oauth2PermissionScopes",
+    "preAuthorizedApplications",
+    "requestedAccessTokenVersion",
+]
+
+[types.permissionScope]
+properties = [
+    "adminConsentDescription",
+    "adminConsentDisplayName",
+    "id",
+    "isEnabled",
+    "type",
+    "userConsentDescription",
+    "userConsentDisplayName",
+    "value",
+]
+
+[types.preAuthorizedApplication]
+properties = ["appId", "delegatedPermissionIds"]
+
+[types.appRole]
+properties = [
+    "allowedMemberTypes",
+    "description",
+    "displayName",
+    "id",
+    "isEnabled",
+    "value",
+]
+
+[types.requiredResourceAccess]
+properties = ["resourceAccess", "resourceAppId"]
+
+[types.resourceAccess]
+properties = ["id", "type"]
+
+[types.passwordCredential]
+properties = [
+    "displayName",
+    "endDateTime",
+    "hint",
+    "keyId",
+    "secretText",
+    "startDateTime",
+]
+
+[types.keyCredential]
+properties = ["displayName", "endDateTime", "key", "startDateTime"]
+
+[types.optionalClaims]
+properties = ["accessToken", "idToken"]
+
+[types.optionalClaim]
+properties = ["additionalProperties", "name"]
+
+[types.webApplication]
+properties = ["redirectUris"]
+
+[types.publicClientApplication]
+properties = ["redirectUris"]
+
+[types.spaApplication]
+properties = ["redirectUris"]
+
+# A limit says what a permission covers, because the published rows do not. reach names the objects in the path of the
+# operation, and the types name the properties that a create, delete, read, or update covers. "unnamed" means that
+# Microsoft does not name the properties. otherwise says what the permission covers in every other operation. It never
+# answers for an update of a type that the limit names. Without it, without_reach_on and without_limit_on name the
+# operations without that limit. Objects of a type that a limit does not name need another permission, also if the same
+# list returns them.
+
+# The page for an update of a user asks for other permissions for these four properties. For the permissions for agents
+# and for other clouds, the exceptions are inferred from that.
+[[limits]]
+permission = "AgentIdUser.ReadWrite.All"
+reach = "agentUsers"
+otherwise = "everything"
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/user-update.md"
+
+[limits.types.user]
+update = { except = [
+    "customSecurityAttributes",
+    "employeeLeaveDateTime",
+    "identities",
+    "passwordProfile",
+] }
+
+[[limits]]
+permission = "AgentIdUser.ReadWrite.IdentityParentedBy"
+reach = "agentUsersOfBlueprint"
+otherwise = "everything"
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/user-update.md"
+
+[limits.types.user]
+update = { except = [
+    "customSecurityAttributes",
+    "employeeLeaveDateTime",
+    "identities",
+    "passwordProfile",
+] }
+
+[[limits]]
+permission = "AgentIdentity.ReadWrite.All"
+reach = "agentIdentities"
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/concepts/permissions-reference.md"
+
+# The two lists return every object, and a create has no object yet.
+[[limits]]
+permission = "Application.ReadWrite.OwnedBy"
+reach = "ownedByClient"
+without_reach_on = [
+    "GET /applications",
+    "GET /servicePrincipals",
+    "POST /applications",
+    "POST /servicePrincipals",
+]
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/includes/permissions-notes/application.readwrite.ownedby.md"
+
+# The description for delegated tokens excludes the reset of a password. The one for application tokens does not say it,
+# so the same limit is inferred for them.
+[[limits]]
+permission = "Directory.ReadWrite.All"
+otherwise = "everything"
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/concepts/permissions-reference.md"
+
+[limits.types.user]
+update = { except = [
+    "customSecurityAttributes",
+    "employeeLeaveDateTime",
+    "identities",
+    "passwordProfile",
+] }
+
+# The permission covers disableNesting, which the published types lack.
+[[limits]]
+permission = "Group-NestingSupport.ReadWrite.All"
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/group-update.md"
+
+[limits.types.group]
+read = []
+update = []
+
+[[limits]]
+permission = "Group-PreferredDataLocation.ReadWrite.All"
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/concepts/permissions-reference.md"
+
+[limits.types.group]
+create = ["preferredDataLocation"]
+read = ["preferredDataLocation"]
+update = ["preferredDataLocation"]
+
+[[limits]]
+permission = "Group-XTenantIdentitySync.Read.All"
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/concepts/permissions-reference.md"
+
+[limits.types.group]
+read = "unnamed"
+
+[[limits]]
+permission = "Group.ManageProtection.All"
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/group-update.md"
+
+[limits.types.group]
+read = "unnamed"
+update = ["assignedLabels"]
+
+[[limits]]
+permission = "Group.ReadBasic.All"
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/concepts/permissions-reference.md"
+
+[limits.types.group]
+read = "unnamed"
+
+[[limits]]
+permission = "GroupMember.Read.All"
+without_limit_on = ["GET /groups/{id}/owners"]
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/concepts/permissions-reference.md"
+
+[limits.types.group]
+read = "unnamed"
+
+[[limits]]
+permission = "GroupMember.ReadBasic.All"
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/concepts/permissions-reference.md"
+
+[limits.types.group]
+read = "unnamed"
+
+# The permission changes memberships and no property.
+[[limits]]
+permission = "GroupMember.ReadWrite.All"
+without_limit_on = [
+    "GET /groups/{id}/owners",
+    "POST /groups/{id}/members/$ref",
+    "DELETE /groups/{id}/members/{id}",
+    "DELETE /groups/{id}/members/{id}/$ref",
+]
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/concepts/permissions-reference.md"
+
+[limits.types.group]
+read = "unnamed"
+
+# The permission covers a setting that the published types lack.
+[[limits]]
+permission = "HardDeletionSetting.ReadWrite.Enable"
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/concepts/permissions-reference.md"
+
+[limits.types.application]
+update = []
+
+[limits.types.group]
+update = []
+
+[limits.types.servicePrincipal]
+update = []
+
+[limits.types.user]
+update = []
+
+# This permission and the next two also read "some identifier-related properties", of which only id is certain.
+[[limits]]
+permission = "User-Mail.ReadWrite.All"
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/user-get.md"
+
+[limits.types.user]
+read = ["id", "otherMails"]
+update = ["otherMails"]
+
+[[limits]]
+permission = "User-PasswordProfile.ReadWrite.All"
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/user-get.md"
+
+[limits.types.user]
+read = ["id", "passwordProfile"]
+update = ["passwordProfile"]
+
+[[limits]]
+permission = "User-Phone.ReadWrite.All"
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/user-get.md"
+
+[limits.types.user]
+read = ["businessPhones", "id", "mobilePhone"]
+update = ["businessPhones", "mobilePhone"]
+
+[[limits]]
+permission = "User.EnableDisableAccount.All"
+needs = ["User.Read.All"]
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/user-update.md"
+
+[limits.types.user]
+update = ["accountEnabled"]
+
+[[limits]]
+permission = "User.ManageIdentities.All"
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/user-update.md"
+
+[limits.types.user]
+update = ["identities"]
+
+# The organization belongs to no user. The permission does not read groups, and a list shows only the type and the ID of
+# an object that the token may not read.
+[[limits]]
+permission = "User.Read"
+reach = "signedInUser"
+without_reach_on = ["GET /organization", "GET /organization/{id}"]
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/includes/permissions-notes/user.read.md"
+
+[limits.types.group]
+read = ["id"]
+
+[limits.types.organization]
+read = ["displayName", "id", "verifiedDomains"]
+
+[limits.types.user]
+read = "everything"
+
+# The permission also covers photo, which is no property.
+[[limits]]
+permission = "User.ReadBasic.All"
+signed_in_user_in_full = true
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/includes/permissions-notes/user.readbasic.all.md"
+
+[limits.types.user]
+read = [
+    "displayName",
+    "givenName",
+    "id",
+    "mail",
+    "securityIdentifier",
+    "surname",
+    "userPrincipalName",
+]
+
+# Inferred: the permission has no note, and has fewer rights than User.ReadWrite.All.
+[[limits]]
+permission = "User.ReadUpdate.All"
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/includes/permissions-notes/user.readwrite.all.md"
+
+[limits.types.user]
+update = { except = [
+    "customSecurityAttributes",
+    "employeeLeaveDateTime",
+    "identities",
+    "passwordProfile",
+] }
+
+# The note also names photo, which is no property.
+[[limits]]
+permission = "User.ReadWrite"
+reach = "signedInUser"
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/includes/permissions-notes/user.readwrite.md"
+
+[limits.types.user]
+read = "everything"
+update = [
+    "aboutMe",
+    "birthday",
+    "hireDate",
+    "interests",
+    "mobilePhone",
+    "mySite",
+    "pastProjects",
+    "preferredName",
+    "responsibilities",
+    "schools",
+    "skills",
+]
+
+# The note names two of the exceptions, and the page for an update of a user the other two. A create takes every
+# property, which is inferred, because a new user needs a password.
+[[limits]]
+permission = "User.ReadWrite.All"
+otherwise = "everything"
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/includes/permissions-notes/user.readwrite.all.md"
+
+[limits.types.user]
+update = { except = [
+    "customSecurityAttributes",
+    "employeeLeaveDateTime",
+    "identities",
+    "passwordProfile",
+] }
+
+[[limits]]
+permission = "User.ReadWrite.CrossCloud"
+reach = "externalUsers"
+otherwise = "everything"
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/user-update.md"
+
+[limits.types.user]
+update = { except = [
+    "customSecurityAttributes",
+    "employeeLeaveDateTime",
+    "identities",
+    "passwordProfile",
+] }
+
+# The modelled types of the objects that a path returns, by the last segment that is not {id}. A path to objects of one
+# type, such as /users, needs no entry.
+
+[[returned_types]]
+segment = "appRoleAssignedTo"
+types = ["appRoleAssignment"]
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/serviceprincipal-list-approleassignedto.md"
+
+[[returned_types]]
+segment = "appRoleAssignments"
+types = ["appRoleAssignment"]
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/serviceprincipal-list-approleassignments.md"
+
+[[returned_types]]
+segment = "directReports"
+types = ["user"]
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/user-list-directreports.md"
+
+[[returned_types]]
+segment = "manager"
+types = ["user"]
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/user-list-manager.md"
+
+[[returned_types]]
+segment = "memberOf"
+types = ["group"]
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/user-list-memberof.md"
+
+[[returned_types]]
+segment = "members"
+types = ["group", "servicePrincipal", "user"]
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/group-list-members.md"
+
+[[returned_types]]
+segment = "organization"
+types = ["organization"]
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/organization-list.md"
+
+[[returned_types]]
+segment = "ownedObjects"
+types = ["application", "group", "servicePrincipal"]
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/user-list-ownedobjects.md"
+
+[[returned_types]]
+segment = "owners"
+types = ["servicePrincipal", "user"]
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/group-list-owners.md"
+
+[[returned_types]]
+segment = "transitiveMemberOf"
+types = ["group"]
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/user-list-transitivememberof.md"
+
+[[returned_types]]
+segment = "transitiveMembers"
+types = ["group", "servicePrincipal", "user"]
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/group-list-transitivemembers.md"
+
+# A published row that is not used, because the permission does not cover the operation.
+
+[[left_out]]
+permissions = [
+    "DeviceManagementApps.Read.All",
+    "DeviceManagementApps.ReadWrite.All",
+    "DeviceManagementConfiguration.Read.All",
+    "DeviceManagementConfiguration.ReadWrite.All",
+    "DeviceManagementManagedDevices.Read.All",
+    "DeviceManagementManagedDevices.ReadWrite.All",
+    "DeviceManagementServiceConfig.Read.All",
+    "DeviceManagementServiceConfig.ReadWrite.All",
+]
+kinds = ["application", "delegated"]
+operations = ["GET /users"]
+reason = "Only the published file lists these permissions of Intune. The page does not, and their descriptions name no access to users."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/user-list.md"
+
+[[left_out]]
+permissions = [
+    "DeviceManagementApps.Read.All",
+    "DeviceManagementApps.ReadWrite.All",
+    "DeviceManagementConfiguration.Read.All",
+    "DeviceManagementConfiguration.ReadWrite.All",
+    "DeviceManagementManagedDevices.Read.All",
+    "DeviceManagementManagedDevices.ReadWrite.All",
+    "DeviceManagementServiceConfig.Read.All",
+    "DeviceManagementServiceConfig.ReadWrite.All",
+]
+kinds = ["application", "delegated"]
+operations = ["GET /users/{id}"]
+reason = "Only the published file lists these permissions of Intune. The page does not, and their descriptions name no access to users."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/user-get.md"
+
+[[left_out]]
+permissions = [
+    "DeviceManagementApps.ReadWrite.All",
+    "DeviceManagementConfiguration.ReadWrite.All",
+    "DeviceManagementManagedDevices.ReadWrite.All",
+    "DeviceManagementServiceConfig.ReadWrite.All",
+]
+kinds = ["application", "delegated"]
+operations = ["POST /users"]
+reason = "Only the published file lists these permissions of Intune. The page does not, and their descriptions name no access to users."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/user-post-users.md"
+
+[[left_out]]
+permissions = [
+    "DeviceManagementApps.ReadWrite.All",
+    "DeviceManagementConfiguration.ReadWrite.All",
+    "DeviceManagementManagedDevices.ReadWrite.All",
+    "DeviceManagementServiceConfig.ReadWrite.All",
+]
+kinds = ["application", "delegated"]
+operations = ["PATCH /users/{id}"]
+reason = "Only the published file lists these permissions of Intune. The page does not, and their descriptions name no access to users."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/user-update.md"
+
+[[left_out]]
+permissions = [
+    "DeviceManagementApps.ReadWrite.All",
+    "DeviceManagementConfiguration.ReadWrite.All",
+    "DeviceManagementManagedDevices.ReadWrite.All",
+    "DeviceManagementServiceConfig.ReadWrite.All",
+]
+kinds = ["application", "delegated"]
+operations = ["DELETE /users/{id}"]
+reason = "Only the published file lists these permissions of Intune. The page does not, and their descriptions name no access to users."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/user-delete.md"
+
+[[left_out]]
+permissions = ["Group.ManageProtection.All"]
+kinds = ["application"]
+operations = ["PATCH /groups/{id}"]
+reason = "The page says that a call without a user is not supported."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/group-update.md"
+
+[[left_out]]
+permissions = ["User.ReadWrite.CrossCloud"]
+kinds = ["application"]
+operations = ["DELETE /users/{id}"]
+reason = "The page does not name the permission, and its description allows only reads and updates."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/user-delete.md"
+
+[[left_out]]
+permissions = [
+    "AgentIdUser.ReadWrite.All",
+    "AgentIdUser.ReadWrite.IdentityParentedBy",
+    "Directory.Read.All",
+    "Directory.ReadWrite.All",
+    "User.Read.All",
+    "User.ReadWrite.All",
+]
+kinds = ["application"]
+operations = ["GET /users/{id}/manager"]
+reason = "The page says that a call without a user is not supported."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/user-list-manager.md"
+
+[[left_out]]
+permissions = [
+    "AgentIdUser.ReadWrite.All",
+    "AgentIdUser.ReadWrite.IdentityParentedBy",
+    "Directory.Read.All",
+    "Directory.ReadWrite.All",
+    "User.Read.All",
+    "User.ReadWrite.All",
+]
+kinds = ["application"]
+operations = ["GET /users/{id}/ownedObjects"]
+reason = "The page says that a call without a user is not supported."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/user-list-ownedobjects.md"
+
+[[left_out]]
+permissions = [
+    "AgentIdUser.ReadWrite.All",
+    "AgentIdUser.ReadWrite.IdentityParentedBy",
+    "Directory.ReadWrite.All",
+    "User.ReadWrite.All",
+]
+kinds = ["application"]
+operations = ["POST /users/{id}/revokeSignInSessions"]
+reason = "The page names one application permission, and says that none with more rights is available."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/user-revokesigninsessions.md"
+
+[[left_out]]
+permissions = ["User.RevokeSessions.All"]
+kinds = ["application"]
+operations = ["POST /me/revokeSignInSessions"]
+reason = "A token without a user has no signed-in user."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/user-revokesigninsessions.md"
+
+# A published row that is used although the page of the operation does not name the permission. The recipe does not read
+# the pages, so it cannot report a missing entry.
+
+[[kept]]
+permissions = [
+    "AgentIdUser.ReadWrite.All",
+    "AgentIdUser.ReadWrite.IdentityParentedBy",
+]
+kinds = ["application", "delegated"]
+operations = [
+    "DELETE /users/{id}",
+    "GET /users",
+    "GET /users/{id}",
+    "PATCH /users/{id}",
+    "POST /users",
+]
+reason = "The descriptions allow it for the users that belong to an agent."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/concepts/permissions-reference.md"
+
+[[kept]]
+permissions = [
+    "AgentIdUser.ReadWrite.All",
+    "AgentIdUser.ReadWrite.IdentityParentedBy",
+]
+kinds = ["delegated"]
+operations = ["GET /me"]
+reason = "The descriptions allow it for the users that belong to an agent."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/concepts/permissions-reference.md"
+
+[[kept]]
+permissions = ["User.ReadWrite.CrossCloud"]
+kinds = ["application"]
+operations = ["GET /users", "GET /users/{id}", "PATCH /users/{id}"]
+reason = "The description allows reads and updates of the users from another cloud."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/concepts/permissions-reference.md"
+
+[[kept]]
+permissions = ["User.DeleteRestore.All"]
+kinds = ["application", "delegated"]
+operations = ["DELETE /users/{id}"]
+reason = "The description allows the deletion of users."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/concepts/permissions-reference.md"
+
+[[kept]]
+permissions = ["User.ReadBasic.All"]
+kinds = ["application"]
+operations = ["GET /users", "GET /users/{id}"]
+reason = "The description allows reads of basic properties, and the published file names it as the least permission."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/concepts/permissions-reference.md"
+
+[[kept]]
+permissions = ["Group.ReadBasic.All", "GroupMember.ReadBasic.All"]
+kinds = ["application", "delegated"]
+operations = ["GET /users/{id}/memberOf", "GET /users/{id}/transitiveMemberOf"]
+reason = "The descriptions allow reads of basic properties of groups and of memberships."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/concepts/permissions-reference.md"
+
+[[kept]]
+permissions = ["Group.ReadBasic.All", "GroupMember.ReadBasic.All"]
+kinds = ["delegated"]
+operations = ["GET /me/memberOf", "GET /me/transitiveMemberOf"]
+reason = "The descriptions allow reads of basic properties of groups and of memberships."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/concepts/permissions-reference.md"
+
+[[kept]]
+permissions = ["HardDeletionSetting.ReadWrite.Enable"]
+kinds = ["application", "delegated"]
+operations = ["PATCH /users/{id}"]
+reason = "The permission covers no property that the published types have, so it allows no change."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/concepts/permissions-reference.md"
+
+[[kept]]
+permissions = ["User.Read"]
+kinds = ["delegated"]
+operations = ["GET /users/{id}/memberOf", "GET /users/{id}/transitiveMemberOf"]
+reason = "A note on the page for a user says that the permission reads the group memberships of the signed-in user."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/user-get.md"
+
+# The GUID in Microsoft's permissions reference, for a permission whose published GUIDs are missing or disagree with it.
+# The value of two sources wins. If no two agree, the permission has none.
+
+[[reference_ids]]
+permission = "AgentIdUser.ReadWrite.All"
+application = "b782c9ad-6f2b-4894-a21b-72bf22417f0a"
+delegated = "ad57fb88-4658-4fd6-ab7d-e43184b08e4e"
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/concepts/permissions-reference.md"
+
+[[reference_ids]]
+permission = "AgentIdUser.ReadWrite.IdentityParentedBy"
+application = "4aa6e624-eee0-40ab-bdd8-f9639038a614"
+delegated = "52a417d9-0b3c-4466-9a3b-66960de73d74"
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/concepts/permissions-reference.md"
+
+[[reference_ids]]
+permission = "AgentIdentity.CreateAsManager"
+application = "4c390976-b2b7-42e0-9187-c6be3bead001"
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/concepts/permissions-reference.md"
+
+[[reference_ids]]
+permission = "AgentIdentity.ReadWrite.All"
+application = "dcf7150a-88d4-4fe6-9be1-c2744c455397"
+delegated = "4a4facd5-0ee1-49b7-a5b2-fdcc2491685e"
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/concepts/permissions-reference.md"
+
+[[reference_ids]]
+permission = "AppRegistration.Create"
+application = "080b5a9f-6dee-4e28-963e-5f258cc23d1d"
+delegated = "b6401655-48ed-42aa-a4a5-298795b1e984"
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/concepts/permissions-reference.md"
+
+[[reference_ids]]
+permission = "Contacts-OnPremisesSyncBehavior.ReadWrite.All"
+application = "c8948c23-e66b-42db-83fd-770b71ab78d2"
+delegated = "1e4c6c41-0803-4f52-85ef-0a5d63ad8670"
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/concepts/permissions-reference.md"
+
+[[reference_ids]]
+permission = "CopilotCostManagement.Read.All"
+application = "f033faa1-6d51-46ba-824a-ad86f514eed1"
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/concepts/permissions-reference.md"
+
+[[reference_ids]]
+permission = "CopilotPolicySettings.Read"
+application = "556d5e2e-1081-4452-8147-26c3a1b06f58"
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/concepts/permissions-reference.md"
+
+[[reference_ids]]
+permission = "CopilotPolicySettings.ReadWrite"
+application = "cc147c17-b8e8-4d3f-9f94-aa9e279a079a"
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/concepts/permissions-reference.md"
+
+[[reference_ids]]
+permission = "Group-NestingSupport.ReadWrite.All"
+application = "2d53948b-d2c5-4008-9c4e-6361bf192555"
+delegated = "afc507db-8793-4d2f-999d-6e34cff02b7c"
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/concepts/permissions-reference.md"
+
+[[reference_ids]]
+permission = "Policy.Read.B2BManagementPolicy"
+application = "227900ff-df89-40f8-90e2-8157cf6995d5"
+delegated = "4b293250-121d-4cb4-acc7-5280438c18a6"
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/concepts/permissions-reference.md"
+
+[[reference_ids]]
+permission = "Policy.ReadWrite.B2BManagementPolicy"
+application = "886bd2d9-5b8b-4b49-adea-ca75fb50d9ef"
+delegated = "723c4a0c-85b0-4a02-bb2a-c9eb07959de9"
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/concepts/permissions-reference.md"
+
+[[reference_ids]]
+permission = "TeamsAppInstallation.ReadSelectedForChat"
+delegated = "0f3420c2-c6ec-46de-ab72-fd51267087d5"
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/concepts/permissions-reference.md"
+
+[[reference_ids]]
+permission = "TeamsAppInstallation.ReadSelectedForTeam"
+delegated = "b55df1c0-db20-435b-aef2-afe6ed487e16"
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/concepts/permissions-reference.md"
+
+[[reference_ids]]
+permission = "TeamsAppInstallation.ReadSelectedForUser"
+delegated = "fe2e4e1d-101f-4fb2-9cb1-9d6659db45d4"
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/concepts/permissions-reference.md"
+
+[[reference_ids]]
+permission = "TeamsAppInstallation.ReadWriteSelectedForChat"
+delegated = "690aa3b6-4b71-41c2-a990-77a8c4768d2b"
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/concepts/permissions-reference.md"
+
+[[reference_ids]]
+permission = "TeamsAppInstallation.ReadWriteSelectedForTeam"
+delegated = "9131c833-9a49-4c54-b38f-615ecfc4fc69"
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/concepts/permissions-reference.md"
+
+[[reference_ids]]
+permission = "WindowsUpdates.Read.All"
+application = "50a8bf5f-b06a-4ac7-881f-3ca0c4be7550"
+delegated = "e09fef2d-bf5e-4439-affa-7c48d23bb1c2"
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/concepts/permissions-reference.md"
+
+# The pages name these permissions, and the files with the permissions lack them, so their texts are written here. The
+# file with the deployments has them only as hidden entries, which are not used.
+
+[[added_permissions]]
+name = "User.Create"
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/concepts/permissions-reference.md"
+
+[added_permissions.application]
+id = "4240f680-4f73-4082-a766-aa916a2dc9b3"
+displayName = "Add new users"
+description = "The app can add users to the directory by itself."
+
+[added_permissions.delegated]
+id = "d8ce6a2a-46ff-438e-96bc-020f23870a55"
+type = "Admin"
+adminConsentDisplayName = "Add new users"
+adminConsentDescription = "The app can add users to the directory for the user who is signed in."
+
+[[added_permissions]]
+name = "User.ReadUpdate.All"
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/concepts/permissions-reference.md"
+
+[added_permissions.application]
+id = "5639c449-cfd9-4088-bc48-3e16da108bf8"
+displayName = "View and change users"
+description = "The app can view users and change their properties by itself."
+
+[added_permissions.delegated]
+id = "f8b099f1-a6ce-4e00-8fff-5f783ff4faeb"
+type = "Admin"
+adminConsentDisplayName = "View and change users"
+adminConsentDescription = "The app can view users and change their properties for the user who is signed in."
+
+# published says why the published row of an operation is not used: it is missing, it belongs to another operation, or
+# it is replaced because it is wrong or incomplete. Then reason and source say where the permissions come from. In an
+# alternative, & joins the permissions that are needed together, and the first alternative has the fewest rights.
+# inferred holds broader alternatives that the source does not name. added holds what the page names and the published
+# row lacks.
+#
+# A path in which appId names the object is the same operation as the one with {id}. /$count at the end needs the
+# permissions of its list, and so does a cast to one type, except for the deleted items.
+
+[[operations]]
+path = "/$batch"
+methods = ["POST"]
+published = "missing"
+reason = "Each item needs the permissions of its own operation, and Microsoft publishes none for the batch itself."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/concepts/json-batching.md"
+valid_token = true
+
+[[operations]]
+path = "/applications"
+methods = ["GET", "POST"]
+
+[[operations]]
+path = "/applications/delta"
+methods = ["GET"]
+
+[[operations]]
+path = "/applications/{id}"
+methods = ["DELETE", "GET", "PATCH"]
+
+[[operations]]
+path = "/applications/{id}/addPassword"
+methods = ["POST"]
+
+[[operations]]
+path = "/applications/{id}/owners"
+methods = ["GET"]
+
+[[operations]]
+path = "/applications/{id}/owners/$ref"
+methods = ["POST"]
+published = "replaced"
+reason = "The published row also lists permissions that only read. The table of the page names Application.ReadWrite.OwnedBy with Directory.Read.All, but a note there says that the first is not sufficient to add an owner."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/application-post-owners.md"
+application = [
+    "Application.ReadWrite.All & Directory.Read.All",
+    "Directory.ReadWrite.All",
+]
+delegated = [
+    "Application.ReadWrite.All & Directory.Read.All",
+    "Directory.ReadWrite.All",
+]
+
+[[operations]]
+path = "/applications/{id}/owners/{id}/$ref"
+methods = ["DELETE"]
+
+[[operations]]
+path = "/applications/{id}/removePassword"
+methods = ["POST"]
+
+[[operations]]
+path = "/directory/deletedItems/microsoft.graph.application"
+methods = ["GET"]
+published = "missing"
+reason = "The page names the least permission for each type."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/directory-deleteditems-list.md"
+application = ["Application.Read.All"]
+delegated = ["Application.Read.All"]
+
+[operations.inferred]
+application = [
+    "Application.ReadWrite.All",
+    "Directory.Read.All",
+    "Directory.ReadWrite.All",
+]
+delegated = [
+    "Application.ReadWrite.All",
+    "Directory.Read.All",
+    "Directory.ReadWrite.All",
+]
+
+[[operations]]
+path = "/directory/deletedItems/microsoft.graph.group"
+methods = ["GET"]
+published = "missing"
+reason = "The page names the least permission for each type."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/directory-deleteditems-list.md"
+application = ["Group.Read.All"]
+delegated = ["Group.Read.All"]
+
+[operations.inferred]
+application = [
+    "Group.ReadWrite.All",
+    "Directory.Read.All",
+    "Directory.ReadWrite.All",
+]
+delegated = [
+    "Group.ReadWrite.All",
+    "Directory.Read.All",
+    "Directory.ReadWrite.All",
+]
+
+[[operations]]
+path = "/directory/deletedItems/microsoft.graph.servicePrincipal"
+methods = ["GET"]
+published = "missing"
+reason = "The page names the least permission for each type."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/directory-deleteditems-list.md"
+application = ["Application.Read.All"]
+delegated = ["Application.Read.All"]
+
+[operations.inferred]
+application = [
+    "Application.ReadWrite.All",
+    "Directory.Read.All",
+    "Directory.ReadWrite.All",
+]
+delegated = [
+    "Application.ReadWrite.All",
+    "Directory.Read.All",
+    "Directory.ReadWrite.All",
+]
+
+[[operations]]
+path = "/directory/deletedItems/microsoft.graph.user"
+methods = ["GET"]
+published = "missing"
+reason = "The page names the least permission for each type."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/directory-deleteditems-list.md"
+application = ["User.Read.All"]
+delegated = ["User.Read.All"]
+
+[operations.inferred]
+application = [
+    "User.ReadWrite.All",
+    "Directory.Read.All",
+    "Directory.ReadWrite.All",
+]
+delegated = [
+    "User.ReadWrite.All",
+    "Directory.Read.All",
+    "Directory.ReadWrite.All",
+]
+
+[[operations]]
+path = "/directory/deletedItems/{id}"
+methods = ["DELETE"]
+published = "missing"
+reason = "The page names the least permission for each type. An app-only token cannot delete a group permanently."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/directory-deleteditems-delete.md"
+
+[operations.by_type.application]
+application = ["Application.ReadWrite.OwnedBy"]
+delegated = ["Application.ReadWrite.All"]
+
+[operations.by_type.application.inferred]
+application = ["Application.ReadWrite.All"]
+
+[operations.by_type.group]
+application = []
+delegated = ["Group.ReadWrite.All"]
+
+[operations.by_type.servicePrincipal]
+application = ["Application.ReadWrite.OwnedBy"]
+delegated = ["Application.ReadWrite.All"]
+
+[operations.by_type.servicePrincipal.inferred]
+application = ["Application.ReadWrite.All"]
+
+[operations.by_type.user]
+application = ["User.DeleteRestore.All"]
+delegated = ["User.DeleteRestore.All"]
+
+[[operations]]
+path = "/directory/deletedItems/{id}"
+methods = ["GET"]
+published = "missing"
+reason = "The page names the least permission for each type."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/directory-deleteditems-get.md"
+
+[operations.by_type.application]
+application = ["Application.Read.All"]
+delegated = ["Application.Read.All"]
+
+[operations.by_type.application.inferred]
+application = [
+    "Application.ReadWrite.All",
+    "Directory.Read.All",
+    "Directory.ReadWrite.All",
+]
+delegated = [
+    "Application.ReadWrite.All",
+    "Directory.Read.All",
+    "Directory.ReadWrite.All",
+]
+
+[operations.by_type.group]
+application = ["Group.Read.All"]
+delegated = ["Group.Read.All"]
+
+[operations.by_type.group.inferred]
+application = [
+    "Group.ReadWrite.All",
+    "Directory.Read.All",
+    "Directory.ReadWrite.All",
+]
+delegated = [
+    "Group.ReadWrite.All",
+    "Directory.Read.All",
+    "Directory.ReadWrite.All",
+]
+
+[operations.by_type.servicePrincipal]
+application = ["Application.Read.All"]
+delegated = ["Application.Read.All"]
+
+[operations.by_type.servicePrincipal.inferred]
+application = [
+    "Application.ReadWrite.All",
+    "Directory.Read.All",
+    "Directory.ReadWrite.All",
+]
+delegated = [
+    "Application.ReadWrite.All",
+    "Directory.Read.All",
+    "Directory.ReadWrite.All",
+]
+
+[operations.by_type.user]
+application = ["User.Read.All"]
+delegated = ["User.Read.All"]
+
+[operations.by_type.user.inferred]
+application = [
+    "User.ReadWrite.All",
+    "Directory.Read.All",
+    "Directory.ReadWrite.All",
+]
+delegated = [
+    "User.ReadWrite.All",
+    "Directory.Read.All",
+    "Directory.ReadWrite.All",
+]
+
+[[operations]]
+path = "/directory/deletedItems/{id}/restore"
+methods = ["POST"]
+published = "replaced"
+reason = "The published row has the permissions for users and agents only, and does not tell the types apart."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/directory-deleteditems-restore.md"
+
+[operations.by_type.application]
+application = ["Application.ReadWrite.OwnedBy"]
+delegated = ["Application.ReadWrite.All"]
+
+[operations.by_type.application.inferred]
+application = ["Application.ReadWrite.All"]
+
+[operations.by_type.group]
+application = ["Group.ReadWrite.All"]
+delegated = ["Group.ReadWrite.All"]
+
+[operations.by_type.servicePrincipal]
+application = ["Application.ReadWrite.OwnedBy"]
+delegated = ["Application.ReadWrite.All"]
+
+[operations.by_type.servicePrincipal.inferred]
+application = ["Application.ReadWrite.All"]
+
+[operations.by_type.user]
+application = ["User.DeleteRestore.All"]
+delegated = ["User.DeleteRestore.All"]
+
+[[operations]]
+path = "/directoryObjects/getByIds"
+methods = ["POST"]
+
+[[operations]]
+path = "/directoryObjects/{id}"
+methods = ["GET"]
+
+[[operations]]
+path = "/directoryObjects/{id}/checkMemberGroups"
+methods = ["POST"]
+published = "replaced"
+reason = "The published row mixes the permissions for every type of object, and lists halves of required pairs alone."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/directoryobject-checkmembergroups.md"
+application = ["Directory.Read.All", "Directory.ReadWrite.All"]
+delegated = ["Directory.Read.All", "Directory.ReadWrite.All"]
+
+[[operations]]
+path = "/directoryObjects/{id}/checkMemberObjects"
+methods = ["POST"]
+published = "replaced"
+reason = "The published row mixes the permissions for every type of object, and lists halves of required pairs alone."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/directoryobject-checkmemberobjects.md"
+application = ["Directory.Read.All", "Directory.ReadWrite.All"]
+delegated = ["Directory.Read.All", "Directory.ReadWrite.All"]
+
+[[operations]]
+path = "/directoryObjects/{id}/getMemberGroups"
+methods = ["POST"]
+published = "replaced"
+reason = "The published row mixes the permissions for every type of object, and lists halves of required pairs alone."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/directoryobject-getmembergroups.md"
+application = ["Directory.Read.All"]
+delegated = ["Directory.Read.All"]
+
+[operations.inferred]
+application = ["Directory.ReadWrite.All"]
+delegated = ["Directory.ReadWrite.All"]
+
+[[operations]]
+path = "/directoryObjects/{id}/getMemberObjects"
+methods = ["POST"]
+published = "replaced"
+reason = "The published row mixes the permissions for every type of object, and lists halves of required pairs alone."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/directoryobject-getmemberobjects.md"
+application = ["Directory.Read.All", "Directory.ReadWrite.All"]
+delegated = ["Directory.Read.All", "Directory.ReadWrite.All"]
+
+[[operations]]
+path = "/groups"
+methods = ["GET", "POST"]
+
+[[operations]]
+path = "/groups/delta"
+methods = ["GET"]
+
+[[operations]]
+path = "/groups/{id}"
+methods = ["DELETE", "GET", "PATCH"]
+
+[[operations]]
+path = "/groups/{id}/appRoleAssignments"
+methods = ["POST"]
+published = "replaced"
+reason = "The published row lists half of the required pair alone."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/group-post-approleassignments.md"
+application = ["AppRoleAssignment.ReadWrite.All & Group.Read.All"]
+delegated = ["AppRoleAssignment.ReadWrite.All & Group.Read.All"]
+
+[[operations]]
+path = "/groups/{id}/appRoleAssignments"
+methods = ["GET"]
+
+[[operations]]
+path = "/groups/{id}/appRoleAssignments/{id}"
+methods = ["DELETE"]
+published = "replaced"
+reason = "The published row lists half of the required pair alone."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/group-delete-approleassignments.md"
+application = ["AppRoleAssignment.ReadWrite.All & Group.Read.All"]
+delegated = ["AppRoleAssignment.ReadWrite.All & Group.Read.All"]
+
+[[operations]]
+path = "/groups/{id}/checkMemberGroups"
+methods = ["POST"]
+published = "replaced"
+reason = "The published row mixes the permissions for every type of object, and lists halves of required pairs alone."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/directoryobject-checkmembergroups.md"
+application = [
+    "GroupMember.Read.All",
+    "Group.Read.All",
+    "Directory.Read.All",
+    "Group.ReadWrite.All",
+    "Directory.ReadWrite.All",
+]
+delegated = [
+    "GroupMember.Read.All",
+    "Group.Read.All",
+    "Directory.Read.All",
+    "Group.ReadWrite.All",
+    "Directory.ReadWrite.All",
+]
+
+[[operations]]
+path = "/groups/{id}/checkMemberObjects"
+methods = ["POST"]
+published = "replaced"
+reason = "The published row mixes the permissions for every type of object, and lists halves of required pairs alone."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/directoryobject-checkmemberobjects.md"
+application = [
+    "GroupMember.Read.All",
+    "Group.Read.All",
+    "Directory.Read.All",
+    "Group.ReadWrite.All",
+    "Directory.ReadWrite.All",
+]
+delegated = [
+    "GroupMember.Read.All",
+    "Group.Read.All",
+    "Directory.Read.All",
+    "Group.ReadWrite.All",
+    "Directory.ReadWrite.All",
+]
+
+[[operations]]
+path = "/groups/{id}/getMemberGroups"
+methods = ["POST"]
+published = "replaced"
+reason = "The published row mixes the permissions for every type of object, and lists halves of required pairs alone."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/directoryobject-getmembergroups.md"
+application = [
+    "GroupMember.Read.All",
+    "Group.Read.All",
+    "Directory.Read.All",
+    "Group.ReadWrite.All",
+    "Directory.ReadWrite.All",
+]
+delegated = [
+    "GroupMember.Read.All",
+    "Group.Read.All",
+    "Directory.Read.All",
+    "Group.ReadWrite.All",
+    "Directory.ReadWrite.All",
+]
+
+[[operations]]
+path = "/groups/{id}/getMemberObjects"
+methods = ["POST"]
+published = "replaced"
+reason = "The published row mixes the permissions for every type of object, and lists halves of required pairs alone."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/directoryobject-getmemberobjects.md"
+application = [
+    "GroupMember.Read.All",
+    "Group.Read.All",
+    "Directory.Read.All",
+    "Group.ReadWrite.All",
+    "Directory.ReadWrite.All",
+]
+delegated = [
+    "GroupMember.Read.All",
+    "Group.Read.All",
+    "Directory.Read.All",
+    "Group.ReadWrite.All",
+    "Directory.ReadWrite.All",
+]
+
+[[operations]]
+path = "/groups/{id}/memberOf"
+methods = ["GET"]
+
+[[operations]]
+path = "/groups/{id}/members"
+methods = ["GET"]
+
+[[operations]]
+path = "/groups/{id}/members/$ref"
+methods = ["POST"]
+published = "missing"
+reason = "The page names the least permissions for each type of new member."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/group-post-members.md"
+
+[operations.by_type.group]
+application = ["GroupMember.ReadWrite.All"]
+delegated = ["GroupMember.ReadWrite.All"]
+
+[operations.by_type.group.inferred]
+application = ["Group.ReadWrite.All", "Directory.ReadWrite.All"]
+delegated = ["Group.ReadWrite.All", "Directory.ReadWrite.All"]
+
+[operations.by_type.servicePrincipal]
+application = ["GroupMember.ReadWrite.All & Application.ReadWrite.All"]
+delegated = ["GroupMember.ReadWrite.All & Application.ReadWrite.All"]
+
+[operations.by_type.servicePrincipal.inferred]
+application = [
+    "Group.ReadWrite.All & Application.ReadWrite.All",
+    "Directory.ReadWrite.All",
+]
+delegated = [
+    "Group.ReadWrite.All & Application.ReadWrite.All",
+    "Directory.ReadWrite.All",
+]
+
+[operations.by_type.user]
+application = ["GroupMember.ReadWrite.All"]
+delegated = ["GroupMember.ReadWrite.All"]
+
+[operations.by_type.user.inferred]
+application = ["Group.ReadWrite.All", "Directory.ReadWrite.All"]
+delegated = ["Group.ReadWrite.All", "Directory.ReadWrite.All"]
+
+[[operations]]
+path = "/groups/{id}/members/{id}"
+methods = ["DELETE"]
+published = "other"
+reason = "This deletes the member itself, so it needs the permission to remove the member and the one to delete an object of its type. The page names only the pair for a user."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/group-delete-members.md"
+
+[operations.by_type.group]
+application = []
+delegated = []
+
+[operations.by_type.group.inferred]
+application = ["Group.ReadWrite.All"]
+delegated = ["Group.ReadWrite.All"]
+
+[operations.by_type.servicePrincipal]
+application = []
+delegated = []
+
+[operations.by_type.servicePrincipal.inferred]
+application = [
+    "GroupMember.ReadWrite.All & Application.ReadWrite.All",
+    "Group.ReadWrite.All & Application.ReadWrite.All",
+    "Directory.ReadWrite.All",
+]
+delegated = [
+    "GroupMember.ReadWrite.All & Application.ReadWrite.All",
+    "Group.ReadWrite.All & Application.ReadWrite.All",
+    "Directory.ReadWrite.All",
+]
+
+[operations.by_type.user]
+application = ["GroupMember.ReadWrite.All & User.ReadWrite.All"]
+delegated = ["GroupMember.ReadWrite.All & User.ReadWrite.All"]
+
+[operations.by_type.user.inferred]
+application = [
+    "Group.ReadWrite.All & User.ReadWrite.All",
+    "Directory.ReadWrite.All & User.ReadWrite.All",
+]
+delegated = [
+    "Group.ReadWrite.All & User.ReadWrite.All",
+    "Directory.ReadWrite.All & User.ReadWrite.All",
+]
+
+[[operations]]
+path = "/groups/{id}/members/{id}/$ref"
+methods = ["DELETE"]
+
+[[operations]]
+path = "/groups/{id}/owners"
+methods = ["GET"]
+
+[[operations]]
+path = "/groups/{id}/owners/$ref"
+methods = ["POST"]
+
+[[operations]]
+path = "/groups/{id}/owners/{id}/$ref"
+methods = ["DELETE"]
+
+[[operations]]
+path = "/groups/{id}/transitiveMemberOf"
+methods = ["GET"]
+
+[[operations]]
+path = "/groups/{id}/transitiveMembers"
+methods = ["GET"]
+
+[[operations]]
+path = "/me"
+methods = ["PATCH"]
+published = "missing"
+reason = "This is the update of a user for the signed-in user."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/user-update.md"
+like = "/users/{id}"
+
+[[operations]]
+path = "/me"
+methods = ["GET"]
+reason = "The text of the page names these permissions, and the published row lacks them."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/user-get.md"
+
+[operations.added]
+delegated = [
+    "User-Mail.ReadWrite.All",
+    "User-PasswordProfile.ReadWrite.All",
+    "User-Phone.ReadWrite.All",
+]
+
+[[operations]]
+path = "/me/checkMemberGroups"
+methods = ["POST"]
+published = "replaced"
+reason = "The published row mixes the permissions for every type of object, and lists halves of required pairs alone."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/directoryobject-checkmembergroups.md"
+application = []
+delegated = [
+    "User.Read",
+    "User.ReadBasic.All & GroupMember.Read.All",
+    "User.Read.All & GroupMember.Read.All",
+    "User.ReadBasic.All & Group.Read.All",
+    "User.Read.All & Group.Read.All",
+    "Directory.Read.All",
+]
+
+[operations.inferred]
+delegated = ["Directory.ReadWrite.All"]
+
+[[operations]]
+path = "/me/checkMemberObjects"
+methods = ["POST"]
+published = "replaced"
+reason = "The published row mixes the permissions for every type of object, and lists halves of required pairs alone."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/directoryobject-checkmemberobjects.md"
+application = []
+delegated = [
+    "User.Read",
+    "User.Read.All",
+    "Directory.Read.All",
+    "User.ReadWrite.All",
+    "Directory.ReadWrite.All",
+]
+
+[[operations]]
+path = "/me/getMemberGroups"
+methods = ["POST"]
+published = "replaced"
+reason = "The published row mixes the permissions for every type of object, and lists halves of required pairs alone. The page has the pairs with User.Read only in a hidden comment."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/directoryobject-getmembergroups.md"
+application = []
+delegated = [
+    "User.ReadBasic.All & GroupMember.Read.All",
+    "User.Read.All & GroupMember.Read.All",
+    "User.ReadBasic.All & Group.Read.All",
+    "User.Read.All & Group.Read.All",
+    "Directory.Read.All",
+]
+
+[operations.inferred]
+delegated = [
+    "Directory.ReadWrite.All",
+    { permissions = "User.Read & GroupMember.Read.All", reach = "signedInUser" },
+    { permissions = "User.Read & Group.Read.All", reach = "signedInUser" },
+]
+
+[[operations]]
+path = "/me/getMemberObjects"
+methods = ["POST"]
+published = "replaced"
+reason = "The published row mixes the permissions for every type of object, and lists halves of required pairs alone."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/directoryobject-getmemberobjects.md"
+application = []
+delegated = [
+    "User.Read",
+    "User.Read.All",
+    "Directory.Read.All",
+    "User.ReadWrite.All",
+    "Directory.ReadWrite.All",
+]
+
+[[operations]]
+path = "/me/memberOf"
+methods = ["GET"]
+
+[[operations]]
+path = "/me/ownedObjects"
+methods = ["GET"]
+
+[[operations]]
+path = "/me/revokeSignInSessions"
+methods = ["POST"]
+
+[[operations]]
+path = "/me/transitiveMemberOf"
+methods = ["GET"]
+
+[[operations]]
+path = "/oauth2PermissionGrants"
+methods = ["GET", "POST"]
+
+[[operations]]
+path = "/oauth2PermissionGrants/{id}"
+methods = ["DELETE", "GET", "PATCH"]
+
+[[operations]]
+path = "/organization"
+methods = ["GET"]
+published = "replaced"
+reason = "The page does not name five permissions of the published row. The description of User.Read.All includes company properties, and those of the four for Intune do not."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/organization-list.md"
+application = [
+    "Organization.Read.All",
+    "Directory.Read.All",
+    "Organization.ReadWrite.All",
+    "Directory.ReadWrite.All",
+]
+delegated = [
+    "User.Read",
+    "Organization.Read.All",
+    "Directory.Read.All",
+    "Organization.ReadWrite.All",
+    "Directory.ReadWrite.All",
+]
+
+[operations.inferred]
+application = ["User.Read.All"]
+delegated = ["User.Read.All"]
+
+[[operations]]
+path = "/organization/{id}"
+methods = ["GET"]
+published = "replaced"
+reason = "The page does not name five permissions of the published row, and it lacks those that the page names. The description of User.Read.All includes company properties, and those of the four for Intune do not."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/organization-get.md"
+application = [
+    "Organization.Read.All",
+    "Directory.Read.All",
+    "Organization.ReadWrite.All",
+    "Directory.ReadWrite.All",
+]
+delegated = [
+    "User.Read",
+    "Organization.Read.All",
+    "Directory.Read.All",
+    "Organization.ReadWrite.All",
+    "Directory.ReadWrite.All",
+]
+
+[operations.inferred]
+application = ["User.Read.All"]
+delegated = ["User.Read.All"]
+
+[[operations]]
+path = "/servicePrincipals"
+methods = ["GET", "POST"]
+
+[[operations]]
+path = "/servicePrincipals/delta"
+methods = ["GET"]
+
+[[operations]]
+path = "/servicePrincipals/{id}"
+methods = ["DELETE", "GET", "PATCH"]
+
+[[operations]]
+path = "/servicePrincipals/{id}/appRoleAssignedTo"
+methods = ["POST"]
+published = "replaced"
+reason = "The published row also lists permissions that only read."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/serviceprincipal-post-approleassignedto.md"
+application = [
+    "AppRoleAssignment.ReadWrite.All & Application.Read.All",
+    "AppRoleAssignment.ReadWrite.All & Directory.Read.All",
+    "Application.ReadWrite.All",
+]
+delegated = [
+    "AppRoleAssignment.ReadWrite.All & Application.Read.All",
+    "AppRoleAssignment.ReadWrite.All & Directory.Read.All",
+    "Application.ReadWrite.All",
+]
+
+[[operations]]
+path = "/servicePrincipals/{id}/appRoleAssignedTo"
+methods = ["GET"]
+
+[[operations]]
+path = "/servicePrincipals/{id}/appRoleAssignedTo/{id}"
+methods = ["DELETE"]
+
+[[operations]]
+path = "/servicePrincipals/{id}/appRoleAssignments"
+methods = ["POST"]
+published = "replaced"
+reason = "The published row also lists permissions that only read."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/serviceprincipal-post-approleassignments.md"
+application = [
+    "AppRoleAssignment.ReadWrite.All & Application.Read.All",
+    "AppRoleAssignment.ReadWrite.All & Directory.Read.All",
+    "Application.ReadWrite.All",
+]
+delegated = [
+    "AppRoleAssignment.ReadWrite.All & Application.Read.All",
+    "AppRoleAssignment.ReadWrite.All & Directory.Read.All",
+    "Application.ReadWrite.All",
+]
+
+[[operations]]
+path = "/servicePrincipals/{id}/appRoleAssignments"
+methods = ["GET"]
+
+[[operations]]
+path = "/servicePrincipals/{id}/appRoleAssignments/{id}"
+methods = ["DELETE"]
+
+[[operations]]
+path = "/servicePrincipals/{id}/checkMemberGroups"
+methods = ["POST"]
+published = "replaced"
+reason = "The published row mixes the permissions for every type of object, and lists halves of required pairs alone."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/directoryobject-checkmembergroups.md"
+application = [
+    "Application.Read.All",
+    "Directory.Read.All",
+    "Application.ReadWrite.All",
+    "Directory.ReadWrite.All",
+]
+delegated = [
+    "Application.Read.All",
+    "Directory.Read.All",
+    "Application.ReadWrite.All",
+    "Directory.ReadWrite.All",
+]
+
+[[operations]]
+path = "/servicePrincipals/{id}/checkMemberObjects"
+methods = ["POST"]
+published = "replaced"
+reason = "The published row mixes the permissions for every type of object, and lists halves of required pairs alone."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/directoryobject-checkmemberobjects.md"
+application = [
+    "Application.Read.All",
+    "Directory.Read.All",
+    "Application.ReadWrite.All",
+    "Directory.ReadWrite.All",
+]
+delegated = [
+    "Application.Read.All",
+    "Directory.Read.All",
+    "Application.ReadWrite.All",
+    "Directory.ReadWrite.All",
+]
+
+[[operations]]
+path = "/servicePrincipals/{id}/getMemberGroups"
+methods = ["POST"]
+published = "replaced"
+reason = "The published row mixes the permissions for every type of object, and lists halves of required pairs alone."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/directoryobject-getmembergroups.md"
+application = [
+    "Application.Read.All",
+    "Directory.Read.All",
+    "Application.ReadWrite.All",
+    "Directory.ReadWrite.All",
+]
+delegated = [
+    "Application.Read.All",
+    "Directory.Read.All",
+    "Application.ReadWrite.All",
+    "Directory.ReadWrite.All",
+]
+
+[[operations]]
+path = "/servicePrincipals/{id}/getMemberObjects"
+methods = ["POST"]
+published = "replaced"
+reason = "The published row mixes the permissions for every type of object, and lists halves of required pairs alone."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/directoryobject-getmemberobjects.md"
+application = [
+    "Application.Read.All",
+    "Directory.Read.All",
+    "Application.ReadWrite.All",
+    "Directory.ReadWrite.All",
+]
+delegated = [
+    "Application.Read.All",
+    "Directory.Read.All",
+    "Application.ReadWrite.All",
+    "Directory.ReadWrite.All",
+]
+
+[[operations]]
+path = "/servicePrincipals/{id}/memberOf"
+methods = ["GET"]
+
+[[operations]]
+path = "/servicePrincipals/{id}/owners"
+methods = ["GET"]
+
+[[operations]]
+path = "/servicePrincipals/{id}/owners/$ref"
+methods = ["POST"]
+published = "replaced"
+reason = "The published row also lists permissions that only read."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/serviceprincipal-post-owners.md"
+application = [
+    { permissions = "Application.ReadWrite.OwnedBy & Directory.Read.All", reach = "ownedByClient" },
+    "Application.ReadWrite.All & Directory.Read.All",
+    "Directory.ReadWrite.All",
+]
+delegated = [
+    "Application.ReadWrite.All & Directory.Read.All",
+    "Directory.ReadWrite.All",
+]
+
+[[operations]]
+path = "/servicePrincipals/{id}/owners/{id}/$ref"
+methods = ["DELETE"]
+
+[[operations]]
+path = "/servicePrincipals/{id}/transitiveMemberOf"
+methods = ["GET"]
+
+[[operations]]
+path = "/users"
+methods = ["GET"]
+reason = "The text of the page names these permissions, and the published row lacks them."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/user-list.md"
+
+[operations.added]
+application = [
+    "User-Mail.ReadWrite.All",
+    "User-PasswordProfile.ReadWrite.All",
+    "User-Phone.ReadWrite.All",
+]
+delegated = [
+    "User-Mail.ReadWrite.All",
+    "User-PasswordProfile.ReadWrite.All",
+    "User-Phone.ReadWrite.All",
+]
+
+[[operations]]
+path = "/users"
+methods = ["POST"]
+reason = "The page names the permission, and the published row lacks it."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/user-post-users.md"
+
+[operations.added]
+application = ["User.Create"]
+delegated = ["User.Create"]
+
+[[operations]]
+path = "/users/delta"
+methods = ["GET"]
+
+[[operations]]
+path = "/users/{id}"
+methods = ["GET"]
+reason = "The text of the page names these permissions, and the published row lacks them."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/user-get.md"
+
+[operations.added]
+application = [
+    "User-Mail.ReadWrite.All",
+    "User-PasswordProfile.ReadWrite.All",
+    "User-Phone.ReadWrite.All",
+]
+delegated = [
+    "User-Mail.ReadWrite.All",
+    "User-PasswordProfile.ReadWrite.All",
+    "User-Phone.ReadWrite.All",
+]
+
+[[operations]]
+path = "/users/{id}"
+methods = ["PATCH"]
+reason = "The page names the permission, and the published row lacks it."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/user-update.md"
+
+[operations.added]
+application = ["User.ReadUpdate.All"]
+delegated = ["User.ReadUpdate.All"]
+
+[[operations]]
+path = "/users/{id}"
+methods = ["DELETE"]
+
+[[operations]]
+path = "/users/{id}/appRoleAssignments"
+methods = ["GET", "POST"]
+
+[[operations]]
+path = "/users/{id}/appRoleAssignments/{id}"
+methods = ["DELETE"]
+
+[[operations]]
+path = "/users/{id}/checkMemberGroups"
+methods = ["POST"]
+published = "replaced"
+reason = "The published row mixes the permissions for every type of object, and lists halves of required pairs alone."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/directoryobject-checkmembergroups.md"
+application = [
+    "User.ReadBasic.All & GroupMember.Read.All",
+    "User.Read.All & GroupMember.Read.All",
+    "User.Read.All & Group.Read.All",
+    "Directory.Read.All",
+]
+delegated = [
+    "User.Read",
+    "User.ReadBasic.All & GroupMember.Read.All",
+    "User.Read.All & GroupMember.Read.All",
+    "User.ReadBasic.All & Group.Read.All",
+    "User.Read.All & Group.Read.All",
+    "Directory.Read.All",
+]
+
+[operations.inferred]
+application = ["Directory.ReadWrite.All"]
+delegated = ["Directory.ReadWrite.All"]
+
+[[operations]]
+path = "/users/{id}/checkMemberObjects"
+methods = ["POST"]
+published = "replaced"
+reason = "The published row mixes the permissions for every type of object, and lists halves of required pairs alone."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/directoryobject-checkmemberobjects.md"
+application = [
+    "User.ReadBasic.All & GroupMember.Read.All",
+    "User.Read.All",
+    "Directory.Read.All",
+    "User.ReadWrite.All",
+    "Directory.ReadWrite.All",
+]
+delegated = [
+    "User.Read",
+    "User.ReadBasic.All & GroupMember.Read.All",
+    "User.Read.All",
+    "Directory.Read.All",
+    "User.ReadWrite.All",
+    "Directory.ReadWrite.All",
+]
+
+[[operations]]
+path = "/users/{id}/directReports"
+methods = ["GET"]
+published = "replaced"
+reason = "The published row lists User.Read without the permission that it needs besides."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/user-list-directreports.md"
+application = [
+    "User.Read.All",
+    "Directory.Read.All",
+    "User.ReadWrite.All",
+    "Directory.ReadWrite.All",
+]
+delegated = [
+    { permissions = "User.Read & User.ReadBasic.All", reach = "every" },
+    "User.Read.All",
+    "Directory.Read.All",
+    "User.ReadWrite.All",
+    "Directory.ReadWrite.All",
+]
+
+[[operations]]
+path = "/users/{id}/getMemberGroups"
+methods = ["POST"]
+published = "replaced"
+reason = "The published row mixes the permissions for every type of object, and lists halves of required pairs alone. The page has the pairs with User.Read only in a hidden comment."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/directoryobject-getmembergroups.md"
+application = [
+    "User.ReadBasic.All & GroupMember.Read.All",
+    "User.Read.All & GroupMember.Read.All",
+    "User.ReadBasic.All & Group.Read.All",
+    "User.Read.All & Group.Read.All",
+    "Directory.Read.All",
+]
+delegated = [
+    "User.ReadBasic.All & GroupMember.Read.All",
+    "User.Read.All & GroupMember.Read.All",
+    "User.ReadBasic.All & Group.Read.All",
+    "User.Read.All & Group.Read.All",
+    "Directory.Read.All",
+]
+
+[operations.inferred]
+application = ["Directory.ReadWrite.All"]
+delegated = [
+    "Directory.ReadWrite.All",
+    { permissions = "User.Read & GroupMember.Read.All", reach = "signedInUser" },
+    { permissions = "User.Read & Group.Read.All", reach = "signedInUser" },
+]
+
+[[operations]]
+path = "/users/{id}/getMemberObjects"
+methods = ["POST"]
+published = "replaced"
+reason = "The published row mixes the permissions for every type of object, and lists halves of required pairs alone."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/directoryobject-getmemberobjects.md"
+application = [
+    "User.ReadBasic.All & GroupMember.Read.All",
+    "User.Read.All",
+    "Directory.Read.All",
+    "User.ReadWrite.All",
+    "Directory.ReadWrite.All",
+]
+delegated = [
+    "User.Read",
+    "User.ReadBasic.All & GroupMember.Read.All",
+    "User.Read.All",
+    "Directory.Read.All",
+    "User.ReadWrite.All",
+    "Directory.ReadWrite.All",
+]
+
+[[operations]]
+path = "/users/{id}/manager"
+methods = ["GET"]
+
+[[operations]]
+path = "/users/{id}/manager/$ref"
+methods = ["DELETE", "PUT"]
+
+[[operations]]
+path = "/users/{id}/memberOf"
+methods = ["GET"]
+reason = "The page names the permission, and the published row lacks it."
+source = "https://github.com/microsoftgraph/microsoft-graph-docs-contrib/blob/79d86eb17cf882c136cee0c7c3152b58f222aa93/api-reference/v1.0/api/user-list-memberof.md"
+
+[operations.added]
+delegated = ["User.Read.All"]
+
+[[operations]]
+path = "/users/{id}/ownedObjects"
+methods = ["GET"]
+
+[[operations]]
+path = "/users/{id}/revokeSignInSessions"
+methods = ["POST"]
+
+[[operations]]
+path = "/users/{id}/transitiveMemberOf"
+methods = ["GET"]

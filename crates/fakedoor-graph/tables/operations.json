@@ -1,0 +1,9045 @@
+[
+ {
+  "method": "POST",
+  "path": "/$batch",
+  "requirement": "validToken"
+ },
+ {
+  "method": "GET",
+  "path": "/applications",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Application.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.OwnedBy"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Application.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "POST",
+  "path": "/applications",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "AppRegistration.Create"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.OwnedBy"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "AppRegistration.Create"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/applications/delta",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Application.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.OwnedBy"
+      ],
+      "least": true,
+      "reach": "ownedByClient",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Application.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "DELETE",
+  "path": "/applications/{id}",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.OwnedBy"
+      ],
+      "least": true,
+      "reach": "ownedByClient",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/applications/{id}",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Application.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.OwnedBy"
+      ],
+      "least": true,
+      "reach": "ownedByClient",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Application.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "PATCH",
+  "path": "/applications/{id}",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.OwnedBy"
+      ],
+      "least": true,
+      "reach": "ownedByClient",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "HardDeletionSetting.ReadWrite.Enable"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": {
+       "properties": []
+      }
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "HardDeletionSetting.ReadWrite.Enable"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": {
+       "properties": []
+      }
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "POST",
+  "path": "/applications/{id}/addPassword",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.OwnedBy"
+      ],
+      "least": true,
+      "reach": "ownedByClient",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/applications/{id}/owners",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Application.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.OwnedBy"
+      ],
+      "least": true,
+      "reach": "ownedByClient",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Application.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "POST",
+  "path": "/applications/{id}/owners/$ref",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Application.ReadWrite.All",
+       "Directory.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Application.ReadWrite.All",
+       "Directory.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "DELETE",
+  "path": "/applications/{id}/owners/{id}/$ref",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.OwnedBy"
+      ],
+      "least": true,
+      "reach": "ownedByClient",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "POST",
+  "path": "/applications/{id}/removePassword",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.OwnedBy"
+      ],
+      "least": true,
+      "reach": "ownedByClient",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/directory/deletedItems/microsoft.graph.application",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Application.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Application.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/directory/deletedItems/microsoft.graph.group",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/directory/deletedItems/microsoft.graph.servicePrincipal",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Application.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Application.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/directory/deletedItems/microsoft.graph.user",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "DELETE",
+  "path": "/directory/deletedItems/{id}",
+  "requirement": {
+   "permissionsByType": {
+    "application": {
+     "application": [
+      {
+       "permissions": [
+        "Application.ReadWrite.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "Application.ReadWrite.OwnedBy"
+       ],
+       "least": true,
+       "reach": "ownedByClient",
+       "coverage": "everything"
+      }
+     ],
+     "delegated": [
+      {
+       "permissions": [
+        "Application.ReadWrite.All"
+       ],
+       "least": true,
+       "reach": "every",
+       "coverage": "everything"
+      }
+     ]
+    },
+    "group": {
+     "application": [],
+     "delegated": [
+      {
+       "permissions": [
+        "Group.ReadWrite.All"
+       ],
+       "least": true,
+       "reach": "every",
+       "coverage": "everything"
+      }
+     ]
+    },
+    "servicePrincipal": {
+     "application": [
+      {
+       "permissions": [
+        "Application.ReadWrite.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "Application.ReadWrite.OwnedBy"
+       ],
+       "least": true,
+       "reach": "ownedByClient",
+       "coverage": "everything"
+      }
+     ],
+     "delegated": [
+      {
+       "permissions": [
+        "Application.ReadWrite.All"
+       ],
+       "least": true,
+       "reach": "every",
+       "coverage": "everything"
+      }
+     ]
+    },
+    "user": {
+     "application": [
+      {
+       "permissions": [
+        "User.DeleteRestore.All"
+       ],
+       "least": true,
+       "reach": "every",
+       "coverage": "everything"
+      }
+     ],
+     "delegated": [
+      {
+       "permissions": [
+        "User.DeleteRestore.All"
+       ],
+       "least": true,
+       "reach": "every",
+       "coverage": "everything"
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/directory/deletedItems/{id}",
+  "requirement": {
+   "permissionsByType": {
+    "application": {
+     "application": [
+      {
+       "permissions": [
+        "Application.Read.All"
+       ],
+       "least": true,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "Application.ReadWrite.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "Directory.Read.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "Directory.ReadWrite.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      }
+     ],
+     "delegated": [
+      {
+       "permissions": [
+        "Application.Read.All"
+       ],
+       "least": true,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "Application.ReadWrite.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "Directory.Read.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "Directory.ReadWrite.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      }
+     ]
+    },
+    "group": {
+     "application": [
+      {
+       "permissions": [
+        "Directory.Read.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "Directory.ReadWrite.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "Group.Read.All"
+       ],
+       "least": true,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "Group.ReadWrite.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      }
+     ],
+     "delegated": [
+      {
+       "permissions": [
+        "Directory.Read.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "Directory.ReadWrite.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "Group.Read.All"
+       ],
+       "least": true,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "Group.ReadWrite.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      }
+     ]
+    },
+    "servicePrincipal": {
+     "application": [
+      {
+       "permissions": [
+        "Application.Read.All"
+       ],
+       "least": true,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "Application.ReadWrite.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "Directory.Read.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "Directory.ReadWrite.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      }
+     ],
+     "delegated": [
+      {
+       "permissions": [
+        "Application.Read.All"
+       ],
+       "least": true,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "Application.ReadWrite.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "Directory.Read.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "Directory.ReadWrite.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      }
+     ]
+    },
+    "user": {
+     "application": [
+      {
+       "permissions": [
+        "Directory.Read.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "Directory.ReadWrite.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "User.Read.All"
+       ],
+       "least": true,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "User.ReadWrite.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      }
+     ],
+     "delegated": [
+      {
+       "permissions": [
+        "Directory.Read.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "Directory.ReadWrite.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "User.Read.All"
+       ],
+       "least": true,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "User.ReadWrite.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "method": "POST",
+  "path": "/directory/deletedItems/{id}/restore",
+  "requirement": {
+   "permissionsByType": {
+    "application": {
+     "application": [
+      {
+       "permissions": [
+        "Application.ReadWrite.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "Application.ReadWrite.OwnedBy"
+       ],
+       "least": true,
+       "reach": "ownedByClient",
+       "coverage": "everything"
+      }
+     ],
+     "delegated": [
+      {
+       "permissions": [
+        "Application.ReadWrite.All"
+       ],
+       "least": true,
+       "reach": "every",
+       "coverage": "everything"
+      }
+     ]
+    },
+    "group": {
+     "application": [
+      {
+       "permissions": [
+        "Group.ReadWrite.All"
+       ],
+       "least": true,
+       "reach": "every",
+       "coverage": "everything"
+      }
+     ],
+     "delegated": [
+      {
+       "permissions": [
+        "Group.ReadWrite.All"
+       ],
+       "least": true,
+       "reach": "every",
+       "coverage": "everything"
+      }
+     ]
+    },
+    "servicePrincipal": {
+     "application": [
+      {
+       "permissions": [
+        "Application.ReadWrite.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "Application.ReadWrite.OwnedBy"
+       ],
+       "least": true,
+       "reach": "ownedByClient",
+       "coverage": "everything"
+      }
+     ],
+     "delegated": [
+      {
+       "permissions": [
+        "Application.ReadWrite.All"
+       ],
+       "least": true,
+       "reach": "every",
+       "coverage": "everything"
+      }
+     ]
+    },
+    "user": {
+     "application": [
+      {
+       "permissions": [
+        "User.DeleteRestore.All"
+       ],
+       "least": true,
+       "reach": "every",
+       "coverage": "everything"
+      }
+     ],
+     "delegated": [
+      {
+       "permissions": [
+        "User.DeleteRestore.All"
+       ],
+       "least": true,
+       "reach": "every",
+       "coverage": "everything"
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "method": "POST",
+  "path": "/directoryObjects/getByIds",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/directoryObjects/{id}",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "POST",
+  "path": "/directoryObjects/{id}/checkMemberGroups",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "POST",
+  "path": "/directoryObjects/{id}/checkMemberObjects",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "POST",
+  "path": "/directoryObjects/{id}/getMemberGroups",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "POST",
+  "path": "/directoryObjects/{id}/getMemberObjects",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/groups",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group-NestingSupport.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": {
+       "properties": []
+      }
+     },
+     {
+      "permissions": [
+       "Group-PreferredDataLocation.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": {
+       "properties": [
+        "preferredDataLocation"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "Group.ManageProtection.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     },
+     {
+      "permissions": [
+       "Group.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.ReadBasic.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "unnamed"
+     },
+     {
+      "permissions": [
+       "Group.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "GroupMember.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group-NestingSupport.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": {
+       "properties": []
+      }
+     },
+     {
+      "permissions": [
+       "Group-PreferredDataLocation.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": {
+       "properties": [
+        "preferredDataLocation"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "Group.ManageProtection.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     },
+     {
+      "permissions": [
+       "Group.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.ReadBasic.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "unnamed"
+     },
+     {
+      "permissions": [
+       "Group.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "GroupMember.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "POST",
+  "path": "/groups",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group-PreferredDataLocation.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": {
+       "properties": [
+        "preferredDataLocation"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "Group.Create"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group-PreferredDataLocation.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": {
+       "properties": [
+        "preferredDataLocation"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "Group.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/groups/delta",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group-NestingSupport.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": {
+       "properties": []
+      }
+     },
+     {
+      "permissions": [
+       "Group.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.ReadBasic.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "unnamed"
+     },
+     {
+      "permissions": [
+       "Group.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "GroupMember.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group-NestingSupport.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": {
+       "properties": []
+      }
+     },
+     {
+      "permissions": [
+       "Group.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.ReadBasic.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "unnamed"
+     },
+     {
+      "permissions": [
+       "Group.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "GroupMember.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "DELETE",
+  "path": "/groups/{id}",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Group.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Group.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/groups/{id}",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group-NestingSupport.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": {
+       "properties": []
+      }
+     },
+     {
+      "permissions": [
+       "Group-PreferredDataLocation.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": {
+       "properties": [
+        "preferredDataLocation"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "Group-XTenantIdentitySync.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     },
+     {
+      "permissions": [
+       "Group.ManageProtection.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     },
+     {
+      "permissions": [
+       "Group.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.ReadBasic.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     },
+     {
+      "permissions": [
+       "Group.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "GroupMember.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group-NestingSupport.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": {
+       "properties": []
+      }
+     },
+     {
+      "permissions": [
+       "Group-PreferredDataLocation.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": {
+       "properties": [
+        "preferredDataLocation"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "Group-XTenantIdentitySync.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     },
+     {
+      "permissions": [
+       "Group.ManageProtection.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     },
+     {
+      "permissions": [
+       "Group.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.ReadBasic.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     },
+     {
+      "permissions": [
+       "Group.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "GroupMember.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "PATCH",
+  "path": "/groups/{id}",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group-NestingSupport.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": {
+       "properties": []
+      }
+     },
+     {
+      "permissions": [
+       "Group-PreferredDataLocation.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": {
+       "properties": [
+        "preferredDataLocation"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "Group.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "HardDeletionSetting.ReadWrite.Enable"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": {
+       "properties": []
+      }
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group-NestingSupport.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": {
+       "properties": []
+      }
+     },
+     {
+      "permissions": [
+       "Group-PreferredDataLocation.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": {
+       "properties": [
+        "preferredDataLocation"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "Group.ManageProtection.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": {
+       "properties": [
+        "assignedLabels"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "Group.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "HardDeletionSetting.ReadWrite.Enable"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": {
+       "properties": []
+      }
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/groups/{id}/appRoleAssignments",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "AppRoleAssignment.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "AppRoleAssignment.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "POST",
+  "path": "/groups/{id}/appRoleAssignments",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "AppRoleAssignment.ReadWrite.All",
+       "Group.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "AppRoleAssignment.ReadWrite.All",
+       "Group.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "DELETE",
+  "path": "/groups/{id}/appRoleAssignments/{id}",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "AppRoleAssignment.ReadWrite.All",
+       "Group.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "AppRoleAssignment.ReadWrite.All",
+       "Group.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "POST",
+  "path": "/groups/{id}/checkMemberGroups",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "GroupMember.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "GroupMember.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "POST",
+  "path": "/groups/{id}/checkMemberObjects",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "GroupMember.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "GroupMember.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "POST",
+  "path": "/groups/{id}/getMemberGroups",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "GroupMember.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "GroupMember.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "POST",
+  "path": "/groups/{id}/getMemberObjects",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "GroupMember.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "GroupMember.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/groups/{id}/memberOf",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.ReadBasic.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     },
+     {
+      "permissions": [
+       "GroupMember.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     },
+     {
+      "permissions": [
+       "GroupMember.ReadBasic.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "unnamed"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.ReadBasic.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     },
+     {
+      "permissions": [
+       "GroupMember.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     },
+     {
+      "permissions": [
+       "GroupMember.ReadBasic.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "unnamed"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/groups/{id}/members",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.ReadBasic.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     },
+     {
+      "permissions": [
+       "Group.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "GroupMember.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     },
+     {
+      "permissions": [
+       "GroupMember.ReadBasic.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "unnamed"
+     },
+     {
+      "permissions": [
+       "GroupMember.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.ReadBasic.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     },
+     {
+      "permissions": [
+       "Group.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "GroupMember.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     },
+     {
+      "permissions": [
+       "GroupMember.ReadBasic.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "unnamed"
+     },
+     {
+      "permissions": [
+       "GroupMember.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "POST",
+  "path": "/groups/{id}/members/$ref",
+  "requirement": {
+   "permissionsByType": {
+    "group": {
+     "application": [
+      {
+       "permissions": [
+        "Directory.ReadWrite.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "Group.ReadWrite.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "GroupMember.ReadWrite.All"
+       ],
+       "least": true,
+       "reach": "every",
+       "coverage": "everything"
+      }
+     ],
+     "delegated": [
+      {
+       "permissions": [
+        "Directory.ReadWrite.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "Group.ReadWrite.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "GroupMember.ReadWrite.All"
+       ],
+       "least": true,
+       "reach": "every",
+       "coverage": "everything"
+      }
+     ]
+    },
+    "servicePrincipal": {
+     "application": [
+      {
+       "permissions": [
+        "Application.ReadWrite.All",
+        "Group.ReadWrite.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "Application.ReadWrite.All",
+        "GroupMember.ReadWrite.All"
+       ],
+       "least": true,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "Directory.ReadWrite.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      }
+     ],
+     "delegated": [
+      {
+       "permissions": [
+        "Application.ReadWrite.All",
+        "Group.ReadWrite.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "Application.ReadWrite.All",
+        "GroupMember.ReadWrite.All"
+       ],
+       "least": true,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "Directory.ReadWrite.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      }
+     ]
+    },
+    "user": {
+     "application": [
+      {
+       "permissions": [
+        "Directory.ReadWrite.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "Group.ReadWrite.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "GroupMember.ReadWrite.All"
+       ],
+       "least": true,
+       "reach": "every",
+       "coverage": "everything"
+      }
+     ],
+     "delegated": [
+      {
+       "permissions": [
+        "Directory.ReadWrite.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "Group.ReadWrite.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "GroupMember.ReadWrite.All"
+       ],
+       "least": true,
+       "reach": "every",
+       "coverage": "everything"
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "method": "DELETE",
+  "path": "/groups/{id}/members/{id}",
+  "requirement": {
+   "permissionsByType": {
+    "group": {
+     "application": [
+      {
+       "permissions": [
+        "Group.ReadWrite.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      }
+     ],
+     "delegated": [
+      {
+       "permissions": [
+        "Group.ReadWrite.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      }
+     ]
+    },
+    "servicePrincipal": {
+     "application": [
+      {
+       "permissions": [
+        "Application.ReadWrite.All",
+        "Group.ReadWrite.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "Application.ReadWrite.All",
+        "GroupMember.ReadWrite.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "Directory.ReadWrite.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      }
+     ],
+     "delegated": [
+      {
+       "permissions": [
+        "Application.ReadWrite.All",
+        "Group.ReadWrite.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "Application.ReadWrite.All",
+        "GroupMember.ReadWrite.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "Directory.ReadWrite.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      }
+     ]
+    },
+    "user": {
+     "application": [
+      {
+       "permissions": [
+        "Directory.ReadWrite.All",
+        "User.ReadWrite.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "Group.ReadWrite.All",
+        "User.ReadWrite.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "GroupMember.ReadWrite.All",
+        "User.ReadWrite.All"
+       ],
+       "least": true,
+       "reach": "every",
+       "coverage": "everything"
+      }
+     ],
+     "delegated": [
+      {
+       "permissions": [
+        "Directory.ReadWrite.All",
+        "User.ReadWrite.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "Group.ReadWrite.All",
+        "User.ReadWrite.All"
+       ],
+       "least": false,
+       "reach": "every",
+       "coverage": "everything"
+      },
+      {
+       "permissions": [
+        "GroupMember.ReadWrite.All",
+        "User.ReadWrite.All"
+       ],
+       "least": true,
+       "reach": "every",
+       "coverage": "everything"
+      }
+     ]
+    }
+   }
+  }
+ },
+ {
+  "method": "DELETE",
+  "path": "/groups/{id}/members/{id}/$ref",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "GroupMember.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "GroupMember.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/groups/{id}/owners",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "GroupMember.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "GroupMember.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "GroupMember.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "GroupMember.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "POST",
+  "path": "/groups/{id}/owners/$ref",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "DELETE",
+  "path": "/groups/{id}/owners/{id}/$ref",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/groups/{id}/transitiveMemberOf",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.ReadBasic.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     },
+     {
+      "permissions": [
+       "GroupMember.ReadBasic.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "unnamed"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.ReadBasic.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     },
+     {
+      "permissions": [
+       "GroupMember.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     },
+     {
+      "permissions": [
+       "GroupMember.ReadBasic.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "unnamed"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/groups/{id}/transitiveMembers",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.ReadBasic.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     },
+     {
+      "permissions": [
+       "Group.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "GroupMember.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     },
+     {
+      "permissions": [
+       "GroupMember.ReadBasic.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "unnamed"
+     },
+     {
+      "permissions": [
+       "GroupMember.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.ReadBasic.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     },
+     {
+      "permissions": [
+       "Group.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "GroupMember.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     },
+     {
+      "permissions": [
+       "GroupMember.ReadBasic.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "unnamed"
+     },
+     {
+      "permissions": [
+       "GroupMember.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/me",
+  "requirement": {
+   "permissions": {
+    "application": [],
+    "delegated": [
+     {
+      "permissions": [
+       "AgentIdUser.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "agentUsers",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "AgentIdUser.ReadWrite.IdentityParentedBy"
+      ],
+      "least": false,
+      "reach": "agentUsersOfBlueprint",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User-Mail.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": {
+       "properties": [
+        "id",
+        "otherMails"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User-PasswordProfile.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": {
+       "properties": [
+        "id",
+        "passwordProfile"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User-Phone.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": {
+       "properties": [
+        "businessPhones",
+        "id",
+        "mobilePhone"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User.Read"
+      ],
+      "least": true,
+      "reach": "signedInUser",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.ReadBasic.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": {
+       "properties": [
+        "displayName",
+        "givenName",
+        "id",
+        "mail",
+        "securityIdentifier",
+        "surname",
+        "userPrincipalName"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User.ReadBasic.All"
+      ],
+      "least": false,
+      "reach": "signedInUser",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.ReadWrite"
+      ],
+      "least": false,
+      "reach": "signedInUser",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "PATCH",
+  "path": "/me",
+  "requirement": {
+   "permissions": {
+    "application": [],
+    "delegated": [
+     {
+      "permissions": [
+       "AgentIdUser.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "agentUsers",
+      "coverage": {
+       "allExcept": [
+        "customSecurityAttributes",
+        "employeeLeaveDateTime",
+        "identities",
+        "passwordProfile"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "AgentIdUser.ReadWrite.IdentityParentedBy"
+      ],
+      "least": false,
+      "reach": "agentUsersOfBlueprint",
+      "coverage": {
+       "allExcept": [
+        "customSecurityAttributes",
+        "employeeLeaveDateTime",
+        "identities",
+        "passwordProfile"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": {
+       "allExcept": [
+        "customSecurityAttributes",
+        "employeeLeaveDateTime",
+        "identities",
+        "passwordProfile"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "HardDeletionSetting.ReadWrite.Enable"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": {
+       "properties": []
+      }
+     },
+     {
+      "permissions": [
+       "User-Mail.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": {
+       "properties": [
+        "otherMails"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User-PasswordProfile.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": {
+       "properties": [
+        "passwordProfile"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User-Phone.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": {
+       "properties": [
+        "businessPhones",
+        "mobilePhone"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User.EnableDisableAccount.All",
+       "User.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": {
+       "properties": [
+        "accountEnabled"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User.ManageIdentities.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": {
+       "properties": [
+        "identities"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User.ReadUpdate.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": {
+       "allExcept": [
+        "customSecurityAttributes",
+        "employeeLeaveDateTime",
+        "identities",
+        "passwordProfile"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User.ReadWrite"
+      ],
+      "least": false,
+      "reach": "signedInUser",
+      "coverage": {
+       "properties": [
+        "aboutMe",
+        "birthday",
+        "hireDate",
+        "interests",
+        "mobilePhone",
+        "mySite",
+        "pastProjects",
+        "preferredName",
+        "responsibilities",
+        "schools",
+        "skills"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": {
+       "allExcept": [
+        "customSecurityAttributes",
+        "employeeLeaveDateTime",
+        "identities",
+        "passwordProfile"
+       ]
+      }
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "POST",
+  "path": "/me/checkMemberGroups",
+  "requirement": {
+   "permissions": {
+    "application": [],
+    "delegated": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.Read.All",
+       "User.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.Read.All",
+       "User.ReadBasic.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "GroupMember.Read.All",
+       "User.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "GroupMember.Read.All",
+       "User.ReadBasic.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.Read"
+      ],
+      "least": true,
+      "reach": "signedInUser",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "POST",
+  "path": "/me/checkMemberObjects",
+  "requirement": {
+   "permissions": {
+    "application": [],
+    "delegated": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.Read"
+      ],
+      "least": true,
+      "reach": "signedInUser",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "POST",
+  "path": "/me/getMemberGroups",
+  "requirement": {
+   "permissions": {
+    "application": [],
+    "delegated": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.Read.All",
+       "User.Read"
+      ],
+      "least": false,
+      "reach": "signedInUser",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.Read.All",
+       "User.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.Read.All",
+       "User.ReadBasic.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "GroupMember.Read.All",
+       "User.Read"
+      ],
+      "least": false,
+      "reach": "signedInUser",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "GroupMember.Read.All",
+       "User.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "GroupMember.Read.All",
+       "User.ReadBasic.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "POST",
+  "path": "/me/getMemberObjects",
+  "requirement": {
+   "permissions": {
+    "application": [],
+    "delegated": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.Read"
+      ],
+      "least": true,
+      "reach": "signedInUser",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/me/memberOf",
+  "requirement": {
+   "permissions": {
+    "application": [],
+    "delegated": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.ReadBasic.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     },
+     {
+      "permissions": [
+       "GroupMember.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     },
+     {
+      "permissions": [
+       "GroupMember.ReadBasic.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     },
+     {
+      "permissions": [
+       "User.Read"
+      ],
+      "least": true,
+      "reach": "signedInUser",
+      "coverage": {
+       "properties": [
+        "id"
+       ]
+      }
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/me/ownedObjects",
+  "requirement": {
+   "permissions": {
+    "application": [],
+    "delegated": [
+     {
+      "permissions": [
+       "AgentIdUser.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "agentUsers",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "AgentIdUser.ReadWrite.IdentityParentedBy"
+      ],
+      "least": false,
+      "reach": "agentUsersOfBlueprint",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.Read"
+      ],
+      "least": true,
+      "reach": "signedInUser",
+      "coverage": {
+       "properties": [
+        "id"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "POST",
+  "path": "/me/revokeSignInSessions",
+  "requirement": {
+   "permissions": {
+    "application": [],
+    "delegated": [
+     {
+      "permissions": [
+       "AgentIdUser.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "agentUsers",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "AgentIdUser.ReadWrite.IdentityParentedBy"
+      ],
+      "least": false,
+      "reach": "agentUsersOfBlueprint",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.RevokeSessions.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/me/transitiveMemberOf",
+  "requirement": {
+   "permissions": {
+    "application": [],
+    "delegated": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.ReadBasic.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     },
+     {
+      "permissions": [
+       "GroupMember.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     },
+     {
+      "permissions": [
+       "GroupMember.ReadBasic.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     },
+     {
+      "permissions": [
+       "User.Read"
+      ],
+      "least": true,
+      "reach": "signedInUser",
+      "coverage": {
+       "properties": [
+        "id"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/oauth2PermissionGrants",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "DelegatedPermissionGrant.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "DelegatedPermissionGrant.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "POST",
+  "path": "/oauth2PermissionGrants",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "DelegatedPermissionGrant.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "DelegatedPermissionGrant.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "DELETE",
+  "path": "/oauth2PermissionGrants/{id}",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "DelegatedPermissionGrant.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "DelegatedPermissionGrant.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/oauth2PermissionGrants/{id}",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "DelegatedPermissionGrant.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "DelegatedPermissionGrant.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "PATCH",
+  "path": "/oauth2PermissionGrants/{id}",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "DelegatedPermissionGrant.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "DelegatedPermissionGrant.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/organization",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Organization.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Organization.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Organization.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Organization.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.Read"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": {
+       "properties": [
+        "displayName",
+        "id",
+        "verifiedDomains"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/organization/{id}",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Organization.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Organization.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Organization.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Organization.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.Read"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": {
+       "properties": [
+        "displayName",
+        "id",
+        "verifiedDomains"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/servicePrincipals",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Application.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.OwnedBy"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Application.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "POST",
+  "path": "/servicePrincipals",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.OwnedBy"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/servicePrincipals/delta",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Application.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.OwnedBy"
+      ],
+      "least": true,
+      "reach": "ownedByClient",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Application.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "DELETE",
+  "path": "/servicePrincipals/{id}",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.OwnedBy"
+      ],
+      "least": true,
+      "reach": "ownedByClient",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/servicePrincipals/{id}",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Application.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.OwnedBy"
+      ],
+      "least": true,
+      "reach": "ownedByClient",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Application.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "PATCH",
+  "path": "/servicePrincipals/{id}",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "AgentIdentity.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "agentIdentities",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.OwnedBy"
+      ],
+      "least": true,
+      "reach": "ownedByClient",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "HardDeletionSetting.ReadWrite.Enable"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": {
+       "properties": []
+      }
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "AgentIdentity.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "agentIdentities",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "HardDeletionSetting.ReadWrite.Enable"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": {
+       "properties": []
+      }
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/servicePrincipals/{id}/appRoleAssignedTo",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Application.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.OwnedBy"
+      ],
+      "least": false,
+      "reach": "ownedByClient",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Application.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "POST",
+  "path": "/servicePrincipals/{id}/appRoleAssignedTo",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "AppRoleAssignment.ReadWrite.All",
+       "Application.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "AppRoleAssignment.ReadWrite.All",
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "AppRoleAssignment.ReadWrite.All",
+       "Application.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "AppRoleAssignment.ReadWrite.All",
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "DELETE",
+  "path": "/servicePrincipals/{id}/appRoleAssignedTo/{id}",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "AppRoleAssignment.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "AppRoleAssignment.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/servicePrincipals/{id}/appRoleAssignments",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Application.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.OwnedBy"
+      ],
+      "least": false,
+      "reach": "ownedByClient",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Application.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "POST",
+  "path": "/servicePrincipals/{id}/appRoleAssignments",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "AppRoleAssignment.ReadWrite.All",
+       "Application.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "AppRoleAssignment.ReadWrite.All",
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "AppRoleAssignment.ReadWrite.All",
+       "Application.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "AppRoleAssignment.ReadWrite.All",
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "DELETE",
+  "path": "/servicePrincipals/{id}/appRoleAssignments/{id}",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "AppRoleAssignment.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "AppRoleAssignment.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "POST",
+  "path": "/servicePrincipals/{id}/checkMemberGroups",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Application.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Application.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "POST",
+  "path": "/servicePrincipals/{id}/checkMemberObjects",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Application.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Application.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "POST",
+  "path": "/servicePrincipals/{id}/getMemberGroups",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Application.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Application.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "POST",
+  "path": "/servicePrincipals/{id}/getMemberObjects",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Application.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Application.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/servicePrincipals/{id}/memberOf",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Application.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.OwnedBy"
+      ],
+      "least": false,
+      "reach": "ownedByClient",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Application.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/servicePrincipals/{id}/owners",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Application.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.OwnedBy"
+      ],
+      "least": false,
+      "reach": "ownedByClient",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Application.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "POST",
+  "path": "/servicePrincipals/{id}/owners/$ref",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Application.ReadWrite.All",
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.OwnedBy",
+       "Directory.Read.All"
+      ],
+      "least": true,
+      "reach": "ownedByClient",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Application.ReadWrite.All",
+       "Directory.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "DELETE",
+  "path": "/servicePrincipals/{id}/owners/{id}/$ref",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.OwnedBy"
+      ],
+      "least": true,
+      "reach": "ownedByClient",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/servicePrincipals/{id}/transitiveMemberOf",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Application.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Application.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Application.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/users",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "AgentIdUser.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "agentUsers",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "AgentIdUser.ReadWrite.IdentityParentedBy"
+      ],
+      "least": false,
+      "reach": "agentUsersOfBlueprint",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User-Mail.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": {
+       "properties": [
+        "id",
+        "otherMails"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User-PasswordProfile.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": {
+       "properties": [
+        "id",
+        "passwordProfile"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User-Phone.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": {
+       "properties": [
+        "businessPhones",
+        "id",
+        "mobilePhone"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.ReadBasic.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": {
+       "properties": [
+        "displayName",
+        "givenName",
+        "id",
+        "mail",
+        "securityIdentifier",
+        "surname",
+        "userPrincipalName"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.ReadWrite.CrossCloud"
+      ],
+      "least": false,
+      "reach": "externalUsers",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "AgentIdUser.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "agentUsers",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "AgentIdUser.ReadWrite.IdentityParentedBy"
+      ],
+      "least": false,
+      "reach": "agentUsersOfBlueprint",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User-Mail.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": {
+       "properties": [
+        "id",
+        "otherMails"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User-PasswordProfile.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": {
+       "properties": [
+        "id",
+        "passwordProfile"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User-Phone.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": {
+       "properties": [
+        "businessPhones",
+        "id",
+        "mobilePhone"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.ReadBasic.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": {
+       "properties": [
+        "displayName",
+        "givenName",
+        "id",
+        "mail",
+        "securityIdentifier",
+        "surname",
+        "userPrincipalName"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User.ReadBasic.All"
+      ],
+      "least": true,
+      "reach": "signedInUser",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "POST",
+  "path": "/users",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "AgentIdUser.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "agentUsers",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "AgentIdUser.ReadWrite.IdentityParentedBy"
+      ],
+      "least": false,
+      "reach": "agentUsersOfBlueprint",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.Create"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "AgentIdUser.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "agentUsers",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "AgentIdUser.ReadWrite.IdentityParentedBy"
+      ],
+      "least": false,
+      "reach": "agentUsersOfBlueprint",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.Create"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/users/delta",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "AgentIdUser.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "agentUsers",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "AgentIdUser.ReadWrite.IdentityParentedBy"
+      ],
+      "least": false,
+      "reach": "agentUsersOfBlueprint",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "AgentIdUser.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "agentUsers",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "AgentIdUser.ReadWrite.IdentityParentedBy"
+      ],
+      "least": false,
+      "reach": "agentUsersOfBlueprint",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "DELETE",
+  "path": "/users/{id}",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "AgentIdUser.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "agentUsers",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "AgentIdUser.ReadWrite.IdentityParentedBy"
+      ],
+      "least": false,
+      "reach": "agentUsersOfBlueprint",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.DeleteRestore.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "AgentIdUser.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "agentUsers",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "AgentIdUser.ReadWrite.IdentityParentedBy"
+      ],
+      "least": false,
+      "reach": "agentUsersOfBlueprint",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.DeleteRestore.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/users/{id}",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "AgentIdUser.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "agentUsers",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "AgentIdUser.ReadWrite.IdentityParentedBy"
+      ],
+      "least": false,
+      "reach": "agentUsersOfBlueprint",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User-Mail.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": {
+       "properties": [
+        "id",
+        "otherMails"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User-PasswordProfile.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": {
+       "properties": [
+        "id",
+        "passwordProfile"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User-Phone.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": {
+       "properties": [
+        "businessPhones",
+        "id",
+        "mobilePhone"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.ReadBasic.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": {
+       "properties": [
+        "displayName",
+        "givenName",
+        "id",
+        "mail",
+        "securityIdentifier",
+        "surname",
+        "userPrincipalName"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.ReadWrite.CrossCloud"
+      ],
+      "least": false,
+      "reach": "externalUsers",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "AgentIdUser.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "agentUsers",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "AgentIdUser.ReadWrite.IdentityParentedBy"
+      ],
+      "least": false,
+      "reach": "agentUsersOfBlueprint",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User-Mail.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": {
+       "properties": [
+        "id",
+        "otherMails"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User-PasswordProfile.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": {
+       "properties": [
+        "id",
+        "passwordProfile"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User-Phone.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": {
+       "properties": [
+        "businessPhones",
+        "id",
+        "mobilePhone"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User.Read"
+      ],
+      "least": false,
+      "reach": "signedInUser",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.ReadBasic.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": {
+       "properties": [
+        "displayName",
+        "givenName",
+        "id",
+        "mail",
+        "securityIdentifier",
+        "surname",
+        "userPrincipalName"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User.ReadBasic.All"
+      ],
+      "least": true,
+      "reach": "signedInUser",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.ReadWrite"
+      ],
+      "least": false,
+      "reach": "signedInUser",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "PATCH",
+  "path": "/users/{id}",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "AgentIdUser.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "agentUsers",
+      "coverage": {
+       "allExcept": [
+        "customSecurityAttributes",
+        "employeeLeaveDateTime",
+        "identities",
+        "passwordProfile"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "AgentIdUser.ReadWrite.IdentityParentedBy"
+      ],
+      "least": false,
+      "reach": "agentUsersOfBlueprint",
+      "coverage": {
+       "allExcept": [
+        "customSecurityAttributes",
+        "employeeLeaveDateTime",
+        "identities",
+        "passwordProfile"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": {
+       "allExcept": [
+        "customSecurityAttributes",
+        "employeeLeaveDateTime",
+        "identities",
+        "passwordProfile"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "HardDeletionSetting.ReadWrite.Enable"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": {
+       "properties": []
+      }
+     },
+     {
+      "permissions": [
+       "User-Mail.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": {
+       "properties": [
+        "otherMails"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User-PasswordProfile.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": {
+       "properties": [
+        "passwordProfile"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User-Phone.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": {
+       "properties": [
+        "businessPhones",
+        "mobilePhone"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User.EnableDisableAccount.All",
+       "User.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": {
+       "properties": [
+        "accountEnabled"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User.ManageIdentities.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": {
+       "properties": [
+        "identities"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User.ReadUpdate.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": {
+       "allExcept": [
+        "customSecurityAttributes",
+        "employeeLeaveDateTime",
+        "identities",
+        "passwordProfile"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": {
+       "allExcept": [
+        "customSecurityAttributes",
+        "employeeLeaveDateTime",
+        "identities",
+        "passwordProfile"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User.ReadWrite.CrossCloud"
+      ],
+      "least": false,
+      "reach": "externalUsers",
+      "coverage": {
+       "allExcept": [
+        "customSecurityAttributes",
+        "employeeLeaveDateTime",
+        "identities",
+        "passwordProfile"
+       ]
+      }
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "AgentIdUser.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "agentUsers",
+      "coverage": {
+       "allExcept": [
+        "customSecurityAttributes",
+        "employeeLeaveDateTime",
+        "identities",
+        "passwordProfile"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "AgentIdUser.ReadWrite.IdentityParentedBy"
+      ],
+      "least": false,
+      "reach": "agentUsersOfBlueprint",
+      "coverage": {
+       "allExcept": [
+        "customSecurityAttributes",
+        "employeeLeaveDateTime",
+        "identities",
+        "passwordProfile"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": {
+       "allExcept": [
+        "customSecurityAttributes",
+        "employeeLeaveDateTime",
+        "identities",
+        "passwordProfile"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "HardDeletionSetting.ReadWrite.Enable"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": {
+       "properties": []
+      }
+     },
+     {
+      "permissions": [
+       "User-Mail.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": {
+       "properties": [
+        "otherMails"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User-PasswordProfile.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": {
+       "properties": [
+        "passwordProfile"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User-Phone.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": {
+       "properties": [
+        "businessPhones",
+        "mobilePhone"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User.EnableDisableAccount.All",
+       "User.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": {
+       "properties": [
+        "accountEnabled"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User.ManageIdentities.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": {
+       "properties": [
+        "identities"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User.ReadUpdate.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": {
+       "allExcept": [
+        "customSecurityAttributes",
+        "employeeLeaveDateTime",
+        "identities",
+        "passwordProfile"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User.ReadWrite"
+      ],
+      "least": false,
+      "reach": "signedInUser",
+      "coverage": {
+       "properties": [
+        "aboutMe",
+        "birthday",
+        "hireDate",
+        "interests",
+        "mobilePhone",
+        "mySite",
+        "pastProjects",
+        "preferredName",
+        "responsibilities",
+        "schools",
+        "skills"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": {
+       "allExcept": [
+        "customSecurityAttributes",
+        "employeeLeaveDateTime",
+        "identities",
+        "passwordProfile"
+       ]
+      }
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/users/{id}/appRoleAssignments",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "AppRoleAssignment.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "AppRoleAssignment.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "POST",
+  "path": "/users/{id}/appRoleAssignments",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "AppRoleAssignment.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "AppRoleAssignment.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "DELETE",
+  "path": "/users/{id}/appRoleAssignments/{id}",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "AppRoleAssignment.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "AppRoleAssignment.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "POST",
+  "path": "/users/{id}/checkMemberGroups",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.Read.All",
+       "User.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "GroupMember.Read.All",
+       "User.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "GroupMember.Read.All",
+       "User.ReadBasic.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.Read.All",
+       "User.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.Read.All",
+       "User.ReadBasic.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "GroupMember.Read.All",
+       "User.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "GroupMember.Read.All",
+       "User.ReadBasic.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.Read"
+      ],
+      "least": true,
+      "reach": "signedInUser",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "POST",
+  "path": "/users/{id}/checkMemberObjects",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "GroupMember.Read.All",
+       "User.ReadBasic.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "GroupMember.Read.All",
+       "User.ReadBasic.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.Read"
+      ],
+      "least": true,
+      "reach": "signedInUser",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/users/{id}/directReports",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.Read",
+       "User.ReadBasic.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": {
+       "properties": [
+        "displayName",
+        "givenName",
+        "id",
+        "mail",
+        "securityIdentifier",
+        "surname",
+        "userPrincipalName"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "POST",
+  "path": "/users/{id}/getMemberGroups",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.Read.All",
+       "User.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.Read.All",
+       "User.ReadBasic.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "GroupMember.Read.All",
+       "User.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "GroupMember.Read.All",
+       "User.ReadBasic.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.Read.All",
+       "User.Read"
+      ],
+      "least": false,
+      "reach": "signedInUser",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.Read.All",
+       "User.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.Read.All",
+       "User.ReadBasic.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "GroupMember.Read.All",
+       "User.Read"
+      ],
+      "least": false,
+      "reach": "signedInUser",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "GroupMember.Read.All",
+       "User.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "GroupMember.Read.All",
+       "User.ReadBasic.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "POST",
+  "path": "/users/{id}/getMemberObjects",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "GroupMember.Read.All",
+       "User.ReadBasic.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "GroupMember.Read.All",
+       "User.ReadBasic.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.Read"
+      ],
+      "least": true,
+      "reach": "signedInUser",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/users/{id}/manager",
+  "requirement": {
+   "permissions": {
+    "application": [],
+    "delegated": [
+     {
+      "permissions": [
+       "AgentIdUser.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "agentUsers",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "AgentIdUser.ReadWrite.IdentityParentedBy"
+      ],
+      "least": false,
+      "reach": "agentUsersOfBlueprint",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "DELETE",
+  "path": "/users/{id}/manager/$ref",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "AgentIdUser.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "agentUsers",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "AgentIdUser.ReadWrite.IdentityParentedBy"
+      ],
+      "least": false,
+      "reach": "agentUsersOfBlueprint",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "AgentIdUser.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "agentUsers",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "AgentIdUser.ReadWrite.IdentityParentedBy"
+      ],
+      "least": false,
+      "reach": "agentUsersOfBlueprint",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "PUT",
+  "path": "/users/{id}/manager/$ref",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "AgentIdUser.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "agentUsers",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "AgentIdUser.ReadWrite.IdentityParentedBy"
+      ],
+      "least": false,
+      "reach": "agentUsersOfBlueprint",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "AgentIdUser.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "agentUsers",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "AgentIdUser.ReadWrite.IdentityParentedBy"
+      ],
+      "least": false,
+      "reach": "agentUsersOfBlueprint",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.ReadWrite.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/users/{id}/memberOf",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.ReadBasic.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     },
+     {
+      "permissions": [
+       "GroupMember.ReadBasic.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.ReadBasic.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     },
+     {
+      "permissions": [
+       "GroupMember.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     },
+     {
+      "permissions": [
+       "GroupMember.ReadBasic.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     },
+     {
+      "permissions": [
+       "User.Read"
+      ],
+      "least": true,
+      "reach": "signedInUser",
+      "coverage": {
+       "properties": [
+        "id"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/users/{id}/ownedObjects",
+  "requirement": {
+   "permissions": {
+    "application": [],
+    "delegated": [
+     {
+      "permissions": [
+       "AgentIdUser.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "agentUsers",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "AgentIdUser.ReadWrite.IdentityParentedBy"
+      ],
+      "least": false,
+      "reach": "agentUsersOfBlueprint",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.Read"
+      ],
+      "least": true,
+      "reach": "signedInUser",
+      "coverage": {
+       "properties": [
+        "id"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "POST",
+  "path": "/users/{id}/revokeSignInSessions",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "User.RevokeSessions.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "AgentIdUser.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "agentUsers",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "AgentIdUser.ReadWrite.IdentityParentedBy"
+      ],
+      "least": false,
+      "reach": "agentUsersOfBlueprint",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "User.RevokeSessions.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ },
+ {
+  "method": "GET",
+  "path": "/users/{id}/transitiveMemberOf",
+  "requirement": {
+   "permissions": {
+    "application": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.ReadBasic.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     },
+     {
+      "permissions": [
+       "GroupMember.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     },
+     {
+      "permissions": [
+       "GroupMember.ReadBasic.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     },
+     {
+      "permissions": [
+       "User.Read.All"
+      ],
+      "least": true,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ],
+    "delegated": [
+     {
+      "permissions": [
+       "Directory.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Directory.ReadWrite.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     },
+     {
+      "permissions": [
+       "Group.ReadBasic.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     },
+     {
+      "permissions": [
+       "GroupMember.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     },
+     {
+      "permissions": [
+       "GroupMember.ReadBasic.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "unnamed"
+     },
+     {
+      "permissions": [
+       "User.Read"
+      ],
+      "least": true,
+      "reach": "signedInUser",
+      "coverage": {
+       "properties": [
+        "id"
+       ]
+      }
+     },
+     {
+      "permissions": [
+       "User.Read.All"
+      ],
+      "least": false,
+      "reach": "every",
+      "coverage": "everything"
+     }
+    ]
+   }
+  }
+ }
+]

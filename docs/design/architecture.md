@@ -4,7 +4,7 @@
 | --- | --- |
 | Status | Approved |
 | Date | 2026-12-30 |
-| Applies to | The crates `fakedoor-core`, `fakedoor-server`, and `fakedoor-cli`, and the contract tests |
+| Applies to | The crates `fakedoor-core`, `fakedoor-graph`, `fakedoor-server`, and `fakedoor-cli`, and the contract tests |
 
 ## Abstract
 
@@ -55,6 +55,7 @@ The emulator does not protect real data, evaluate Conditional Access policy, kee
 | Crate | Owns | Never does |
 | --- | --- | --- |
 | `fakedoor-core` | State, validation, grants, claims, signing, SCIM planning, and fault matching | HTTP, `async`, reading a clock, or drawing entropy |
+| `fakedoor-graph` | The published types, permissions, and operations of Microsoft Graph, and which of them the emulator models. `docs/design/graph.md` proposes the rest. | HTTP, `async`, reading a clock, or drawing entropy |
 | `fakedoor-server` | Routes, TLS, HTML, the control API, outbound calls, timers, clock, and entropy | Deciding about a grant, a token, or a claim |
 | `fakedoor-cli` | Command line, configuration, seed file, and exit status | Protocol logic |
 
@@ -717,7 +718,7 @@ A job that itself runs in a container reaches the emulator under the name of the
 
 The setting `ports` has no effect on the internal network of the two compose examples, so a client on the computer needs a network like the one in Section 7.2.
 
-`container/THIRD-PARTY-NOTICES.txt` holds the licence texts of the crates in the binary. `just notices` generates it from `Cargo.lock`, and `just check-notices` fails when it is out of date. The image also carries the notices of the Rust standard library, which come with the toolchain, and of musl, because the static binary contains both.
+`container/THIRD-PARTY-NOTICES.txt` holds the licence texts of the crates in the binary. `just notices` generates it from `Cargo.lock`, and `just check-notices` fails when it is out of date. The image also carries the notices of the Rust standard library, which come with the toolchain, and of musl, because the static binary contains both. It carries the licences of the two repositories from which the tables of `fakedoor-graph` come too, because no Cargo tool sees those files.
 
 ### 18.2. Port 443 in a Container
 

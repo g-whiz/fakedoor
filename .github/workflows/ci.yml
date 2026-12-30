@@ -61,7 +61,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        recipe: [check-features, check-msrv]
+        recipe: [check-features, check-msrv, check-graph-tables]
     steps:
       - *checkout
       - *toolchain

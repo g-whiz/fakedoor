@@ -1,0 +1,45 @@
+{
+ "changes": "Extracted, sorted, joined, and corrected by just graph-tables",
+ "sources": [
+  {
+   "repository": "https://github.com/microsoftgraph/msgraph-metadata",
+   "revision": "b6cd925918d9cdb2a6b05399c0b332aa42315681",
+   "licence": "MIT",
+   "licenceFile": "msgraph-metadata-LICENSE.txt",
+   "files": [
+    {
+     "source": "https://raw.githubusercontent.com/microsoftgraph/msgraph-metadata/b6cd925918d9cdb2a6b05399c0b332aa42315681/schemas/v1.0-Prod.csdl",
+     "sha256": "124f6c6b2e26b04a2bcf9fa864f2acadc438dd679069cd14f9570e63fd25d382"
+    },
+    {
+     "source": "https://raw.githubusercontent.com/microsoftgraph/msgraph-metadata/b6cd925918d9cdb2a6b05399c0b332aa42315681/LICENSE",
+     "sha256": "da696d247a18f637251566c3b43799d8ac8c1d3f9aa8e0dfef33ff017f9b5213"
+    }
+   ]
+  },
+  {
+   "repository": "https://github.com/microsoftgraph/microsoft-graph-devx-content",
+   "revision": "0b87c1becbd664ced1b411789afba194a240dd0a",
+   "licence": "MIT",
+   "licenceFile": "microsoft-graph-devx-content-LICENSE.txt",
+   "files": [
+    {
+     "source": "https://raw.githubusercontent.com/microsoftgraph/microsoft-graph-devx-content/0b87c1becbd664ced1b411789afba194a240dd0a/permissions/new/permissions.json",
+     "sha256": "266277fd1e38a8537bc401c95d69039acefc9941b098494cbe775d04a7b36e05"
+    },
+    {
+     "source": "https://raw.githubusercontent.com/microsoftgraph/microsoft-graph-devx-content/0b87c1becbd664ced1b411789afba194a240dd0a/permissions/permissions-descriptions.json",
+     "sha256": "0afc5904f4c9e4fc278645532f452ea03032f25b2831a84c1d1cb4da437f366b"
+    },
+    {
+     "source": "https://raw.githubusercontent.com/microsoftgraph/microsoft-graph-devx-content/0b87c1becbd664ced1b411789afba194a240dd0a/permissions/new/provisioningInfo.json",
+     "sha256": "4b43759c2b4eef104832c3d0fab8b9990773fc80582603b56a7de750f1f03f09"
+    },
+    {
+     "source": "https://raw.githubusercontent.com/microsoftgraph/microsoft-graph-devx-content/0b87c1becbd664ced1b411789afba194a240dd0a/LICENSE",
+     "sha256": "96c8e154f8de830af02f9b39d763d01e7e32b77619c6e7a9df93938bceaa9d22"
+    }
+   ]
+  }
+ ]
+}

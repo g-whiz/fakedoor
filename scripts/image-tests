@@ -63,9 +63,11 @@ docker create --name "${files}" "${FAKEDOOR_IMAGE}" >/dev/null
 # Docker adds these paths to every container.
 found="$(docker export "${files}" | tar -t | grep -vE '^(\.dockerenv|(dev|etc|proc|sys)/.*)$' | sort)"
 expect "the files of the image" "${found}" "$(printf '%s\n' ca/ fakedoor licenses/ licenses/LICENSE \
-    licenses/THIRD-PARTY-NOTICES.txt licenses/musl-COPYRIGHT.txt licenses/rust-library-COPYRIGHT.html | sort)"
+    licenses/THIRD-PARTY-NOTICES.txt licenses/microsoft-graph-devx-content-LICENSE.txt \
+    licenses/msgraph-metadata-LICENSE.txt licenses/musl-COPYRIGHT.txt licenses/rust-library-COPYRIGHT.html | sort)"
 docker cp --quiet "${files}:/licenses" "${work}/licenses"
-for text in LICENSE container/THIRD-PARTY-NOTICES.txt container/musl-COPYRIGHT.txt; do
+for text in LICENSE container/THIRD-PARTY-NOTICES.txt container/musl-COPYRIGHT.txt \
+    crates/fakedoor-graph/tables/{microsoft-graph-devx-content,msgraph-metadata}-LICENSE.txt; do
     cmp -- "${root}/${text}" "${work}/licenses/${text##*/}" || fail "the image has another ${text}"
 done
 grep -q "Copyright notices for The Rust Standard Library" "${work}/licenses/rust-library-COPYRIGHT.html" ||

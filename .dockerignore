@@ -6,5 +6,6 @@
 !crates/*/Cargo.toml
 !crates/*/src/**/*.rs
 !crates/fakedoor-core/public-test-keys/*.der
+!crates/fakedoor-graph/tables/*
 !container/THIRD-PARTY-NOTICES.txt
 !container/musl-COPYRIGHT.txt

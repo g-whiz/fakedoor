@@ -186,7 +186,7 @@ MIT is compatible with the GNU GPL, and the statement of the GNU project about G
 
 ### 6.2. Derivation
 
-The recipe `just graph-tables` does not exist yet. It will work in these steps:
+The recipe `just graph-tables` works in these steps:
 
 1. Download the four files at a pinned commit of each repository, and refuse one whose SHA-256 differs from the recorded value.
 2. Read a list of the modelled types and paths, which is written by hand.
@@ -211,7 +211,9 @@ The recipe reads the marks `least=` and `AlsoRequires=` in `permissions.json`, w
 
 Where `permissions.json` and the reference page of an operation disagree, the stricter documented rule wins. A permission that only the file lists is left out, and a pair that the page asks for is needed. A permission that only the page lists is added.
 
-There is one exception. Where a page names only the least privileged permission, those that include it are added too and marked as inferred (A), such as `Application.ReadWrite.All` for `Application.ReadWrite.OwnedBy`. The list written by hand records the source of each such row.
+There are two exceptions. A permission that only the file lists is kept if its description, or a note on another page, supports the operation. These are the permissions for agents, `User.ReadWrite.CrossCloud`, `User.DeleteRestore.All`, `User.ReadBasic.All`, `Group.ReadBasic.All`, `GroupMember.ReadBasic.All`, `HardDeletionSetting.ReadWrite.Enable`, and `User.Read` on some operations of users. The list records each one with its reason and source. The recipe does not read the pages, so only a review can find a missing record.
+
+Where a page names only the least privileged permission, those that include it are added too and marked as inferred (A), such as `Application.ReadWrite.All` for `Application.ReadWrite.OwnedBy`. The list written by hand records the source of each such row.
 
 The recipe fails in these cases:
 
@@ -219,10 +221,12 @@ The recipe fails in these cases:
 - Permissions that only read would allow a write.
 - A limit of Section 8.2 has no source, or names a permission that is unknown or unused.
 - A permission without a limit is not on the list of those that a person accepted as unlimited.
+- The name of a permission says that it is for some objects only, and the list does not say for which.
+- An entry of the list has no effect, or appears twice.
 
 A GUID can come from `permissions-descriptions.json`, from an entry of `provisioningInfo.json` that is enabled and not hidden, and from the permissions reference (PERMREF), whose values the list written by hand holds where they are needed. If they differ, the recipe uses the value on which two of the three agree, and otherwise none. Resource-specific permissions are left out.
 
-`just check-graph-tables`, also planned, repeats the derivation and compares the result. It needs the network, so it runs in CI and is not part of `just check`. The files change about every week (D? META), and an update is a deliberate commit that shows the difference.
+`just check-graph-tables` repeats the derivation and compares the result. It needs the network, so it runs in CI and is not part of `just check`. The files change about every week (D? META), and an update is a deliberate commit that shows the difference.
 
 ### 6.3. Written by Hand
 
@@ -233,6 +237,7 @@ The published files do not hold these facts, so this document and the later ones
 - Required properties, properties that a client cannot write, and side effects
 - Error codes and messages
 - What a permission covers, if that is less than its operation (Section 8.2)
+- The types that a relationship returns
 - Corrections to a derived row, each with its reason and source. One of them adds `createdDateTime` of a service principal, which the CSDL lacks and the service returns (O? AZSP).
 
 ### 6.4. Material That Is Not Used
@@ -304,28 +309,30 @@ Revoking the sessions of a user also leaves an access token valid until it expir
 
 A token with `scp` is delegated, and its scopes are compared with the delegated permissions of the operation. Any other token is app-only, and its `roles` are compared with the application permissions (D ATREF for the claims).
 
-One listed permission is enough, unless the operation needs two together, such as `AppRoleAssignment.ReadWrite.All` with `Application.Read.All` (D RASSIGN). Some permissions cover less than the operations that list them:
+One listed permission is enough, unless the operation needs two together, such as `AppRoleAssignment.ReadWrite.All` with `Application.Read.All` (D RASSIGN). Some permissions cover less than the operations that list them. `crates/fakedoor-graph/modelled.toml` holds every such limit with its source, and this table names those that can surprise:
 
 | Permission | Covers | Evidence |
 | --- | --- | --- |
-| `User.Read` | Only the user of the token, also at `/users/{id}`, by object ID or `userPrincipalName`. Of `/organization` and `/organization/{id}` only `id`, `displayName`, and `verifiedDomains`, and the others are `null`. | D UGET, PERMO, RORG |
+| `User.Read` | Only the user of the token, also at `/users/{id}`, by object ID or `userPrincipalName`. Of `/organization` and `/organization/{id}` only `id`, `displayName`, and `verifiedDomains`, and the others are `null`. Of the groups and owned objects of the user, only the type and `id`. | D UGET, PERMO, RORG |
 | `User.ReadWrite` | Reads and changes only the user of the token. Of the modelled properties, it changes only `mobilePhone`. | D PERMREF |
-| `User.ReadWrite.All` | In an update, every property except `passwordProfile`. A create still takes `passwordProfile`. | D PERMREF. The second sentence is A. |
+| `User.ReadWrite.All`, `User.ReadUpdate.All`, `Directory.ReadWrite.All`, `AgentIdUser.ReadWrite.All`, `AgentIdUser.ReadWrite.IdentityParentedBy`, `User.ReadWrite.CrossCloud` | In an update of a user, every modelled property except `passwordProfile`. A create still takes `passwordProfile`. | D PERMREF for `User.ReadWrite.All`, and for `Directory.ReadWrite.All` in a delegated token. The rest is A. |
 | `User.ReadBasic.All` | Of another user only `displayName`, `givenName`, `id`, `mail`, `securityIdentifier`, `surname`, and `userPrincipalName`. The others are `null`. | D PERMREF. That they are `null` is A. |
 | `User-Phone.ReadWrite.All` | `businessPhones`, `mobilePhone` | D RUPDATE |
 | `User-Mail.ReadWrite.All` | `otherMails` | D RUPDATE |
 | `User-PasswordProfile.ReadWrite.All` | `passwordProfile` | D RUPDATE |
 | `User.EnableDisableAccount.All` | `accountEnabled`, together with `User.Read.All` | D RUPDATE |
-| `User.ManageIdentities.All`, `Group.ManageProtection.All`, `Group-PreferredDataLocation.ReadWrite.All`, `Group-NestingSupport.ReadWrite.All`, `HardDeletionSetting.ReadWrite.Enable` | Properties that the emulator does not hold, so they allow no modelled write | D RUPDATE, GUPDATE, PERMREF |
+| `Group-PreferredDataLocation.ReadWrite.All` | `preferredDataLocation` of a group | D PERMREF |
+| `User.ManageIdentities.All`, `Group.ManageProtection.All`, `Group-NestingSupport.ReadWrite.All`, `HardDeletionSetting.ReadWrite.Enable` | Properties that the emulator does not hold, so they allow no modelled write | D RUPDATE, GUPDATE, PERMREF |
 | `Application.ReadWrite.OwnedBy` | Section 8.5 | - |
 
 - A call for another object, or a write of another property, gives 403. A write of several properties needs permissions that cover all of them (A).
 - A valid filter that names a property that the token cannot see finds no object, whatever its value and the rest of the filter are. The answer is 200 with an empty list and a count of 0, and the log gets a note (D FILTERQ: such objects "are omitted from the response"). A search or an order on such a property gives 403, because no page describes it (A). Both rules keep the result from revealing the hidden value, and a structure that is hidden hides the properties inside it. They also hold for a list of related objects if the token cannot read every type that the list, or its cast, can hold.
-- No source says whether `Directory.ReadWrite.All` changes `passwordProfile`. The emulator allows it (A).
+- The two `AgentIdUser` permissions reach only the users that belong to an agent, the second only those of agents whose blueprint is the calling application. `AgentIdentity.ReadWrite.All` reaches only agent identities, and `User.ReadWrite.CrossCloud` only users from another cloud, of which the emulator holds none (D PERMREF. That the blueprint is the calling application is A).
+- An app-only token cannot read `manager` or `ownedObjects` of a user, and only `User.RevokeSessions.All` lets it call `revokeSignInSessions` (D, on the page of each operation).
 - An app-only create of a group with `Group.Create` that names others as owners or members also needs `User.Read.All` for users, `Application.Read.All` for service principals, or `Directory.Read.All` for both (D GPOST).
 - Groups to which a role can be assigned, and groups with hidden members, would need `RoleManagement.ReadWrite.Directory` and `Member.Read.Hidden` too (D GPOST, GMEM). The emulator holds neither kind.
 - An app-only token can read its own service principal and application without any permission (D RSPGET).
-- Known deviation: `Group.ReadBasic.All` and `GroupMember.ReadBasic.All` show every property. The real ones show basic properties and memberships only, which Microsoft does not list (D PERMREF).
+- Known deviation: `Group.ReadBasic.All`, `GroupMember.ReadBasic.All`, `GroupMember.Read.All`, and `GroupMember.ReadWrite.All` show every property of a group. The real ones show basic properties and memberships only, which Microsoft does not list (D PERMREF). The derived table does not name these properties and counts none as covered, so the authorization has to make this exception itself.
 - Known deviation: Microsoft says that the lists can leave out permissions with higher privileges (D PERMO). The emulator can therefore refuse a token that the real service accepts. The refusal names the operation in the request log.
 - Known deviation: `Group-NestingSupport.ReadWrite.All` also allows no read. The page of the group list names it as the least privileged choice (D RGROUPL), but the update page ties it to one property (D GUPDATE).
 - A related object of a type that the token cannot read keeps `@odata.type` and `id`, and its other properties are `null`. The status stays 200 (D PERMO). A type is readable if the token could read one such object by its ID (A).
@@ -393,7 +400,7 @@ Known deviation: until the roadmap item for directory roles, an assigned role ap
 
 ### 8.5. Ownership by a Client
 
-`Application.ReadWrite.OwnedBy` allows an app-only call to create applications and service principals, and to change those that the client owns. The service principal of the client becomes the owner of what it creates with this permission (A: the permission would otherwise have no use). A change of any other object gives 403. The client can read every application and service principal, also those that it does not own (D RSPGET).
+`Application.ReadWrite.OwnedBy` allows an app-only call to create applications and service principals, and to change those that the client owns. It cannot add an owner to an application, also not together with `Directory.Read.All`, because a note on that page asks for `Application.ReadWrite.All`. For a service principal, the two together are enough (D, on the page of each operation). The service principal of the client becomes the owner of what it creates with this permission (A: the permission would otherwise have no use). A change of any other object gives 403. The client can read every application and service principal, also those that it does not own (D RSPGET).
 
 A user who creates an application in a delegated call becomes its owner (D USERPERM). The same holds for a group if the user has no directory role, also when `owners@odata.bind` names others (D USERPERM, KNOWN). A user with a role does not become the owner of a security group (D GPOST, which speaks of an administrator. That any role counts is A).
 
@@ -982,7 +989,7 @@ This design replaces these parts of `docs/design/architecture.md` and `docs/desi
 | Method that is not allowed: the only example (BATCH) is a path that exists only in `/beta` | The same body for every such method | No other source shows one |
 | Administrator consent for three mailbox permissions: `permissions.json` or the permissions reference (PERMREF) | `permissions.json` | It is newer, and stricter |
 | GUID of a permission: `permissions-descriptions.json`, `provisioningInfo.json` without its hidden entries, or PERMREF | The value on which two agree, or none | A wrong GUID would look right |
-| Permissions of an operation: `permissions.json` or the reference page | The page, and the stricter of the two where both speak | A test must not pass with a permission that no page names |
+| Permissions of an operation: `permissions.json` or the reference page | The page, and the stricter of the two where both speak, with the exceptions of Section 6.2 | A test must not pass with a permission that no page names |
 
 ## 17. Open Questions
 
@@ -1000,7 +1007,7 @@ This design replaces these parts of `docs/design/architecture.md` and `docs/desi
 | --- | --- |
 | 8.1 | Which status and body does a token get that has a wrong audience, a wrong signature, or a wrong issuer, that is missing, or that is no JWT? In what order do the checks run, and does an unknown path come before a missing permission? What does an app-only token get at `/me`? |
 | 8.1 | Which codes does a disabled service principal give, for the client and for the API? Does Graph accept a token that was issued before? |
-| 8.2 | Does `User.Read` with the key of another user give 403 also when that user does not exist? Does a property that `User.ReadBasic.All` hides give `null` or an error? Which properties do `Group.ReadBasic.All` and `GroupMember.ReadBasic.All` hide? Does a filter that names a hidden property leave out every object, as the page says? What does a search or an order on one give? Can `Directory.ReadWrite.All` change `passwordProfile`? Which permissions work that the lists leave out? |
+| 8.2 | Does `User.Read` with the key of another user give 403 also when that user does not exist? Does a property that `User.ReadBasic.All` hides give `null` or an error? Which properties do `Group.ReadBasic.All` and `GroupMember.ReadBasic.All` hide? Does a filter that names a hidden property leave out every object, as the page says? What does a search or an order on one give? Can an app-only token with `Directory.ReadWrite.All` change `passwordProfile`? Which permissions work that the lists leave out? |
 | 8.4, 8.5 | What does a member get who changes another property of their own profile? Can a Privileged Role Administrator create every grant? Does any role keep the creator of a group from becoming its owner? |
 | 9.1 | Are names, and the value of `ConsistencyLevel`, compared with case? Is `id` returned when `$select` does not name it? What does an unknown property in `$select` give? |
 | 9.2, 9.3 | Can `id` be filtered? What does an advanced query above 2,048 characters give? What does `not` give outside an advanced query? In what order is a list without `$orderby`? Does `$search` match the start of a token everywhere? |

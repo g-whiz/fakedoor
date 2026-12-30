@@ -1,0 +1,2073 @@
+{
+ "resources": [
+  "admin",
+  "agreementAcceptances",
+  "agreements",
+  "appCatalogs",
+  "appRoleAssignments",
+  "applicationTemplates",
+  "applications",
+  "auditLogs",
+  "authenticationMethodConfigurations",
+  "authenticationMethodsPolicy",
+  "certificateBasedAuthConfiguration",
+  "chats",
+  "communications",
+  "compliance",
+  "connections",
+  "contacts",
+  "contracts",
+  "copilot",
+  "dataPolicyOperations",
+  "deviceAppManagement",
+  "deviceManagement",
+  "devices",
+  "directory",
+  "directoryObjects",
+  "directoryRoleTemplates",
+  "directoryRoles",
+  "domainDnsRecords",
+  "domains",
+  "drive",
+  "drives",
+  "education",
+  "employeeExperience",
+  "external",
+  "filterOperators",
+  "functions",
+  "groupLifecyclePolicies",
+  "groupSettingTemplates",
+  "groupSettings",
+  "groups",
+  "identity",
+  "identityGovernance",
+  "identityProtection",
+  "identityProviders",
+  "informationProtection",
+  "invitations",
+  "me",
+  "oauth2PermissionGrants",
+  "organization",
+  "permissionGrants",
+  "places",
+  "planner",
+  "policies",
+  "print",
+  "privacy",
+  "reports",
+  "roleManagement",
+  "schemaExtensions",
+  "scopedRoleMemberships",
+  "search",
+  "security",
+  "servicePrincipals",
+  "shares",
+  "sites",
+  "solutions",
+  "storage",
+  "subscribedSkus",
+  "subscriptions",
+  "teams",
+  "teamsTemplates",
+  "teamwork",
+  "tenantRelationships",
+  "users"
+ ],
+ "types": [
+  {
+   "name": "apiApplication",
+   "properties": {
+    "modelled": [
+     {
+      "name": "oauth2PermissionScopes",
+      "type": "microsoft.graph.permissionScope",
+      "collection": true,
+      "nullable": false
+     },
+     {
+      "name": "preAuthorizedApplications",
+      "type": "microsoft.graph.preAuthorizedApplication",
+      "collection": true,
+      "nullable": true
+     },
+     {
+      "name": "requestedAccessTokenVersion",
+      "type": "Edm.Int32",
+      "collection": false,
+      "nullable": true
+     }
+    ],
+    "unmodelled": [
+     "acceptMappedClaims",
+     "knownClientApplications"
+    ]
+   },
+   "navigations": {
+    "modelled": [],
+    "unmodelled": []
+   },
+   "actions": {
+    "modelled": [],
+    "unmodelled": []
+   }
+  },
+  {
+   "name": "appRole",
+   "properties": {
+    "modelled": [
+     {
+      "name": "allowedMemberTypes",
+      "type": "Edm.String",
+      "collection": true,
+      "nullable": false
+     },
+     {
+      "name": "description",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "displayName",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "id",
+      "type": "Edm.Guid",
+      "collection": false,
+      "nullable": false
+     },
+     {
+      "name": "isEnabled",
+      "type": "Edm.Boolean",
+      "collection": false,
+      "nullable": false
+     },
+     {
+      "name": "value",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     }
+    ],
+    "unmodelled": [
+     "origin"
+    ]
+   },
+   "navigations": {
+    "modelled": [],
+    "unmodelled": []
+   },
+   "actions": {
+    "modelled": [],
+    "unmodelled": []
+   }
+  },
+  {
+   "name": "appRoleAssignment",
+   "properties": {
+    "modelled": [
+     {
+      "name": "appRoleId",
+      "type": "Edm.Guid",
+      "collection": false,
+      "nullable": false
+     },
+     {
+      "name": "createdDateTime",
+      "type": "Edm.DateTimeOffset",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "id",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": false
+     },
+     {
+      "name": "principalDisplayName",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "principalId",
+      "type": "Edm.Guid",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "principalType",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "resourceDisplayName",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "resourceId",
+      "type": "Edm.Guid",
+      "collection": false,
+      "nullable": true
+     }
+    ],
+    "unmodelled": [
+     "deletedDateTime"
+    ]
+   },
+   "navigations": {
+    "modelled": [],
+    "unmodelled": []
+   },
+   "actions": {
+    "modelled": [],
+    "unmodelled": [
+     "checkMemberGroups",
+     "checkMemberObjects",
+     "delta",
+     "getAvailableExtensionProperties",
+     "getByIds",
+     "getMemberGroups",
+     "getMemberObjects",
+     "restore",
+     "validateProperties"
+    ]
+   }
+  },
+  {
+   "name": "application",
+   "properties": {
+    "modelled": [
+     {
+      "name": "addIns",
+      "type": "microsoft.graph.addIn",
+      "collection": true,
+      "nullable": false
+     },
+     {
+      "name": "api",
+      "type": "microsoft.graph.apiApplication",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "appId",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "appRoles",
+      "type": "microsoft.graph.appRole",
+      "collection": true,
+      "nullable": false
+     },
+     {
+      "name": "applicationTemplateId",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "certification",
+      "type": "microsoft.graph.certification",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "createdDateTime",
+      "type": "Edm.DateTimeOffset",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "defaultRedirectUri",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "deletedDateTime",
+      "type": "Edm.DateTimeOffset",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "description",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "disabledByMicrosoftStatus",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "displayName",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "groupMembershipClaims",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "id",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": false
+     },
+     {
+      "name": "identifierUris",
+      "type": "Edm.String",
+      "collection": true,
+      "nullable": false
+     },
+     {
+      "name": "info",
+      "type": "microsoft.graph.informationalUrl",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "isDeviceOnlyAuthSupported",
+      "type": "Edm.Boolean",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "isFallbackPublicClient",
+      "type": "Edm.Boolean",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "keyCredentials",
+      "type": "microsoft.graph.keyCredential",
+      "collection": true,
+      "nullable": false
+     },
+     {
+      "name": "nativeAuthenticationApisEnabled",
+      "type": "microsoft.graph.nativeAuthenticationApisEnabled",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "notes",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "optionalClaims",
+      "type": "microsoft.graph.optionalClaims",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "parentalControlSettings",
+      "type": "microsoft.graph.parentalControlSettings",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "passwordCredentials",
+      "type": "microsoft.graph.passwordCredential",
+      "collection": true,
+      "nullable": false
+     },
+     {
+      "name": "publicClient",
+      "type": "microsoft.graph.publicClientApplication",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "publisherDomain",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "requestSignatureVerification",
+      "type": "microsoft.graph.requestSignatureVerification",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "requiredResourceAccess",
+      "type": "microsoft.graph.requiredResourceAccess",
+      "collection": true,
+      "nullable": false
+     },
+     {
+      "name": "samlMetadataUrl",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "serviceManagementReference",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "servicePrincipalLockConfiguration",
+      "type": "microsoft.graph.servicePrincipalLockConfiguration",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "signInAudience",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "spa",
+      "type": "microsoft.graph.spaApplication",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "tags",
+      "type": "Edm.String",
+      "collection": true,
+      "nullable": false
+     },
+     {
+      "name": "tokenEncryptionKeyId",
+      "type": "Edm.Guid",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "uniqueName",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "verifiedPublisher",
+      "type": "microsoft.graph.verifiedPublisher",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "web",
+      "type": "microsoft.graph.webApplication",
+      "collection": false,
+      "nullable": true
+     }
+    ],
+    "unmodelled": [
+     "authenticationBehaviors",
+     "createdByAppId",
+     "isDisabled",
+     "logo",
+     "managerApplications",
+     "oauth2RequirePostResponse"
+    ]
+   },
+   "navigations": {
+    "modelled": [
+     {
+      "name": "owners",
+      "type": "microsoft.graph.directoryObject",
+      "collection": true
+     }
+    ],
+    "unmodelled": [
+     "appManagementPolicies",
+     "createdOnBehalfOf",
+     "extensionProperties",
+     "federatedIdentityCredentials",
+     "homeRealmDiscoveryPolicies",
+     "synchronization",
+     "tokenIssuancePolicies",
+     "tokenLifetimePolicies"
+    ]
+   },
+   "actions": {
+    "modelled": [
+     "addPassword",
+     "delta",
+     "removePassword"
+    ],
+    "unmodelled": [
+     "addKey",
+     "checkMemberGroups",
+     "checkMemberObjects",
+     "getAvailableExtensionProperties",
+     "getByIds",
+     "getMemberGroups",
+     "getMemberObjects",
+     "removeKey",
+     "restore",
+     "setVerifiedPublisher",
+     "unsetVerifiedPublisher",
+     "validateProperties"
+    ]
+   }
+  },
+  {
+   "name": "directoryObject",
+   "properties": {
+    "modelled": [
+     {
+      "name": "deletedDateTime",
+      "type": "Edm.DateTimeOffset",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "id",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": false
+     }
+    ],
+    "unmodelled": []
+   },
+   "navigations": {
+    "modelled": [],
+    "unmodelled": []
+   },
+   "actions": {
+    "modelled": [
+     "checkMemberGroups",
+     "checkMemberObjects",
+     "getByIds",
+     "getMemberGroups",
+     "getMemberObjects",
+     "restore"
+    ],
+    "unmodelled": [
+     "delta",
+     "getAvailableExtensionProperties",
+     "validateProperties"
+    ]
+   }
+  },
+  {
+   "name": "group",
+   "properties": {
+    "modelled": [
+     {
+      "name": "classification",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "createdDateTime",
+      "type": "Edm.DateTimeOffset",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "deletedDateTime",
+      "type": "Edm.DateTimeOffset",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "description",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "displayName",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "expirationDateTime",
+      "type": "Edm.DateTimeOffset",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "groupTypes",
+      "type": "Edm.String",
+      "collection": true,
+      "nullable": false
+     },
+     {
+      "name": "id",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": false
+     },
+     {
+      "name": "isAssignableToRole",
+      "type": "Edm.Boolean",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "mail",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "mailEnabled",
+      "type": "Edm.Boolean",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "mailNickname",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "membershipRule",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "membershipRuleProcessingState",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "onPremisesDomainName",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "onPremisesLastSyncDateTime",
+      "type": "Edm.DateTimeOffset",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "onPremisesNetBiosName",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "onPremisesProvisioningErrors",
+      "type": "microsoft.graph.onPremisesProvisioningError",
+      "collection": true,
+      "nullable": true
+     },
+     {
+      "name": "onPremisesSamAccountName",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "onPremisesSecurityIdentifier",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "onPremisesSyncEnabled",
+      "type": "Edm.Boolean",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "preferredDataLocation",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "preferredLanguage",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "proxyAddresses",
+      "type": "Edm.String",
+      "collection": true,
+      "nullable": false
+     },
+     {
+      "name": "renewedDateTime",
+      "type": "Edm.DateTimeOffset",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "resourceProvisioningOptions",
+      "type": "Edm.String",
+      "collection": true,
+      "nullable": false
+     },
+     {
+      "name": "securityEnabled",
+      "type": "Edm.Boolean",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "securityIdentifier",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "theme",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "visibility",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     }
+    ],
+    "unmodelled": [
+     "accessType",
+     "allowExternalSenders",
+     "assignedLabels",
+     "assignedLicenses",
+     "autoSubscribeNewMembers",
+     "hasMembersWithLicenseErrors",
+     "hideFromAddressLists",
+     "hideFromOutlookClients",
+     "infoCatalogs",
+     "isArchived",
+     "isFavorite",
+     "isManagementRestricted",
+     "isSubscribedByMail",
+     "licenseProcessingState",
+     "mailboxId",
+     "onPremisesExtensionAttributes",
+     "organizationId",
+     "resourceBehaviorOptions",
+     "serviceProvisioningErrors",
+     "uniqueName",
+     "unseenConversationsCount",
+     "unseenCount",
+     "unseenMessagesCount",
+     "welcomeMessageEnabled"
+    ]
+   },
+   "navigations": {
+    "modelled": [
+     {
+      "name": "appRoleAssignments",
+      "type": "microsoft.graph.appRoleAssignment",
+      "collection": true
+     },
+     {
+      "name": "memberOf",
+      "type": "microsoft.graph.directoryObject",
+      "collection": true
+     },
+     {
+      "name": "members",
+      "type": "microsoft.graph.directoryObject",
+      "collection": true
+     },
+     {
+      "name": "owners",
+      "type": "microsoft.graph.directoryObject",
+      "collection": true
+     },
+     {
+      "name": "transitiveMemberOf",
+      "type": "microsoft.graph.directoryObject",
+      "collection": true
+     },
+     {
+      "name": "transitiveMembers",
+      "type": "microsoft.graph.directoryObject",
+      "collection": true
+     }
+    ],
+    "unmodelled": [
+     "acceptedSenders",
+     "calendar",
+     "calendarView",
+     "conversations",
+     "createdOnBehalfOf",
+     "drive",
+     "drives",
+     "events",
+     "extensions",
+     "groupLifecyclePolicies",
+     "membersWithLicenseErrors",
+     "onPremisesSyncBehavior",
+     "onenote",
+     "permissionGrants",
+     "photo",
+     "photos",
+     "planner",
+     "rejectedSenders",
+     "settings",
+     "sites",
+     "sponsorOf",
+     "team",
+     "threads"
+    ]
+   },
+   "actions": {
+    "modelled": [
+     "checkMemberGroups",
+     "checkMemberObjects",
+     "delta",
+     "getMemberGroups",
+     "getMemberObjects"
+    ],
+    "unmodelled": [
+     "addFavorite",
+     "assignLicense",
+     "checkGrantedPermissionsForApp",
+     "getAvailableExtensionProperties",
+     "getByIds",
+     "removeFavorite",
+     "renew",
+     "resetUnseenCount",
+     "restore",
+     "retryServiceProvisioning",
+     "subscribeByMail",
+     "unsubscribeByMail",
+     "validateProperties"
+    ]
+   }
+  },
+  {
+   "name": "keyCredential",
+   "properties": {
+    "modelled": [
+     {
+      "name": "displayName",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "endDateTime",
+      "type": "Edm.DateTimeOffset",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "key",
+      "type": "Edm.Binary",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "startDateTime",
+      "type": "Edm.DateTimeOffset",
+      "collection": false,
+      "nullable": true
+     }
+    ],
+    "unmodelled": [
+     "customKeyIdentifier",
+     "keyId",
+     "type",
+     "usage"
+    ]
+   },
+   "navigations": {
+    "modelled": [],
+    "unmodelled": []
+   },
+   "actions": {
+    "modelled": [],
+    "unmodelled": []
+   }
+  },
+  {
+   "name": "oAuth2PermissionGrant",
+   "properties": {
+    "modelled": [
+     {
+      "name": "clientId",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": false
+     },
+     {
+      "name": "consentType",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "id",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": false
+     },
+     {
+      "name": "principalId",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "resourceId",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": false
+     },
+     {
+      "name": "scope",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     }
+    ],
+    "unmodelled": []
+   },
+   "navigations": {
+    "modelled": [],
+    "unmodelled": []
+   },
+   "actions": {
+    "modelled": [],
+    "unmodelled": [
+     "delta"
+    ]
+   }
+  },
+  {
+   "name": "optionalClaim",
+   "properties": {
+    "modelled": [
+     {
+      "name": "additionalProperties",
+      "type": "Edm.String",
+      "collection": true,
+      "nullable": true
+     },
+     {
+      "name": "name",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": false
+     }
+    ],
+    "unmodelled": [
+     "essential",
+     "source"
+    ]
+   },
+   "navigations": {
+    "modelled": [],
+    "unmodelled": []
+   },
+   "actions": {
+    "modelled": [],
+    "unmodelled": []
+   }
+  },
+  {
+   "name": "optionalClaims",
+   "properties": {
+    "modelled": [
+     {
+      "name": "accessToken",
+      "type": "microsoft.graph.optionalClaim",
+      "collection": true,
+      "nullable": true
+     },
+     {
+      "name": "idToken",
+      "type": "microsoft.graph.optionalClaim",
+      "collection": true,
+      "nullable": true
+     }
+    ],
+    "unmodelled": [
+     "kerberosTicket",
+     "saml2Token"
+    ]
+   },
+   "navigations": {
+    "modelled": [],
+    "unmodelled": []
+   },
+   "actions": {
+    "modelled": [],
+    "unmodelled": []
+   }
+  },
+  {
+   "name": "organization",
+   "properties": {
+    "modelled": [
+     {
+      "name": "displayName",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "id",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": false
+     },
+     {
+      "name": "tenantType",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "verifiedDomains",
+      "type": "microsoft.graph.verifiedDomain",
+      "collection": true,
+      "nullable": false
+     }
+    ],
+    "unmodelled": [
+     "assignedPlans",
+     "businessPhones",
+     "city",
+     "country",
+     "countryLetterCode",
+     "createdDateTime",
+     "defaultUsageLocation",
+     "deletedDateTime",
+     "marketingNotificationEmails",
+     "mobileDeviceManagementAuthority",
+     "onPremisesLastSyncDateTime",
+     "onPremisesSyncEnabled",
+     "partnerTenantType",
+     "postalCode",
+     "preferredLanguage",
+     "privacyProfile",
+     "provisionedPlans",
+     "securityComplianceNotificationMails",
+     "securityComplianceNotificationPhones",
+     "state",
+     "street",
+     "technicalNotificationMails"
+    ]
+   },
+   "navigations": {
+    "modelled": [],
+    "unmodelled": [
+     "branding",
+     "certificateBasedAuthConfiguration",
+     "extensions"
+    ]
+   },
+   "actions": {
+    "modelled": [],
+    "unmodelled": [
+     "checkMemberGroups",
+     "checkMemberObjects",
+     "delta",
+     "getAvailableExtensionProperties",
+     "getByIds",
+     "getMemberGroups",
+     "getMemberObjects",
+     "restore",
+     "setMobileDeviceManagementAuthority",
+     "validateProperties"
+    ]
+   }
+  },
+  {
+   "name": "passwordCredential",
+   "properties": {
+    "modelled": [
+     {
+      "name": "displayName",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "endDateTime",
+      "type": "Edm.DateTimeOffset",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "hint",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "keyId",
+      "type": "Edm.Guid",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "secretText",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "startDateTime",
+      "type": "Edm.DateTimeOffset",
+      "collection": false,
+      "nullable": true
+     }
+    ],
+    "unmodelled": [
+     "customKeyIdentifier"
+    ]
+   },
+   "navigations": {
+    "modelled": [],
+    "unmodelled": []
+   },
+   "actions": {
+    "modelled": [],
+    "unmodelled": []
+   }
+  },
+  {
+   "name": "passwordProfile",
+   "properties": {
+    "modelled": [
+     {
+      "name": "password",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     }
+    ],
+    "unmodelled": [
+     "forceChangePasswordNextSignIn",
+     "forceChangePasswordNextSignInWithMfa"
+    ]
+   },
+   "navigations": {
+    "modelled": [],
+    "unmodelled": []
+   },
+   "actions": {
+    "modelled": [],
+    "unmodelled": []
+   }
+  },
+  {
+   "name": "permissionScope",
+   "properties": {
+    "modelled": [
+     {
+      "name": "adminConsentDescription",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "adminConsentDisplayName",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "id",
+      "type": "Edm.Guid",
+      "collection": false,
+      "nullable": false
+     },
+     {
+      "name": "isEnabled",
+      "type": "Edm.Boolean",
+      "collection": false,
+      "nullable": false
+     },
+     {
+      "name": "type",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "userConsentDescription",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "userConsentDisplayName",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "value",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     }
+    ],
+    "unmodelled": [
+     "origin"
+    ]
+   },
+   "navigations": {
+    "modelled": [],
+    "unmodelled": []
+   },
+   "actions": {
+    "modelled": [],
+    "unmodelled": []
+   }
+  },
+  {
+   "name": "preAuthorizedApplication",
+   "properties": {
+    "modelled": [
+     {
+      "name": "appId",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "delegatedPermissionIds",
+      "type": "Edm.String",
+      "collection": true,
+      "nullable": false
+     }
+    ],
+    "unmodelled": []
+   },
+   "navigations": {
+    "modelled": [],
+    "unmodelled": []
+   },
+   "actions": {
+    "modelled": [],
+    "unmodelled": []
+   }
+  },
+  {
+   "name": "publicClientApplication",
+   "properties": {
+    "modelled": [
+     {
+      "name": "redirectUris",
+      "type": "Edm.String",
+      "collection": true,
+      "nullable": false
+     }
+    ],
+    "unmodelled": []
+   },
+   "navigations": {
+    "modelled": [],
+    "unmodelled": []
+   },
+   "actions": {
+    "modelled": [],
+    "unmodelled": []
+   }
+  },
+  {
+   "name": "requiredResourceAccess",
+   "properties": {
+    "modelled": [
+     {
+      "name": "resourceAccess",
+      "type": "microsoft.graph.resourceAccess",
+      "collection": true,
+      "nullable": false
+     },
+     {
+      "name": "resourceAppId",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": false
+     }
+    ],
+    "unmodelled": []
+   },
+   "navigations": {
+    "modelled": [],
+    "unmodelled": []
+   },
+   "actions": {
+    "modelled": [],
+    "unmodelled": []
+   }
+  },
+  {
+   "name": "resourceAccess",
+   "properties": {
+    "modelled": [
+     {
+      "name": "id",
+      "type": "Edm.Guid",
+      "collection": false,
+      "nullable": false
+     },
+     {
+      "name": "type",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     }
+    ],
+    "unmodelled": []
+   },
+   "navigations": {
+    "modelled": [],
+    "unmodelled": []
+   },
+   "actions": {
+    "modelled": [],
+    "unmodelled": []
+   }
+  },
+  {
+   "name": "servicePrincipal",
+   "properties": {
+    "modelled": [
+     {
+      "name": "accountEnabled",
+      "type": "Edm.Boolean",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "addIns",
+      "type": "microsoft.graph.addIn",
+      "collection": true,
+      "nullable": false
+     },
+     {
+      "name": "alternativeNames",
+      "type": "Edm.String",
+      "collection": true,
+      "nullable": false
+     },
+     {
+      "name": "appDescription",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "appDisplayName",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "appId",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "appOwnerOrganizationId",
+      "type": "Edm.Guid",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "appRoleAssignmentRequired",
+      "type": "Edm.Boolean",
+      "collection": false,
+      "nullable": false
+     },
+     {
+      "name": "appRoles",
+      "type": "microsoft.graph.appRole",
+      "collection": true,
+      "nullable": false
+     },
+     {
+      "name": "applicationTemplateId",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "createdDateTime",
+      "type": "Edm.DateTimeOffset",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "deletedDateTime",
+      "type": "Edm.DateTimeOffset",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "description",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "disabledByMicrosoftStatus",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "displayName",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "homepage",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "id",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": false
+     },
+     {
+      "name": "info",
+      "type": "microsoft.graph.informationalUrl",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "keyCredentials",
+      "type": "microsoft.graph.keyCredential",
+      "collection": true,
+      "nullable": false
+     },
+     {
+      "name": "loginUrl",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "logoutUrl",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "notes",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "notificationEmailAddresses",
+      "type": "Edm.String",
+      "collection": true,
+      "nullable": false
+     },
+     {
+      "name": "oauth2PermissionScopes",
+      "type": "microsoft.graph.permissionScope",
+      "collection": true,
+      "nullable": false
+     },
+     {
+      "name": "passwordCredentials",
+      "type": "microsoft.graph.passwordCredential",
+      "collection": true,
+      "nullable": false
+     },
+     {
+      "name": "preferredSingleSignOnMode",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "preferredTokenSigningKeyThumbprint",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "replyUrls",
+      "type": "Edm.String",
+      "collection": true,
+      "nullable": false
+     },
+     {
+      "name": "resourceSpecificApplicationPermissions",
+      "type": "microsoft.graph.resourceSpecificPermission",
+      "collection": true,
+      "nullable": false
+     },
+     {
+      "name": "samlSingleSignOnSettings",
+      "type": "microsoft.graph.samlSingleSignOnSettings",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "servicePrincipalNames",
+      "type": "Edm.String",
+      "collection": true,
+      "nullable": false
+     },
+     {
+      "name": "servicePrincipalType",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "signInAudience",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "tags",
+      "type": "Edm.String",
+      "collection": true,
+      "nullable": false
+     },
+     {
+      "name": "tokenEncryptionKeyId",
+      "type": "Edm.Guid",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "verifiedPublisher",
+      "type": "microsoft.graph.verifiedPublisher",
+      "collection": false,
+      "nullable": true
+     }
+    ],
+    "unmodelled": [
+     "createdByAppId",
+     "customSecurityAttributes",
+     "isDisabled"
+    ]
+   },
+   "navigations": {
+    "modelled": [
+     {
+      "name": "appRoleAssignedTo",
+      "type": "microsoft.graph.appRoleAssignment",
+      "collection": true
+     },
+     {
+      "name": "appRoleAssignments",
+      "type": "microsoft.graph.appRoleAssignment",
+      "collection": true
+     },
+     {
+      "name": "memberOf",
+      "type": "microsoft.graph.directoryObject",
+      "collection": true
+     },
+     {
+      "name": "owners",
+      "type": "microsoft.graph.directoryObject",
+      "collection": true
+     },
+     {
+      "name": "transitiveMemberOf",
+      "type": "microsoft.graph.directoryObject",
+      "collection": true
+     }
+    ],
+    "unmodelled": [
+     "appManagementPolicies",
+     "claimsMappingPolicies",
+     "createdObjects",
+     "delegatedPermissionClassifications",
+     "endpoints",
+     "federatedIdentityCredentials",
+     "homeRealmDiscoveryPolicies",
+     "lifecycle",
+     "oauth2PermissionGrants",
+     "ownedObjects",
+     "remoteDesktopSecurityConfiguration",
+     "synchronization",
+     "tokenIssuancePolicies",
+     "tokenLifetimePolicies"
+    ]
+   },
+   "actions": {
+    "modelled": [
+     "checkMemberGroups",
+     "checkMemberObjects",
+     "delta",
+     "getMemberGroups",
+     "getMemberObjects"
+    ],
+    "unmodelled": [
+     "addKey",
+     "addPassword",
+     "addTokenSigningCertificate",
+     "getAvailableExtensionProperties",
+     "getByIds",
+     "removeKey",
+     "removePassword",
+     "restore",
+     "validateProperties"
+    ]
+   }
+  },
+  {
+   "name": "spaApplication",
+   "properties": {
+    "modelled": [
+     {
+      "name": "redirectUris",
+      "type": "Edm.String",
+      "collection": true,
+      "nullable": false
+     }
+    ],
+    "unmodelled": []
+   },
+   "navigations": {
+    "modelled": [],
+    "unmodelled": []
+   },
+   "actions": {
+    "modelled": [],
+    "unmodelled": []
+   }
+  },
+  {
+   "name": "user",
+   "properties": {
+    "modelled": [
+     {
+      "name": "accountEnabled",
+      "type": "Edm.Boolean",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "businessPhones",
+      "type": "Edm.String",
+      "collection": true,
+      "nullable": false
+     },
+     {
+      "name": "city",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "companyName",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "country",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "createdDateTime",
+      "type": "Edm.DateTimeOffset",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "deletedDateTime",
+      "type": "Edm.DateTimeOffset",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "department",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "displayName",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "employeeId",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "givenName",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "id",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": false
+     },
+     {
+      "name": "jobTitle",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "mail",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "mailNickname",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "mobilePhone",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "officeLocation",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "otherMails",
+      "type": "Edm.String",
+      "collection": true,
+      "nullable": false
+     },
+     {
+      "name": "passwordProfile",
+      "type": "microsoft.graph.passwordProfile",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "postalCode",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "preferredLanguage",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "state",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "streetAddress",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "surname",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "usageLocation",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "userPrincipalName",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "userType",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     }
+    ],
+    "unmodelled": [
+     "aboutMe",
+     "ageGroup",
+     "assignedLicenses",
+     "assignedPlans",
+     "authorizationInfo",
+     "birthday",
+     "consentProvidedForMinor",
+     "creationType",
+     "customSecurityAttributes",
+     "deviceEnrollmentLimit",
+     "employeeHireDate",
+     "employeeLeaveDateTime",
+     "employeeOrgData",
+     "employeeType",
+     "externalUserState",
+     "externalUserStateChangeDateTime",
+     "faxNumber",
+     "hireDate",
+     "identities",
+     "identityParentId",
+     "imAddresses",
+     "interests",
+     "isManagementRestricted",
+     "isResourceAccount",
+     "lastPasswordChangeDateTime",
+     "legalAgeGroupClassification",
+     "licenseAssignmentStates",
+     "mailboxSettings",
+     "mySite",
+     "onPremisesDistinguishedName",
+     "onPremisesDomainName",
+     "onPremisesExtensionAttributes",
+     "onPremisesImmutableId",
+     "onPremisesLastSyncDateTime",
+     "onPremisesProvisioningErrors",
+     "onPremisesSamAccountName",
+     "onPremisesSecurityIdentifier",
+     "onPremisesSyncEnabled",
+     "onPremisesUserPrincipalName",
+     "passwordPolicies",
+     "pastProjects",
+     "preferredDataLocation",
+     "preferredName",
+     "print",
+     "provisionedPlans",
+     "proxyAddresses",
+     "responsibilities",
+     "schools",
+     "securityIdentifier",
+     "serviceProvisioningErrors",
+     "showInAddressList",
+     "signInActivity",
+     "signInSessionsValidFromDateTime",
+     "skills"
+    ]
+   },
+   "navigations": {
+    "modelled": [
+     {
+      "name": "appRoleAssignments",
+      "type": "microsoft.graph.appRoleAssignment",
+      "collection": true
+     },
+     {
+      "name": "directReports",
+      "type": "microsoft.graph.directoryObject",
+      "collection": true
+     },
+     {
+      "name": "manager",
+      "type": "microsoft.graph.directoryObject",
+      "collection": false
+     },
+     {
+      "name": "memberOf",
+      "type": "microsoft.graph.directoryObject",
+      "collection": true
+     },
+     {
+      "name": "ownedObjects",
+      "type": "microsoft.graph.directoryObject",
+      "collection": true
+     },
+     {
+      "name": "transitiveMemberOf",
+      "type": "microsoft.graph.directoryObject",
+      "collection": true
+     }
+    ],
+    "unmodelled": [
+     "activities",
+     "adhocCalls",
+     "agreementAcceptances",
+     "authentication",
+     "calendar",
+     "calendarGroups",
+     "calendarView",
+     "calendars",
+     "chats",
+     "cloudClipboard",
+     "cloudPCs",
+     "contactFolders",
+     "contacts",
+     "createdObjects",
+     "dataSecurityAndGovernance",
+     "deviceManagementTroubleshootingEvents",
+     "distributionLists",
+     "drive",
+     "drives",
+     "employeeExperience",
+     "events",
+     "extensions",
+     "followedSites",
+     "inferenceClassification",
+     "insights",
+     "joinedTeams",
+     "licenseDetails",
+     "lifecycle",
+     "mailFolders",
+     "managedAppRegistrations",
+     "managedDevices",
+     "messages",
+     "notes",
+     "oauth2PermissionGrants",
+     "onPremisesSyncBehavior",
+     "onenote",
+     "onlineMeetings",
+     "outlook",
+     "ownedDevices",
+     "people",
+     "permissionGrants",
+     "photo",
+     "photos",
+     "planner",
+     "presence",
+     "registeredDevices",
+     "scopedRoleMemberOf",
+     "settings",
+     "solutions",
+     "sponsorOf",
+     "sponsors",
+     "teamwork",
+     "todo"
+    ]
+   },
+   "actions": {
+    "modelled": [
+     "checkMemberGroups",
+     "checkMemberObjects",
+     "delta",
+     "getMemberGroups",
+     "getMemberObjects",
+     "revokeSignInSessions"
+    ],
+    "unmodelled": [
+     "assignLicense",
+     "changePassword",
+     "exportDeviceAndAppManagementData",
+     "exportPersonalData",
+     "findMeetingTimes",
+     "getAvailableExtensionProperties",
+     "getByIds",
+     "getMailTips",
+     "getManagedAppDiagnosticStatuses",
+     "getManagedAppPolicies",
+     "getManagedDevicesWithAppFailures",
+     "reminderView",
+     "removeAllDevicesFromManagement",
+     "reprocessLicenseAssignment",
+     "restore",
+     "retryServiceProvisioning",
+     "sendMail",
+     "translateExchangeIds",
+     "validateProperties",
+     "wipeManagedAppRegistrationsByDeviceTag"
+    ]
+   }
+  },
+  {
+   "name": "verifiedDomain",
+   "properties": {
+    "modelled": [
+     {
+      "name": "isDefault",
+      "type": "Edm.Boolean",
+      "collection": false,
+      "nullable": true
+     },
+     {
+      "name": "name",
+      "type": "Edm.String",
+      "collection": false,
+      "nullable": true
+     }
+    ],
+    "unmodelled": [
+     "capabilities",
+     "isInitial",
+     "type"
+    ]
+   },
+   "navigations": {
+    "modelled": [],
+    "unmodelled": []
+   },
+   "actions": {
+    "modelled": [],
+    "unmodelled": []
+   }
+  },
+  {
+   "name": "webApplication",
+   "properties": {
+    "modelled": [
+     {
+      "name": "redirectUris",
+      "type": "Edm.String",
+      "collection": true,
+      "nullable": false
+     }
+    ],
+    "unmodelled": [
+     "homePageUrl",
+     "implicitGrantSettings",
+     "logoutUrl",
+     "redirectUriSettings"
+    ]
+   },
+   "navigations": {
+    "modelled": [],
+    "unmodelled": []
+   },
+   "actions": {
+    "modelled": [],
+    "unmodelled": []
+   }
+  }
+ ]
+}

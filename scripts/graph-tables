@@ -1,0 +1,1068 @@
+#!/usr/bin/env -S python3 -I
+import difflib
+import hashlib
+import http.client
+import json
+import re
+import sys
+import time
+import tomllib
+import traceback
+import urllib.error
+import urllib.request
+import xml.etree.ElementTree as ElementTree
+from collections import Counter
+from dataclasses import dataclass
+from pathlib import Path
+
+USAGE = """usage: graph-tables write|check
+
+Derives the tables in crates/fakedoor-graph/tables/ from the files that
+Microsoft publishes on GitHub and from the handwritten list
+crates/fakedoor-graph/modelled.toml. The list holds the commit and the
+SHA-256 of each download, the types, properties, navigations, and operations
+that are modelled, and the corrections to the published files, each with its
+source. write replaces the tables and removes every other file beside them,
+and check compares them and prints the differences.
+- types.json holds the listed types with what they inherit, the names of
+  their other properties and navigations, the names of their actions and
+  functions, and all top-level resources.
+- delegated-permissions.json and application-permissions.json hold the
+  permissions of that kind in the published files and in the list, except
+  those that are granted for one team, chat, or user. The id is null if no
+  GUID is known, or if the sources disagree about it.
+- operations.json holds the listed operations. For each kind of token it has
+  the alternatives, of which one is enough. An alternative names all the
+  permissions that it needs, the objects that they reach, and the properties
+  that they cover.
+- origin.json and the licence files say where the tables come from.
+Nothing is written unless the whole derivation succeeds. Every download needs
+the listed SHA-256, every entry of the list has to be valid and to have an
+effect, every listed operation needs permissions, the list has to say what
+each of these permissions covers, and permissions that only read cannot allow
+an operation that writes. Needs network access to raw.githubusercontent.com,
+and repeats a download that fails because of the network. Exits 1 when check
+finds a difference, and 2 on every other failure."""
+
+NAME = "graph-tables"
+CRATE = Path(__file__).resolve().parent.parent / "crates" / "fakedoor-graph"
+LIST = CRATE / "modelled.toml"
+TABLES = CRATE / "tables"
+LARGEST_DOWNLOAD = 32 * 1024 * 1024
+WAITS = (1, 4, 10)
+EDM = "{http://docs.oasis-open.org/odata/ns/edm}"
+NAMESPACE = "microsoft.graph"
+COLLECTION = re.compile(r"Collection\((.+)\)")
+GUID = re.compile(r"[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}")
+PATH = re.compile(r"(/[^/\s]+)+")
+SHA_256 = re.compile(r"[0-9a-f]{64}")
+COMMIT = re.compile(r"[0-9a-f]{40}")
+# A source has to show the same text later, so it names a commit.
+SOURCE = re.compile(r"https://(github|raw\.githubusercontent)\.com/\S*/[0-9a-f]{40}/\S+")
+DOWNLOADS = {"types", "permissions", "descriptions", "deployments"}
+METHODS = {"DELETE", "GET", "PATCH", "POST", "PUT"}
+KINDS = {"Application": "application", "DelegatedWork": "delegated"}
+BOTH = tuple(KINDS.values())
+# The emulator has no personal accounts.
+IGNORED_KINDS = {"DelegatedPersonal"}
+# Such a permission is granted for one team, chat, or user, and never as a scope or an app role.
+RESOURCE_SPECIFIC = "RSC"
+READS = {"Read", "ReadBasic"}
+# A permission with another ending is for some objects only, such as those of the signed-in user. A create has no object
+# yet, and .Enable is about a setting of the tenant.
+ENDINGS_WITHOUT_REACH = {"All", "Create", "Enable"}
+REACHES = {
+    "agentIdentities",
+    "agentUsers",
+    "agentUsersOfBlueprint",
+    "every",
+    "externalUsers",
+    "ownedByClient",
+    "signedInUser",
+}
+SIDES = {"create", "delete", "read", "update"}
+# The operations that return or change the properties of the objects themselves.
+OBJECT_PATH = re.compile(r"/(applications|groups|me|oauth2PermissionGrants|servicePrincipals|users)(/\{id\}|/delta)?")
+OBJECT_TYPES = {
+    "applications": "application",
+    "groups": "group",
+    "me": "user",
+    "oauth2PermissionGrants": "oAuth2PermissionGrant",
+    "servicePrincipals": "servicePrincipal",
+    "users": "user",
+}
+OBJECT_SIDES = {"DELETE": "delete", "GET": "read", "PATCH": "update", "POST": "create"}
+# Where the actions and functions of a type are called.
+OWNER_TYPES = OBJECT_TYPES | {"directory": "directoryObject", "directoryObjects": "directoryObject"}
+# These functions are called with POST and change nothing. All but the last return only IDs.
+ID_FUNCTIONS = {"checkMemberGroups", "checkMemberObjects", "getMemberGroups", "getMemberObjects"}
+READING_FUNCTIONS = ID_FUNCTIONS | {"getByIds"}
+
+
+class DerivationError(Exception):
+    pass
+
+
+@dataclass(frozen=True)
+class File:
+    path: str
+    sha256: str
+
+
+@dataclass(frozen=True)
+class Source:
+    repository: str
+    commit: str
+    licence: str
+    tables: dict
+    licence_name: str
+    licence_file: File
+
+
+@dataclass(frozen=True)
+class ListedType:
+    properties: list
+    navigations: list
+    added: dict
+
+
+@dataclass(frozen=True)
+class Limit:
+    permission: str
+    reach: str | None
+    without_reach_on: list
+    types: dict
+    without_limit_on: list
+    otherwise: bool
+    needs: list
+    signed_in_user_in_full: bool
+
+
+@dataclass(frozen=True)
+class Alternative:
+    names: frozenset
+    least: bool
+    reach: str | None = None
+
+
+@dataclass(frozen=True)
+class Published:
+    added: dict
+
+
+@dataclass(frozen=True)
+class ByHand:
+    alternatives: dict
+
+
+@dataclass(frozen=True)
+class ByType:
+    types: dict
+
+
+@dataclass(frozen=True)
+class Like:
+    path: str
+
+
+@dataclass(frozen=True)
+class ValidToken:
+    pass
+
+
+@dataclass(frozen=True)
+class ListedOperation:
+    state: str
+    requirement: Published | ByHand | ByType | Like | ValidToken
+
+
+@dataclass(frozen=True)
+class Modelled:
+    sources: list
+    types: dict
+    unlimited: list
+    limits: dict
+    returned_types: dict
+    left_out: dict
+    kept: dict
+    reference_ids: dict
+    added_permissions: dict
+    operations: dict
+
+
+REQUIRED = object()
+
+
+class Entry:
+    def __init__(self, where, value):
+        if not isinstance(value, dict):
+            raise DerivationError(f"{where} is not a table")
+        self.where, self.values = where, dict(value)
+
+    def take(self, key, check, default=REQUIRED):
+        if key not in self.values:
+            if default is REQUIRED:
+                raise DerivationError(f"{self.where} has no {key}")
+            return default
+        return check(f"{key} of {self.where}", self.values.pop(key))
+
+    def end(self):
+        if self.values:
+            raise DerivationError(f"{self.where} has unknown keys: {', '.join(sorted(self.values))}")
+
+
+def text(where, value):
+    if not isinstance(value, str) or not value:
+        raise DerivationError(f"{where} is not a text")
+    return value
+
+
+def flag(where, value):
+    if value is not True:
+        raise DerivationError(f"{where} can only be true")
+    return value
+
+
+def boolean(where, value):
+    if not isinstance(value, bool):
+        raise DerivationError(f"{where} is neither true nor false")
+    return value
+
+
+def matching(pattern, name):
+    def check(where, value):
+        if not isinstance(value, str) or not pattern.fullmatch(value):
+            raise DerivationError(f"{where} is not {name}")
+        return value
+
+    return check
+
+
+def one_of(allowed):
+    def check(where, value):
+        if not isinstance(value, str) or value not in allowed:
+            raise DerivationError(f"{where} is not one of {', '.join(sorted(allowed))}")
+        return value
+
+    return check
+
+
+def distinct(item, may_be_empty=False):
+    def check(where, value):
+        if not isinstance(value, list) or not (value or may_be_empty):
+            raise DerivationError(f"{where} is not a list with entries")
+        found = [item(where, entry) for entry in value]
+        if len(set(found)) != len(found):
+            raise DerivationError(f"{where} has an entry twice")
+        return found
+
+    return check
+
+
+def rows(where, value):
+    if not isinstance(value, list):
+        raise DerivationError(f"{where} is not a list of tables")
+    return value
+
+
+def table(where, value):
+    return Entry(where, value).values
+
+
+texts = distinct(text)
+source = matching(SOURCE, "an address on GitHub with a commit")
+guid = matching(GUID, "a GUID in lower case")
+
+
+def coverage(where, value):
+    if value in ("everything", "unnamed"):
+        return value
+    if isinstance(value, dict):
+        entry = Entry(where, value)
+        found = {"allExcept": sorted(entry.take("except", texts))}
+        entry.end()
+        return found
+    return {"properties": sorted(distinct(text, may_be_empty=True)(where, value))}
+
+
+def alternatives(where, value):
+    if not isinstance(value, list):
+        raise DerivationError(f"{where} is not a list")
+    found = []
+    for index, given in enumerate(value):
+        reach = None
+        if isinstance(given, dict):
+            entry = Entry(f"an alternative in {where}", given)
+            given, reach = entry.take("permissions", text), entry.take("reach", one_of(REACHES))
+            entry.end()
+        names = text(where, given).split(" & ")
+        if len(set(names)) != len(names):
+            raise DerivationError(f"{where} has a permission twice in one alternative")
+        found.append(Alternative(frozenset(names), index == 0, reach))
+    if len({entry.names for entry in found}) != len(found):
+        raise DerivationError(f"{where} has an alternative twice")
+    return found
+
+
+def alternatives_of_kinds(entry):
+    inferred = Entry(f"inferred of {entry.where}", entry.take("inferred", table, {}))
+    kinds = {}
+    for kind in BOTH:
+        known = entry.take(kind, alternatives)
+        broader = [Alternative(a.names, False, a.reach) for a in inferred.take(kind, alternatives, [])]
+        if {a.names for a in known} & {a.names for a in broader}:
+            raise DerivationError(f"{entry.where} infers an alternative that it already has")
+        kinds[kind] = known + broader
+    inferred.end()
+    return kinds
+
+
+def read_source(value):
+    entry = Entry("a source", value)
+    repository = entry.take("repository", text)
+    entry.where = f"the source {repository}"
+    commit, licence = entry.take("commit", matching(COMMIT, "a commit")), entry.take("licence", text)
+    tables, licences = {}, {}
+    for given in entry.take("files", rows):
+        file = Entry(f"a file of {entry.where}", given)
+        content = File(file.take("path", text), file.take("sha256", matching(SHA_256, "a SHA-256")))
+        name, licence_name = file.take("table", one_of(DOWNLOADS), None), file.take("licence_file", text, None)
+        file.end()
+        if (name is None) == (licence_name is None) or name in tables:
+            raise DerivationError(f"{file.where} is not exactly one new table or licence")
+        (tables if name else licences)[name or licence_name] = content
+    entry.end()
+    if len(licences) != 1:
+        raise DerivationError(f"{entry.where} has {len(licences)} licence files")
+    ((licence_name, licence_file),) = licences.items()
+    if Path(licence_name).name != licence_name:
+        raise DerivationError(f"{licence_name} is no file name")
+    return Source(repository, commit, licence, tables, licence_name, licence_file)
+
+
+def read_type(name, value):
+    entry = Entry(f"the type {name}", value)
+    added = {}
+    for given in entry.take("added", rows, []):
+        row = Entry(f"an added property of {name}", given)
+        added_name = row.take("name", text)
+        if added_name in added:
+            raise DerivationError(f"{name}.{added_name} is added twice")
+        added[added_name] = value_type(row.take("type", text)) | {"nullable": row.take("nullable", boolean)}
+        row.take("source", source)
+        row.end()
+    found = ListedType(entry.take("properties", texts), entry.take("navigations", texts, []), added)
+    entry.end()
+    return found
+
+
+def read_limit(value, types):
+    entry = Entry("a limit", value)
+    permission = entry.take("permission", text)
+    entry.where = f"the limit of {permission}"
+    entry.take("source", source)
+    covered = {}
+    for name, given in entry.take("types", table, {}).items():
+        if name not in types:
+            raise DerivationError(f"{entry.where} names the unknown type {name}")
+        sides = Entry(f"{name} in {entry.where}", given)
+        covered[name] = {side: sides.take(side, coverage) for side in sorted(SIDES & set(sides.values))}
+        sides.end()
+        if not covered[name]:
+            raise DerivationError(f"{sides.where} says nothing")
+    limit = Limit(
+        permission,
+        entry.take("reach", one_of(REACHES - {"every"}), None),
+        entry.take("without_reach_on", texts, []),
+        covered,
+        entry.take("without_limit_on", texts, []),
+        entry.take("otherwise", one_of({"everything"}), None) is not None,
+        entry.take("needs", texts, []),
+        entry.take("signed_in_user_in_full", flag, False),
+    )
+    entry.end()
+    if not limit.reach and not limit.types:
+        raise DerivationError(f"{entry.where} has neither a reach nor types")
+    exempt = limit.without_limit_on or limit.otherwise or limit.signed_in_user_in_full
+    if (limit.without_reach_on and not limit.reach) or (exempt and not limit.types):
+        raise DerivationError(f"{entry.where} has an exception from a limit that it does not have")
+    return limit
+
+
+def read_returned_types(value, types):
+    entry = Entry("an entry of returned_types", value)
+    segment = entry.take("segment", text)
+    entry.where = f"the entry of returned_types for {segment}"
+    entry.take("source", source)
+    found = entry.take("types", distinct(one_of(types)))
+    entry.end()
+    return {segment: set(found)}
+
+
+def read_chosen_rows(what, value):
+    entry = Entry(f"an entry of {what}", value)
+    permissions, kinds = entry.take("permissions", texts), entry.take("kinds", distinct(one_of(BOTH)))
+    operations = entry.take("operations", texts)
+    entry.take("reason", text)
+    entry.take("source", source)
+    entry.end()
+    return {(label, kind, name): False for label in operations for kind in kinds for name in permissions}
+
+
+def read_reference_id(value):
+    entry = Entry("a reference GUID", value)
+    permission = entry.take("permission", text)
+    entry.where = f"the reference GUID of {permission}"
+    entry.take("source", source)
+    ids = {(permission, kind): entry.take(kind, guid) for kind in BOTH if kind in entry.values}
+    entry.end()
+    if not ids:
+        raise DerivationError(f"{entry.where} has no GUID")
+    return ids
+
+
+def read_added_permission(value):
+    entry = Entry("an added permission", value)
+    name = entry.take("name", text)
+    entry.where = f"the added permission {name}"
+    entry.take("source", source)
+    found = {}
+    for kind, keys in (
+        ("application", ("displayName", "description")),
+        ("delegated", ("adminConsentDisplayName", "adminConsentDescription")),
+    ):
+        if kind in entry.values:
+            row = Entry(f"{entry.where} for {kind} tokens", entry.take(kind, table))
+            found[name, kind] = {"name": name, "id": row.take("id", guid)}
+            if kind == "delegated":
+                found[name, kind]["type"] = row.take("type", one_of({"Admin", "User"}))
+            found[name, kind] |= {key: row.take(key, text) for key in keys}
+            if kind == "delegated":
+                found[name, kind] |= {"userConsentDisplayName": None, "userConsentDescription": None}
+            row.end()
+    entry.end()
+    if not found:
+        raise DerivationError(f"{entry.where} has no kind")
+    return found
+
+
+def read_operation(value, types):
+    entry = Entry("an operation", value)
+    address = matching(PATH, "a path that starts with /")
+    path, methods = entry.take("path", address), entry.take("methods", distinct(one_of(METHODS)))
+    entry.where = f"{'/'.join(methods)} {path}"
+    state = entry.take("published", one_of({"missing", "other", "replaced"}), "used")
+    if state != "used":
+        entry.take("reason", text)
+        entry.take("source", source)
+        if entry.take("valid_token", flag, False):
+            requirement = ValidToken()
+        elif "like" in entry.values:
+            requirement = Like(entry.take("like", address))
+        elif "by_type" in entry.values:
+            given = entry.take("by_type", table)
+            requirement = ByType({})
+            for name in sorted(given):
+                if name not in types:
+                    raise DerivationError(f"{entry.where} names the unknown type {name}")
+                one = Entry(f"{name} of {entry.where}", given[name])
+                requirement.types[name] = alternatives_of_kinds(one)
+                one.end()
+        else:
+            requirement = ByHand(alternatives_of_kinds(entry))
+    else:
+        added = {kind: [] for kind in BOTH}
+        if "added" in entry.values:
+            entry.take("reason", text)
+            entry.take("source", source)
+            row = Entry(f"added of {entry.where}", entry.take("added", table))
+            added = {kind: row.take(kind, alternatives, []) for kind in BOTH}
+            row.end()
+        requirement = Published(added)
+    entry.end()
+    return {(method, path): ListedOperation(state, requirement) for method in methods}
+
+
+def merged(what, parts):
+    found = {}
+    for part in parts:
+        for key, value in part.items():
+            if key in found:
+                label = key if isinstance(key, str) else " ".join(key)
+                raise DerivationError(f"the list has {what} {label} twice")
+            found[key] = value
+    return found
+
+
+def read_list(data):
+    try:
+        entry = Entry("the list", tomllib.loads(data.decode("utf-8")))
+    except (tomllib.TOMLDecodeError, UnicodeDecodeError) as error:
+        raise DerivationError(f"{LIST.name} cannot be read: {error}") from None
+    sources = [read_source(value) for value in entry.take("sources", rows)]
+    found = sorted(merged("the table", (source.tables for source in sources)))
+    if set(found) != DOWNLOADS:
+        raise DerivationError(f"the sources do not have {', '.join(sorted(DOWNLOADS - set(found)))}")
+    merged("the licence file", ({source.licence_name: None} for source in sources))
+    types = {name: read_type(name, value) for name, value in entry.take("types", table).items()}
+    limits = [read_limit(value, types) for value in entry.take("limits", rows)]
+    modelled = Modelled(
+        sources,
+        types,
+        entry.take("unlimited", texts),
+        merged("the limit of", ({limit.permission: limit} for limit in limits)),
+        merged("returned_types", (read_returned_types(value, types) for value in entry.take("returned_types", rows))),
+        merged("left_out", (read_chosen_rows("left_out", value) for value in entry.take("left_out", rows))),
+        merged("kept", (read_chosen_rows("kept", value) for value in entry.take("kept", rows))),
+        merged("the reference GUID of", (read_reference_id(value) for value in entry.take("reference_ids", rows))),
+        merged("the permission", (read_added_permission(value) for value in entry.take("added_permissions", rows))),
+        merged("the operation", (read_operation(value, types) for value in entry.take("operations", rows))),
+    )
+    entry.end()
+    both = sorted(set(modelled.unlimited) & set(modelled.limits))
+    if both:
+        raise DerivationError(f"the list has a limit for a permission without limits: {', '.join(both)}")
+    reaching = {name for name, limit in modelled.limits.items() if limit.reach}
+    for name in sorted((set(modelled.unlimited) | set(modelled.limits)) - reaching):
+        if name.rsplit(".", 1)[-1] not in ENDINGS_WITHOUT_REACH:
+            raise DerivationError(f"the name of {name} says that it is for some objects only, and it has no reach")
+    return modelled
+
+
+def download_once(address):
+    with urllib.request.urlopen(address, timeout=60) as response:
+        data = response.read(LARGEST_DOWNLOAD + 1)
+        length = response.headers.get("Content-Length")
+    if len(data) > LARGEST_DOWNLOAD:
+        raise DerivationError(f"{address} has more than {LARGEST_DOWNLOAD} bytes")
+    if length is not None and len(data) != int(length):
+        raise http.client.IncompleteRead(data)
+    return data
+
+
+def download(address, expected):
+    for wait in (*WAITS, None):
+        try:
+            data = download_once(address)
+            break
+        except (OSError, http.client.HTTPException) as error:
+            refused = isinstance(error, urllib.error.HTTPError) and error.code < 500 and error.code != 429
+            if wait is None or refused:
+                raise DerivationError(f"cannot download {address}: {error}") from None
+            time.sleep(wait)
+    found = hashlib.sha256(data).hexdigest()
+    if found != expected:
+        raise DerivationError(f"{address} has the SHA-256 {found} and not {expected}")
+    return data
+
+
+def fetch(sources):
+    downloads, licences, origin = {}, {}, []
+    for source in sources:
+        files = []
+
+        def get(file):
+            address = f"https://raw.githubusercontent.com/{source.repository}/{source.commit}/{file.path}"
+            files.append({"source": address, "sha256": file.sha256})
+            return download(address, file.sha256)
+
+        for name, file in source.tables.items():
+            downloads[name] = get(file)
+        licences[source.licence_name] = get(source.licence_file)
+        origin.append(
+            {
+                "repository": f"https://github.com/{source.repository}",
+                "revision": source.commit,
+                "licence": source.licence,
+                "licenceFile": source.licence_name,
+                "files": files,
+            }
+        )
+    return downloads, licences, origin
+
+
+def value_type(text):
+    collection = COLLECTION.fullmatch(text)
+    name = collection.group(1) if collection else text
+    if name.startswith("graph."):
+        name = NAMESPACE + name.removeprefix("graph")
+    return {"type": name, "collection": collection is not None}
+
+
+def split(owner, kind, published, modelled):
+    unknown = sorted(set(modelled) - set(published))
+    if unknown:
+        raise DerivationError(f"{owner} has no such {kind}: {', '.join(unknown)}")
+    return {
+        "modelled": [{"name": name, **published[name]} for name in sorted(modelled)],
+        "unmodelled": sorted(set(published) - set(modelled)),
+    }
+
+
+def bound_names(schema):
+    names = {}
+    for element in (e for tag in ("Action", "Function") for e in schema.iter(EDM + tag)):
+        parameter = element.find(f"{EDM}Parameter")
+        if element.get("IsBound") == "true" and parameter is not None:
+            owner = value_type(parameter.get("Type"))["type"].removeprefix(f"{NAMESPACE}.")
+            names.setdefault(owner, set()).add(element.get("Name"))
+    return names
+
+
+def derive_types(csdl, listed, operations):
+    schemas = [s for s in ElementTree.fromstring(csdl).iter(f"{EDM}Schema") if s.get("Namespace") == NAMESPACE]
+    if len(schemas) != 1:
+        raise DerivationError(f"the schema {NAMESPACE} appears {len(schemas)} times")
+    schema = schemas[0]
+    definitions = {e.get("Name"): e for tag in ("EntityType", "ComplexType") for e in schema.iter(EDM + tag)}
+
+    bound, called = bound_names(schema), {}
+    for _, path in operations:
+        segments = path.split("/")
+        called.setdefault(OWNER_TYPES.get(segments[1]), set()).add(segments[-1])
+
+    def members(name):
+        definition = definitions.get(name)
+        if definition is None:
+            raise DerivationError(f"{NAMESPACE} has no type {name}")
+        base = definition.get("BaseType")
+        properties, navigations, actions = members(base.removeprefix("graph.")) if base else ({}, {}, set())
+        for element in definition.iter(f"{EDM}Property"):
+            nullable = element.get("Nullable") != "false"
+            properties[element.get("Name")] = value_type(element.get("Type")) | {"nullable": nullable}
+        for element in definition.iter(f"{EDM}NavigationProperty"):
+            navigations[element.get("Name")] = value_type(element.get("Type"))
+        return properties, navigations, actions | bound.get(name, set())
+
+    types, every_property = [], {}
+    for name, modelled in sorted(listed.items()):
+        properties, navigations, actions = members(name)
+        for added, property_type in modelled.added.items():
+            if added in properties:
+                raise DerivationError(f"{name}.{added} is listed as added, but it is published")
+            properties[added] = property_type
+        every_property[name] = set(properties)
+        types.append(
+            {
+                "name": name,
+                "properties": split(name, "properties", properties, modelled.properties),
+                "navigations": split(name, "navigations", navigations, modelled.navigations),
+                "actions": {
+                    "modelled": sorted(actions & called.get(name, set())),
+                    "unmodelled": sorted(actions - called.get(name, set())),
+                },
+            }
+        )
+    container = schema.find(f"{EDM}EntityContainer")
+    resources = sorted(e.get("Name") for tag in ("EntitySet", "Singleton") for e in container.iter(EDM + tag))
+    return {"resources": resources, "types": types}, every_property
+
+
+def schemes(permission):
+    return {KINDS[key]: value for key, value in permission["schemes"].items() if key not in IGNORED_KINDS}
+
+
+def deployed_ids(deployments):
+    ids = {}
+    for name, deployed in deployments.items():
+        for row in deployed:
+            kind = KINDS.get(row["scheme"])
+            # Many GUIDs of hidden entries differ from those in the permissions reference.
+            if kind and row.get("id") and row.get("isEnabled") and not row.get("isHidden"):
+                if ids.setdefault((name, kind), row["id"].lower()) != row["id"].lower():
+                    raise DerivationError(f"the {kind} permission {name} is deployed with two GUIDs")
+    return ids
+
+
+def agreed_id(label, described, deployed, reference):
+    # With the third source, the value of two wins. Without it, only a contradiction cannot be decided.
+    def decide(*given):
+        votes = Counter(value for value in given if value).most_common(2)
+        return votes[0][0] if votes and (len(votes) == 1 or votes[0][1] > 1) else None
+
+    without = decide(described, deployed)
+    contradiction = described is not None and deployed is not None and described != deployed
+    if reference is None:
+        if contradiction:
+            raise DerivationError(f"the published files have different GUIDs for {label}")
+        return without
+    found = decide(described, deployed, reference)
+    if found == without and not contradiction:
+        raise DerivationError(f"the reference GUID of {label} changes nothing")
+    return found
+
+
+def derive_permissions(described, permissions, deployed, references, added):
+    delegated = {row["value"]: row for row in described["delegatedScopesList"]}
+    application = {row["value"]: row for row in described["applicationScopesList"]}
+    disabled = sorted(name for rows in (delegated, application) for name, row in rows.items() if not row["isEnabled"])
+    if disabled:
+        raise DerivationError(f"a permission is disabled, which the tables cannot say: {', '.join(disabled)}")
+    schemes_of = {name: schemes(permission) for name, permission in permissions.items()}
+
+    unused = set(references)
+
+    def derive_kind(kind, described_rows, row):
+        names = set(described_rows) | {name for name, of in schemes_of.items() if kind in of}
+        table = [entry for (_, of), entry in added.items() if of == kind]
+        known = sorted(names & {entry["name"] for entry in table})
+        if known:
+            raise DerivationError(f"the {kind} permission {known[0]} is listed as added, but it is published")
+        for name in names:
+            first, second = described_rows.get(name, {}), schemes_of.get(name, {}).get(kind, {})
+            key = (name, kind)
+            unused.discard(key)
+            described_id = first["id"].lower() if first.get("id") else None
+            found = agreed_id(f"the {kind} permission {name}", described_id, deployed.get(key), references.get(key))
+            table.append({"name": name, "id": found} | row(first, second))
+        ids = [entry["id"] for entry in table if entry["id"]]
+        if len(set(ids)) != len(ids):
+            raise DerivationError(f"two {kind} permissions have the same GUID")
+        return sorted(table, key=lambda entry: entry["name"])
+
+    # permissions.json is updated every week, and the file with the descriptions is months older.
+    def delegated_row(first, second):
+        needs_admin = second["requiresAdminConsent"] if second else first["isAdmin"]
+        return {
+            "type": "Admin" if needs_admin else "User",
+            "adminConsentDisplayName": first.get("adminConsentDisplayName") or second.get("adminDisplayName"),
+            "adminConsentDescription": first.get("adminConsentDescription") or second.get("adminDescription"),
+            "userConsentDisplayName": first.get("consentDisplayName") or second.get("userDisplayName"),
+            "userConsentDescription": first.get("consentDescription") or second.get("userDescription"),
+        }
+
+    # Some application permissions have their only text in the fields for the consent of a user.
+    def application_row(first, second):
+        return {
+            "displayName": first.get("adminConsentDisplayName")
+            or first.get("consentDisplayName")
+            or second.get("adminDisplayName"),
+            "description": first.get("adminConsentDescription")
+            or first.get("consentDescription")
+            or second.get("adminDescription"),
+        }
+
+    tables = {
+        "application-permissions.json": derive_kind("application", application, application_row),
+        "delegated-permissions.json": derive_kind("delegated", delegated, delegated_row),
+    }
+    if unused:
+        raise DerivationError(f"a reference GUID is listed for an unknown permission: {' '.join(sorted(unused)[0])}")
+    return tables
+
+
+def constraints_of(name, text):
+    least, also = [], []
+    for constraint in filter(None, text.split(";")):
+        key, _, value = constraint.partition("=")
+        if key == "least":
+            least = value.split(",")
+        elif key == "AlsoRequires":
+            also = value.split(",")
+        else:
+            raise DerivationError(f"{name} has the unknown constraint {constraint}")
+    return least, also
+
+
+def published_operations(permissions):
+    operations = {}
+    for name, permission in permissions.items():
+        for path_set in permission["pathSets"]:
+            for path, constraints in path_set["paths"].items():
+                least, also = constraints_of(name, constraints)
+                for method in path_set["methods"]:
+                    kinds = operations.setdefault((method, path.lower()), {kind: [] for kind in BOTH})
+                    for scheme in set(path_set["schemeKeys"]) - IGNORED_KINDS:
+                        # The reference pages say that several names after AlsoRequires are alternatives.
+                        for names in [{name, other} for other in also] or [{name}]:
+                            kinds[KINDS[scheme]].append(Alternative(frozenset(names), scheme in least))
+    return operations
+
+
+def last_segment(operation):
+    return operation[1].rsplit("/", 1)[-1]
+
+
+def only_reads(operation):
+    return operation[0] == "GET" or last_segment(operation) in READING_FUNCTIONS
+
+
+def allows_only_reads(permission):
+    # A name without a dot, such as openid, allows no change either.
+    return all(right in READS for right in permission.split(".")[1:2])
+
+
+class Limits:
+    def __init__(self, modelled, every_property):
+        self.unlimited, self.limits = set(modelled.unlimited), modelled.limits
+        self.returned_types = modelled.returned_types
+        self.unused = {(name,) for name in modelled.unlimited}
+        self.unused |= {("returned_types", segment) for segment in self.returned_types}
+        for name, limit in modelled.limits.items():
+            self.unused |= {(name, "without_reach_on", label) for label in limit.without_reach_on}
+            self.unused |= {(name, "without_limit_on", label) for label in limit.without_limit_on}
+            self.unused |= {(name, of, side) for of, sides in limit.types.items() for side in sides} or {(name,)}
+            self.unused |= {(name, "otherwise")} if limit.otherwise else set()
+            self.unused |= {(name, "signed_in_user_in_full")} if limit.signed_in_user_in_full else set()
+            for of, sides in limit.types.items():
+                for covered in sides.values():
+                    names = next(iter(covered.values())) if isinstance(covered, dict) else []
+                    unknown = sorted(set(names) - every_property[of])
+                    if unknown:
+                        raise DerivationError(f"the limit of {name} names unknown properties: {', '.join(unknown)}")
+
+    def reach_of(self, limit, label):
+        if label in limit.without_reach_on:
+            self.unused.discard((limit.permission, "without_reach_on", label))
+            return "every"
+        return limit.reach or "every"
+
+    def subject(self, operation, type_name):
+        """Returns what the operation does with properties, and of which types. None means that it names no property."""
+        method, path = operation
+        match = OBJECT_PATH.fullmatch(path)
+        if match and method in OBJECT_SIDES:
+            return OBJECT_SIDES[method], {OBJECT_TYPES[match.group(1)]}
+        segments = [segment for segment in path.split("/") if segment != "{id}"]
+        if not only_reads(operation):
+            return None, set()
+        if type_name:
+            return "read", {type_name}
+        if segments[-1].startswith(f"{NAMESPACE}."):
+            return "read", {segments[-1].removeprefix(f"{NAMESPACE}.")}
+        if segments[-1] not in self.returned_types:
+            raise DerivationError(f"nobody has said which types {method} {path} returns")
+        self.unused.discard(("returned_types", segments[-1]))
+        return "read", self.returned_types[segments[-1]]
+
+    def coverage_of(self, limit, operation, type_name):
+        label, name = " ".join(operation), limit.permission
+        if not limit.types:
+            self.unused.discard((name,))
+            return "everything"
+        if last_segment(operation) in ID_FUNCTIONS:
+            return "everything"
+        if label in limit.without_limit_on:
+            self.unused.discard((name, "without_limit_on", label))
+            return "everything"
+        side, types = self.subject(operation, type_name)
+        found = {}
+        for of in types & set(limit.types):
+            if side in limit.types[of]:
+                self.unused.discard((name, of, side))
+                found[json.dumps(limit.types[of][side])] = limit.types[of][side]
+        # An update without an answer here is a mistake in the list, and "everything" would widen the permission.
+        unclear = operation[0] == "PATCH" and (not types or types & set(limit.types))
+        if not found and limit.otherwise and not unclear:
+            self.unused.discard((name, "otherwise"))
+            return "everything"
+        if len(found) != 1:
+            raise DerivationError(f"{name} is limited, and the list does not say what it covers for {label}")
+        return next(iter(found.values()))
+
+    def apply(self, operation, kind, alternative, type_name=None):
+        label = " ".join(operation)
+        names = set(alternative.names)
+        for name in alternative.names & set(self.limits):
+            names |= set(self.limits[name].needs)
+        joined = " & ".join(sorted(names))
+        reaches, coverages, own_in_full = set(), {}, set()
+        for name in sorted(names):
+            limit = self.limits.get(name)
+            if limit is None:
+                if name not in self.unlimited:
+                    raise DerivationError(f"{name} allows {label}, and the list does not say what it covers")
+                self.unused.discard((name,))
+                reaches.add("every")
+                continue
+            reaches.add(self.reach_of(limit, label))
+            covered = self.coverage_of(limit, operation, type_name)
+            if covered != "everything":
+                coverages[json.dumps(covered)] = covered
+                own_in_full |= {name} if limit.signed_in_user_in_full else set()
+        if len(coverages) > 1:
+            raise DerivationError(f"the permissions {joined} for {label} cover different properties")
+        if alternative.reach:
+            if alternative.reach not in reaches or len(reaches) == 1:
+                raise DerivationError(f"the reach of {joined} for {label} is not one of several")
+        elif len(reaches) > 1:
+            raise DerivationError(f"the list has to say which reach {joined} has for {label}")
+        row = {
+            "permissions": sorted(names),
+            "least": alternative.least,
+            "reach": alternative.reach or reaches.pop(),
+            "coverage": next(iter(coverages.values()), "everything"),
+        }
+        if kind == "application" and row["reach"] == "signedInUser":
+            raise DerivationError(f"{joined} reaches the signed-in user, and an application token for {label} has none")
+        if own_in_full and kind == "delegated" and OBJECT_PATH.fullmatch(operation[1]):
+            self.unused -= {(name, "signed_in_user_in_full") for name in own_in_full}
+            return [row, row | {"reach": "signedInUser", "coverage": "everything"}]
+        return [row]
+
+    def end(self):
+        if self.unused:
+            raise DerivationError(f"the list has an entry without an effect: {' '.join(sorted(self.unused)[0])}")
+
+
+class Operations:
+    def __init__(self, permissions, modelled, limits, known):
+        self.published, self.listed = published_operations(permissions), modelled.operations
+        self.limits, self.known = limits, known
+        self.left_out, self.kept = dict(modelled.left_out), dict(modelled.kept)
+        self.used = {self.key(operation) for operation, of in self.listed.items() if of.state == "used"}
+
+    # The published paths are in no consistent case, and leave out the /$ref at the end of a link.
+    @staticmethod
+    def key(operation):
+        return operation[0], operation[1].removesuffix("/$ref").lower()
+
+    def rows(self, operation, kind, found, type_name=None):
+        label, rows = " ".join(operation), {}
+        for alternative in found:
+            for row in self.limits.apply(operation, kind, alternative, type_name):
+                joined = " & ".join(row["permissions"])
+                unknown = sorted(set(row["permissions"]) - self.known[kind])
+                if unknown:
+                    raise DerivationError(f"{label} names unknown {kind} permissions: {', '.join(unknown)}")
+                if not only_reads(operation) and all(map(allows_only_reads, row["permissions"])):
+                    raise DerivationError(f"{label} writes, but {joined} allows it")
+                key = json.dumps([row["permissions"], row["reach"], row["coverage"]])
+                rows.setdefault(key, row)["least"] |= row["least"]
+        return sorted(rows.values(), key=lambda row: (row["permissions"], row["reach"]))
+
+    def published_alternatives(self, operation, kind):
+        requirement, label = self.listed[operation].requirement, " ".join(operation)
+        found = []
+        for alternative in self.published[self.key(operation)][kind]:
+            keys = {(label, kind, name) for name in alternative.names}
+            dropped = keys & set(self.left_out)
+            self.left_out |= dict.fromkeys(dropped, True)
+            if not dropped:
+                self.kept |= dict.fromkeys(keys & set(self.kept), True)
+                found.append(alternative)
+        for alternative in requirement.added[kind]:
+            if alternative.names in {other.names for other in found}:
+                joined = " & ".join(sorted(alternative.names))
+                raise DerivationError(f"{label} has {joined} as added, but it is published")
+        return found + [Alternative(a.names, True, a.reach) for a in requirement.added[kind]]
+
+    def requirement(self, operation):
+        label, listed, key = " ".join(operation), self.listed[operation], self.key(operation)
+        found = "missing" if key not in self.published else "other" if key in self.used else "replaced"
+        if listed.state == "used":
+            if found == "missing":
+                raise DerivationError(f"no permissions are published for {label}")
+        elif listed.state != found:
+            raise DerivationError(f"the published row of {label} is {found}, and the list says {listed.state}")
+        match listed.requirement:
+            case ValidToken():
+                return "validToken"
+            case Published():
+                kinds = {kind: self.published_alternatives(operation, kind) for kind in BOTH}
+            case ByHand(kinds):
+                pass
+            case Like(path):
+                other = (operation[0], path)
+                if other not in self.listed or not isinstance(self.listed[other].requirement, Published):
+                    raise DerivationError(f"{label} is like {path}, which has no published row")
+                kinds = {"application": [], "delegated": self.published_alternatives(other, "delegated")}
+            case ByType(types):
+                return {
+                    "permissionsByType": {
+                        name: {kind: self.rows(operation, kind, of[kind], name) for kind in BOTH}
+                        for name, of in types.items()
+                    }
+                }
+        return {"permissions": {kind: self.rows(operation, kind, kinds[kind]) for kind in BOTH}}
+
+    def derive(self):
+        found = []
+        for operation in sorted(self.listed, key=lambda operation: operation[::-1]):
+            requirement = self.requirement(operation)
+            if requirement != "validToken":
+                of_types = requirement.get("permissionsByType", {"": requirement.get("permissions")})
+                if not of_types or not all(any(kinds.values()) for kinds in of_types.values()):
+                    raise DerivationError(f"no permission is left for {' '.join(operation)}")
+            found.append({"method": operation[0], "path": operation[1], "requirement": requirement})
+        self.limits.end()
+        for what, chosen in (("left_out", self.left_out), ("kept", self.kept)):
+            for (label, kind, name), used in chosen.items():
+                if not used:
+                    raise DerivationError(f"{what} names {name} for {kind} tokens of {label}, which has no such row")
+        return found
+
+
+def derive(modelled):
+    downloads, licences, origin = fetch(modelled.sources)
+    described = json.loads(downloads["descriptions"])
+    everything = json.loads(downloads["permissions"])["permissions"]
+    unknown = {permission["authorizationType"] for permission in everything.values()} - {"oAuth2", RESOURCE_SPECIFIC}
+    if unknown:
+        raise DerivationError(f"unknown kinds of permissions: {', '.join(sorted(unknown))}")
+    permissions = {n: p for n, p in everything.items() if p["authorizationType"] != RESOURCE_SPECIFIC}
+    deployed = deployed_ids(json.loads(downloads["deployments"])["permissionDeployments"])
+    types, every_property = derive_types(downloads["types"], modelled.types, modelled.operations)
+    kinds_of_permissions = derive_permissions(
+        described, permissions, deployed, modelled.reference_ids, modelled.added_permissions
+    )
+    known = {kind: {row["name"] for row in kinds_of_permissions[f"{kind}-permissions.json"]} for kind in BOTH}
+    limits = Limits(modelled, every_property)
+    tables = {
+        "types.json": types,
+        **kinds_of_permissions,
+        "operations.json": Operations(permissions, modelled, limits, known).derive(),
+        "origin.json": {"changes": "Extracted, sorted, joined, and corrected by just graph-tables", "sources": origin},
+    }
+    return licences | {name: (json.dumps(table, indent=1) + "\n").encode("ascii") for name, table in tables.items()}
+
+
+def differences(derived):
+    present = {path.name for path in TABLES.iterdir()} if TABLES.is_dir() else set()
+    for name in sorted(present - set(derived)):
+        yield f"{name} is not a derived file"
+    for name, expected in sorted(derived.items()):
+        found = (TABLES / name).read_bytes() if name in present else b""
+        if found != expected:
+            old, new = (data.decode("utf-8", "replace").splitlines() for data in (found, expected))
+            lines = list(difflib.unified_diff(old, new, f"committed/{name}", f"derived/{name}", lineterm="", n=1))
+            yield from lines or [f"{name} differs only in its line endings"]
+
+
+def write_tables(derived):
+    TABLES.mkdir(exist_ok=True)
+    for path in TABLES.iterdir():
+        if path.name not in derived:
+            path.unlink()
+    for name, data in derived.items():
+        (TABLES / name).write_bytes(data)
+
+
+def main(argv):
+    if argv not in (["write"], ["check"]):
+        wants_help = argv in (["-h"], ["--help"])
+        print(USAGE, file=sys.stdout if wants_help else sys.stderr)
+        return 0 if wants_help else 2
+    try:
+        derived = derive(read_list(LIST.read_bytes()))
+        if argv == ["write"]:
+            write_tables(derived)
+            return 0
+        found = list(differences(derived))
+    except (DerivationError, OSError) as error:
+        print(f"{NAME}: {error}", file=sys.stderr)
+        return 2
+    # An error that nobody foresaw must not look like a difference, which has the exit status 1 of Python's own.
+    except Exception:
+        traceback.print_exc()
+        print(f"{NAME}: unexpected error, possibly from a published file with another form", file=sys.stderr)
+        return 2
+    if found:
+        print("\n".join(found))
+        print(f"{NAME}: the tables are out of date. Run just graph-tables", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))

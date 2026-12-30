@@ -12,7 +12,7 @@ default:
 
 # Run every check: prose, shell, the self-tests of the checkers and of the merge script, spelling, TOML formatting, workflows, references to project documents, the error catalogue, and the Rust checks
 [group('checks')]
-check: check-prose check-shell check-commit-message-self-test check-prose-self-test check-rust-comments-self-test check-doc-headings-self-test check-workflow-pins-self-test check-doc-references-self-test check-error-catalogue-self-test merge-branch-self-test check-typos check-toml check-workflows check-workflow-pins check-doc-references check-error-catalogue check-rust
+check: check-prose check-shell check-commit-message-self-test check-prose-self-test check-rust-comments-self-test check-doc-headings-self-test check-workflow-pins-self-test check-doc-references-self-test check-error-catalogue-self-test graph-tables-self-test merge-branch-self-test check-typos check-toml check-workflows check-workflow-pins check-doc-references check-error-catalogue check-rust
 
 # Check the prose of Markdown files and of Rust documentation comments in the given files, or in every Markdown and Rust file when none are given
 [group('checks')]
@@ -301,6 +301,23 @@ notices:
 [no-exit-message]
 check-notices:
     @scripts/third-party-notices check
+
+# Derive the tables of the crate fakedoor-graph from the files that Microsoft publishes on GitHub, at the commits and checksums in crates/fakedoor-graph/modelled.toml, which also lists what is modelled and what is corrected. Needs network access
+[group('graph')]
+[no-exit-message]
+graph-tables:
+    @python3 -I scripts/graph-tables write
+
+# Check that the tables of the crate fakedoor-graph are those that graph-tables derives from the published files. Needs network access, run by CI only
+[group('checks')]
+[no-exit-message]
+check-graph-tables:
+    @python3 -I scripts/graph-tables check
+
+# Check on a small list and small files that graph-tables derives the expected tables and refuses every mistake
+[group('checks')]
+graph-tables-self-test:
+    @python3 -I scripts/self-test-graph-tables
 
 # Write a coverage report of the tests to target/lcov.info, run by CI only
 [group('rust')]

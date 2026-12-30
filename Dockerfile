@@ -13,7 +13,8 @@ RUN --mount=type=cache,id=fakedoor-cargo-registry,sharing=locked,target=/usr/loc
     cargo build --release --locked --package fakedoor-cli
 RUN mkdir -p /image/ca /image/licenses \
     && install -m 0755 target/release/fakedoor /image/fakedoor \
-    && install -m 0644 LICENSE container/THIRD-PARTY-NOTICES.txt container/musl-COPYRIGHT.txt /image/licenses/ \
+    && install -m 0644 LICENSE container/THIRD-PARTY-NOTICES.txt container/musl-COPYRIGHT.txt \
+        crates/fakedoor-graph/tables/*-LICENSE.txt /image/licenses/ \
     && install -m 0644 "$(rustc --print sysroot)/share/doc/rust/COPYRIGHT-library.html" /image/licenses/rust-library-COPYRIGHT.html
 
 FROM scratch

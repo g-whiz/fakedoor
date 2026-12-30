@@ -31,7 +31,7 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "S
 
 ## Project Status
 
-As of 2026-12-30, milestones M1 to M4 in `docs/design/roadmap.md` are built, and a pre-release of the container image is published. The owner has approved the design, including the parts for Microsoft Graph and sample data. Of these, only the query options of Microsoft Graph have code.
+As of 2026-12-30, milestones M1 to M4 in `docs/design/roadmap.md` are built, and a pre-release of the container image is published. The owner has approved the design, including the parts for Microsoft Graph and sample data. Of these, only the query options and the permission tables of Microsoft Graph have code.
 
 | Area | What exists |
 | --- | --- |
@@ -44,9 +44,10 @@ As of 2026-12-30, milestones M1 to M4 in `docs/design/roadmap.md` are built, and
 | UserInfo | The name and the email address of the user of an access token for Microsoft Graph |
 | Control API | Health, tenants, users with session revocation, groups, applications, service principals, app role assignments, permission grants, agent identities, the clock, the rotation of the signing keys, token minting, faults, and the request log |
 | Provisioning | Jobs, test connections, cycles, and on-demand runs that send users and groups to a SCIM service, in both dialects, with `--outbound-ca-file` for its CA |
-| Microsoft Graph | The query options in `fakedoor-graph`: their parser, the evaluation of filters, searches, and orders against an object, page tokens, and their errors. No route uses them yet. |
+| Microsoft Graph | The query options in `fakedoor-graph`: their parser, the evaluation of filters, searches, and orders against an object, page tokens, and their errors. The derived tables of types, permissions, and operations. No route uses them yet. |
 | Contract tests | MSAL Python and MSAL Go against the built binary and against the container image, with app-only tokens, with sign-ins on the login page and through auto-approve, with silent refreshes until a revocation, with rotations of the signing keys, with minted tokens, one of them at UserInfo, and with a chain of On-Behalf-Of exchanges, in mode A and mode B, without access to a public network |
 | Container image | A static binary without a shell, with a health check, licence texts, and a compose example for each mode. CI builds and tests it on x86-64 and on ARM64. A workflow publishes it as a pre-release, and only when a version tag with a pre-release part is pushed. |
+| Microsoft Graph | The derived tables of its types, permissions, and operations, and the types that read them. No other crate uses them yet, so `/v1.0` still returns the unmodelled response. |
 | Observations of a tenant | Commands that set up a test tenant, compare it with the emulator, write a report without private values, and remove what they created |
 | Everything else that the design lists | The unmodelled response at the protocol endpoints, and an unknown path or field in the control API and the seed file |
 
@@ -76,6 +77,8 @@ The server and `fakedoor-graph` depend on the core, and the core depends on none
 | `rust-toolchain.toml` | The exact version of the Rust toolchain |
 | `crates/fakedoor-<name>/` | One crate each |
 | `crates/fakedoor-core/public-test-keys/` | The four public signing keys with their certificates, in DER |
+| `crates/fakedoor-graph/modelled.toml` | The handwritten list of what the emulator models of Microsoft Graph, with the commits and checksums of the published files, and the corrections to them |
+| `crates/fakedoor-graph/tables/` | The tables that `just graph-tables` derives, with their origin and two licences. Nobody edits them by hand. |
 | `contract/python/`, `contract/go/` | Contract tests with MSAL Python and with MSAL Go, each with its lock file |
 | `contract/recordings/scim/` | Recorded SCIM requests of Entra ID from another project, with their origin and licence |
 | `contract/python/observations/` | The commands that compare a real test tenant with the emulator |
@@ -132,6 +135,8 @@ The section Issues of the description says `Closes #N`, or `Part of #N` with wha
 | The steps that publish the image | `just publish-image-self-test` |
 | `Cargo.lock` | `just notices`, then `just check-notices` |
 | The error catalogue, in the code or in `docs/design/protocol.md` | `just check-error-catalogue` |
+| `crates/fakedoor-graph/modelled.toml` | `just graph-tables`, then `just check-graph-tables` |
+| `scripts/graph-tables` | `just graph-tables-self-test`, then `just check-graph-tables` |
 | Cargo features, or the `rust-version` | `just check-features`, `just check-msrv` |
 | Code or configuration that might cite a document | `just check-doc-references` |
 | A shell script or a recipe | `just check-shell` |
@@ -141,7 +146,7 @@ The section Issues of the description says `Closes #N`, or `Part of #N` with wha
 | The addresses of the commits on a branch | `just check-commit-addresses` |
 | Test coverage | `just coverage` |
 
-CI also runs `check-features`, `check-msrv`, `contract`, `image`, `check-image`, `contract-image`, `publish-image-self-test`, and `coverage`, which `just check` leaves out. They are needed locally only when a change affects them. `just contract` and `just contract-image` need Linux, uv, Go, and Docker, and they build with network access. `just publish-image-self-test` needs Docker with Buildx. `just contract-image` and `just check-image` also need Compose, and `just check-image` needs OpenSSL and network access. An agent MUST NOT run `just tenant`, because it contacts Microsoft and changes a tenant. Only the owner runs it.
+CI also runs `check-features`, `check-msrv`, `check-graph-tables`, `contract`, `image`, `check-image`, `contract-image`, `publish-image-self-test`, and `coverage`, which `just check` leaves out. They are needed locally only when a change affects them. `just graph-tables` and `just check-graph-tables` download from GitHub. `just contract` and `just contract-image` need Linux, uv, Go, and Docker, and they build with network access. `just publish-image-self-test` needs Docker with Buildx. `just contract-image` and `just check-image` also need Compose, and `just check-image` needs OpenSSL and network access. An agent MUST NOT run `just tenant`, because it contacts Microsoft and changes a tenant. Only the owner runs it.
 
 ## References
 

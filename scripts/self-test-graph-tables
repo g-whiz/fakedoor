@@ -1,0 +1,632 @@
+#!/usr/bin/env -S python3 -I
+import contextlib
+import hashlib
+import importlib.machinery
+import importlib.util
+import io
+import json
+import sys
+import tempfile
+from pathlib import Path
+
+USAGE = """usage: self-test-graph-tables
+
+Runs graph-tables on a small list and small files in a temporary directory,
+without the network. Checks that the list gives the expected tables, and that
+each mistake in the list, in a file, or in a download gives its own error and
+leaves the tables as they were. Exits 1 when a test fails."""
+
+COMMIT = "0" * 40
+SOURCE = f"https://github.com/example/docs/blob/{COMMIT}/page.md"
+ID = "00000000-0000-0000-0000-00000000000"
+
+SCHEMA = """<Edmx><Schema xmlns="http://docs.oasis-open.org/odata/ns/edm" Namespace="microsoft.graph">
+<EntityType Name="entity"><Property Name="id" Type="Edm.String" Nullable="false"/></EntityType>
+<EntityType Name="user" BaseType="graph.entity"><Property Name="phone" Type="Edm.String"/>
+<Property Name="secret" Type="Edm.String"/><NavigationProperty Name="manager" Type="graph.user"/></EntityType>
+<EntityType Name="visitor" BaseType="graph.entity"><Property Name="badge" Type="Edm.String"/></EntityType>
+<Action Name="wipe" IsBound="true"><Parameter Name="bindingParameter" Type="graph.user"/></Action>
+<Action Name="revive" IsBound="true"><Parameter Name="bindingParameter" Type="Collection(graph.entity)"/></Action>
+<Action Name="loose"><Parameter Name="user" Type="graph.user"/></Action>
+<EntityContainer Name="service"><EntitySet Name="users"/><Singleton Name="me"/></EntityContainer>
+</Schema></Edmx>"""
+
+
+def permission(paths, delegated_consent=True, kinds=("Application", "DelegatedWork")):
+    schemes = {"Application": {}, "DelegatedWork": {"requiresAdminConsent": delegated_consent}}
+    return {
+        "authorizationType": "oAuth2",
+        "schemes": {kind: schemes[kind] for kind in kinds},
+        "pathSets": [
+            {"schemeKeys": list(kinds), "methods": methods, "paths": {path: constraints}}
+            for methods, path, constraints in paths
+        ],
+    }
+
+
+PERMISSIONS = {
+    "User.Read.All": permission([(["GET"], "/Users/{id}", "least=Application,DelegatedWork")]),
+    "User.Own": permission([(["GET"], "/users/{id}", "")], False, ["DelegatedWork"]),
+    "User.Switch.All": permission([(["PATCH"], "/users/{id}", ""), (["POST"], "/users/{id}/switch", "")]),
+    "User.ReadBasic.All": permission([(["GET"], "/users/{id}", ""), (["GET"], "/users/{id}/manager", "")], False),
+    "User.ReadWrite.All": permission([(["PATCH", "POST"], "/users/{id}", ""), (["PUT"], "/users/{id}/manager", "")]),
+    "User.Mine": permission([], False, ["DelegatedWork"]),
+    "User.Pair.All": permission(
+        [(["POST"], "/users/{id}/switch", "AlsoRequires=User.Read.All,Thing.ReadBasic.All")], kinds=["Application"]
+    ),
+    "Thing.ReadBasic.All": permission([], kinds=["Application"]),
+    "Device.ReadWrite.All": permission([(["PATCH"], "/users/{id}", "")]),
+}
+
+LIST = f"""
+unlimited = ["Thing.ReadBasic.All", "User.Make.All", "User.Pair.All", "User.Read.All"]
+
+[[sources]]
+repository = "example/files"
+commit = "{COMMIT}"
+licence = "MIT"
+files = [
+    {{ table = "types", path = "types", sha256 = "HASH(types)" }},
+    {{ table = "permissions", path = "permissions", sha256 = "HASH(permissions)" }},
+    {{ table = "descriptions", path = "descriptions", sha256 = "HASH(descriptions)" }},
+    {{ table = "deployments", path = "deployments", sha256 = "HASH(deployments)" }},
+    {{ licence_file = "LICENSE.txt", path = "licence", sha256 = "HASH(licence)" }},
+]
+
+[types.user]
+properties = ["id", "phone"]
+navigations = ["manager"]
+
+[types.visitor]
+properties = ["badge", "id"]
+
+[[limits]]
+permission = "User.ReadBasic.All"
+source = "{SOURCE}"
+signed_in_user_in_full = true
+
+[limits.types.user]
+read = ["id"]
+
+[[limits]]
+permission = "User.Own"
+reach = "signedInUser"
+source = "{SOURCE}"
+
+[limits.types.user]
+read = ["phone"]
+
+[[limits]]
+permission = "User.Switch.All"
+needs = ["User.Read.All"]
+otherwise = "everything"
+source = "{SOURCE}"
+
+[limits.types.user]
+update = ["phone"]
+
+[[limits]]
+permission = "User.ReadWrite.All"
+without_limit_on = ["POST /users/{{id}}/wipe", "PUT /users/{{id}}/manager/$ref"]
+source = "{SOURCE}"
+
+[limits.types.user]
+update = {{ except = ["secret"] }}
+
+[[left_out]]
+permissions = ["Device.ReadWrite.All"]
+kinds = ["application", "delegated"]
+operations = ["PATCH /users/{{id}}"]
+reason = "It is about devices."
+source = "{SOURCE}"
+
+[[kept]]
+permissions = ["User.ReadBasic.All"]
+kinds = ["application", "delegated"]
+operations = ["GET /users/{{id}}/manager"]
+reason = "Its description allows it."
+source = "{SOURCE}"
+
+[[returned_types]]
+segment = "manager"
+types = ["user", "visitor"]
+source = "{SOURCE}"
+
+[[reference_ids]]
+permission = "User.ReadBasic.All"
+delegated = "{ID}2"
+source = "{SOURCE}"
+
+[[added_permissions]]
+name = "User.Make.All"
+source = "{SOURCE}"
+
+[added_permissions.application]
+id = "{ID}5"
+displayName = "Make"
+description = "Makes users."
+
+[[operations]]
+path = "/users/{{id}}"
+methods = ["GET", "PATCH"]
+
+[[operations]]
+path = "/users/{{id}}/manager"
+methods = ["GET"]
+
+[[operations]]
+path = "/users/{{id}}/manager/$ref"
+methods = ["PUT"]
+reason = "The page names it."
+source = "{SOURCE}"
+
+[operations.added]
+application = ["User.Make.All"]
+
+[[operations]]
+path = "/users/{{id}}/switch"
+methods = ["POST"]
+
+[[operations]]
+path = "/$batch"
+methods = ["POST"]
+published = "missing"
+reason = "No file has it."
+source = "{SOURCE}"
+valid_token = true
+
+[[operations]]
+path = "/me"
+methods = ["PATCH"]
+published = "missing"
+reason = "No file has it."
+source = "{SOURCE}"
+like = "/users/{{id}}"
+
+[[operations]]
+path = "/directory/deletedItems/{{id}}"
+methods = ["GET"]
+published = "missing"
+reason = "No file has it."
+source = "{SOURCE}"
+
+[operations.by_type.user]
+application = ["User.ReadBasic.All"]
+delegated = ["User.Read.All"]
+
+[[operations]]
+path = "/users/{{id}}/wipe"
+methods = ["POST"]
+published = "missing"
+reason = "No file has it."
+source = "{SOURCE}"
+application = ["User.ReadWrite.All & User.Read.All"]
+delegated = []
+"""
+FILES = {
+    "types": SCHEMA,
+    "permissions": json.dumps({"permissions": PERMISSIONS}),
+    "descriptions": json.dumps(
+        {
+            "delegatedScopesList": [
+                {"value": "User.ReadBasic.All", "id": f"{ID}1", "isAdmin": True, "isEnabled": True},
+                {"value": "User.Read.All", "id": f"{ID}3", "isAdmin": True, "isEnabled": True},
+            ],
+            "applicationScopesList": [],
+        }
+    ),
+    "deployments": json.dumps(
+        {
+            "permissionDeployments": {
+                "User.ReadBasic.All": [{"scheme": "DelegatedWork", "id": f"{ID}2", "isEnabled": True}],
+                "User.Read.All": [{"scheme": "Application", "id": f"{ID}4", "isEnabled": False}],
+                "User.ReadWrite.All": [
+                    {"scheme": "Application", "id": f"{ID}6", "isEnabled": True, "isHidden": True},
+                    {"scheme": "DelegatedWork", "id": f"{ID}7", "isEnabled": True, "isHidden": False},
+                ],
+            }
+        }
+    ),
+    "licence": "Licence\n",
+}
+WIPE = 'application = ["User.ReadWrite.All & User.Read.All"]'
+READ_LIMIT = '[limits.types.user]\nread = ["id"]'
+REFERENCE = f'[[reference_ids]]\npermission = "User.ReadBasic.All"\ndelegated = "{ID}2"\nsource = "{SOURCE}"\n'
+DROPPED = LIST[LIST.index("[[left_out]]") : LIST.index("[[kept]]")]
+FIRST_LIMIT = LIST[LIST.index("[[limits]]") : LIST.index('[[limits]]\npermission = "User.Own"')]
+
+MISSPELT_LIMIT = 'permission = "User.ReedBasic.All"\nsource'
+NO_SOURCE = f'permission = "User.ReadBasic.All"\nsource = "{SOURCE}"'
+UNLIMITED = LIST.splitlines()[1]
+TYPED = 'application = ["User.ReadBasic.All"]'
+ADDED = 'application = ["User.Make.All"]'
+RETURNED = LIST[LIST.index("[[returned_types]]") : LIST.index("[[reference_ids]]")]
+UPDATE_LIMIT = 'update = ["phone"]'
+OTHERWISE = NO_SOURCE + '\notherwise = "everything"'
+UNREAD_REACH = 'reach = "signedInUser"\nwithout_reach_on = ["GET /me"]\n'
+VISITOR_LIMIT = READ_LIMIT + '\n\n[limits.types.visitor]\nread = ["badge"]'
+WIPED = LIST[LIST.index('path = "/users/{id}/wipe"') : LIST.index(WIPE)] + WIPE
+PATCHED = WIPED.replace('"POST"', '"PATCH"').replace("User.ReadWrite.All & User.Read.All", "User.Switch.All")
+FOREIGN_REACH = 'application = [{ permissions = "User.Read.All & User.Own", reach = "agentUsers" }]'
+STATED_REACH = 'application = [{ permissions = "User.ReadWrite.All", reach = "every" }]'
+BY_TYPE = f'[operations.by_type.user]\n{TYPED}\ndelegated = ["User.Read.All"]'
+NOBODY = "\n\n[operations.by_type.visitor]\napplication = []\ndelegated = []"
+FULL_WITHOUT_LIMIT = """reach = "signedInUser"
+signed_in_user_in_full = true
+without_limit_on = ["GET /users/{id}"]
+"""
+# The first alternative needs User.Read.All too, so both name the same permissions.
+MINE_LIMIT = f"""[[limits]]
+permission = "User.Mine"
+reach = "signedInUser"
+needs = ["User.Read.All"]
+source = "{SOURCE}"
+
+"""
+MINE = """
+delegated = [
+    { permissions = "User.Mine", reach = "signedInUser" },
+    { permissions = "User.Mine & User.Read.All", reach = "every" },
+]"""
+APP = "application"
+MANAGER = 'path = "/users/{id}/manager"\nmethods = ["GET"]'
+# Each case replaces the first text by the second in the list, and expects the third in the error.
+LIST_CASES = [
+    (UNLIMITED, "unlimited = [", "modelled.toml cannot be read"),
+    (UNLIMITED, UNLIMITED + "\nextra = 1", "the list has unknown keys: extra"),
+    ('licence_file = "LICENSE.txt"', 'table = "types"', "is not exactly one new table or licence"),
+    ("HASH(types)", "f" * 64, "types has the SHA-256"),
+    ('["id", "phone"]', '["id", "id"]', "properties of the type user has an entry twice"),
+    ('["id", "phone"]', '["id", "fax"]', "user has no such properties: fax"),
+    (UNLIMITED, UNLIMITED.replace("Read", "Reed"), "User.Read.All allows GET /directory/deletedItems/{id}, and"),
+    (UNLIMITED, UNLIMITED.replace("]", ', "Old.All"]'), "an entry without an effect: Old.All"),
+    (UNLIMITED, UNLIMITED.replace("]", ', "User.Old"]'), "User.Old says that it is for some objects only"),
+    ('reach = "signedInUser"\n', "", "User.Own says that it is for some objects only"),
+    ('reach = "signedInUser"\n', FULL_WITHOUT_LIMIT, "User.Own signed_in_user_in_full"),
+    ('permission = "User.ReadBasic.All"\nsource', MISSPELT_LIMIT, "User.ReadBasic.All allows"),
+    (NO_SOURCE, 'permission = "User.ReadBasic.All"', "has no source"),
+    (COMMIT + "/page", "main/page", "is not an address on GitHub with a commit"),
+    (READ_LIMIT, '[limits.types.usr]\nread = ["id"]', "names the unknown type usr"),
+    (READ_LIMIT, '[limits.types.user]\nread = ["fax"]', "names unknown properties: fax"),
+    (READ_LIMIT, '[limits.types.user]\nreads = ["id"]', "has unknown keys: reads"),
+    (READ_LIMIT, '[limits.types.user]\nupdate = ["id"]', "User.ReadBasic.All is limited, and the list"),
+    (READ_LIMIT, '[limits.types.user]\nread = ["id"]\ndelete = ["id"]', "effect: User.ReadBasic.All user delete"),
+    (READ_LIMIT, "", "has neither a reach nor types"),
+    (READ_LIMIT, VISITOR_LIMIT, "User.ReadBasic.All is limited, and the list"),
+    ('except = ["secret"]', 'except = ["fax"]', "names unknown properties: fax"),
+    (UPDATE_LIMIT, UPDATE_LIMIT.replace("update", "create"), "User.Switch.All is limited, and the list"),
+    (WIPED, PATCHED, "does not say what it covers for PATCH /users/{id}/wipe"),
+    (NO_SOURCE, OTHERWISE, "without an effect: User.ReadBasic.All otherwise"),
+    ('reach = "signedInUser"\n', UNREAD_REACH, "without an effect: User.Own without_reach_on GET /me"),
+    (FIRST_LIMIT, FIRST_LIMIT * 2, "the limit of User.ReadBasic.All twice"),
+    ('"PUT /users/{id}/manager/$ref"', '"PUT /users/{id}"', "User.ReadWrite.All is limited, and the list"),
+    ("without_limit_on = [", 'without_limit_on = ["GET /me", ', "User.ReadWrite.All without_limit_on GET /me"),
+    ('operations = ["PATCH /users/{id}"]', 'operations = ["GET /users/{id}"]', "Device.ReadWrite.All allows PATCH"),
+    (DROPPED, DROPPED + DROPPED.replace("Device.ReadWrite", "Phone.Read"), "left_out names Phone.Read.All"),
+    (DROPPED, DROPPED * 2, "the list has left_out PATCH /users/{id} application Device.ReadWrite.All twice"),
+    ('operations = ["GET /users/{id}/manager"]', 'operations = ["GET /users"]', "kept names User.ReadBasic.All"),
+    (RETURNED, RETURNED * 2, "the list has returned_types manager twice"),
+    (RETURNED, RETURNED + RETURNED.replace("manager", "owners"), "without an effect: returned_types owners"),
+    (RETURNED, RETURNED.replace('"user"', '"usr"'), "is not one of user, visitor"),
+    ('segment = "manager"', 'segment = "owners"', "nobody has said which types GET /users/{id}/manager returns"),
+    (REFERENCE, REFERENCE + REFERENCE.replace("User.ReadBasic", "None"), "for an unknown permission: None.All"),
+    (REFERENCE, REFERENCE + REFERENCE.replace("User.ReadBasic", "User.ReadWrite").replace("2", "7"), "changes nothing"),
+    (REFERENCE, "[reference_ids]\n", "is not a list of tables"),
+    (f'delegated = "{ID}2"', f'delegated = "{ID}2"\napplication = "{ID}6"\nother = 1', "has unknown keys: other"),
+    ('permission = "User.ReadBasic.All"\ndelegated', 'permission = "None.All"\ndelegated', "have different GUIDs for"),
+    ('name = "User.Make.All"', 'name = "User.Read.All"', "is listed as added, but it is published"),
+    ('methods = ["PUT"]', 'methods = ["PUT", "DELETE"]', "no permissions are published for DELETE"),
+    (MANAGER, 'path = "/users/{id}"\nmethods = ["GET"]', "GET /users/{id} twice"),
+    ('published = "missing"\n', "", "has unknown keys: reason, source, valid_token"),
+    ('published = "missing"', 'published = "replaced"', "is missing, and the list says replaced"),
+    ('reason = "No file has it."\n', "", "has no reason"),
+    ('reason = "The page names it."\n', "", "has no reason"),
+    (ADDED, 'application = ["User.ReadWrite.All"]', "as added, but it is published"),
+    (ADDED, 'delegated = ["User.Make.All"]', "names unknown delegated permissions: User.Make.All"),
+    ("valid_token = true", "valid_token = false", "can only be true"),
+    ('like = "/users/{id}"', 'like = "/users/{id}/wipe"', "which has no published row"),
+    ("[operations.by_type.user]", "[operations.by_type.usr]", "names the unknown type usr"),
+    (BY_TYPE, "by_type = {}", "no permission is left for GET /directory"),
+    (BY_TYPE, BY_TYPE + NOBODY, "no permission is left for GET /directory"),
+    (TYPED, 'application = ["User.ReadBasic.All & User.Own"]', "cover different properties"),
+    (TYPED, 'application = ["User.Own"]', "an application token for GET /directory/deletedItems/{id} has none"),
+    (WIPE, 'application = ["User.ReadWrite.All & User.Own"]', "User.Own is limited, and the list"),
+    (TYPED, 'application = ["User.Read.All & User.Own"]', "has to say which reach"),
+    (WIPE, STATED_REACH, "is not one of several"),
+    (TYPED, FOREIGN_REACH, "is not one of several"),
+    (WIPE, 'application = ["Thing.ReadBasic.All"]', "wipe writes, but Thing.ReadBasic.All allows it"),
+    (WIPE, "application = []", "no permission is left for POST /users/{id}/wipe"),
+    ('path = "/users/{id}/wipe"', 'path = "users/{id}/wipe"', "is not a path that starts with /"),
+    (WIPE, 'application = ["User.Read.All"]', "POST /users/{id}/wipe writes, but User.Read.All allows it"),
+    (WIPE, 'application = ["Users.ReadWrite.All"]', "Users.ReadWrite.All allows POST"),
+    (WIPE, 'application = ["User.Read.All", "User.Read.All"]', "has an alternative twice"),
+    (WIPE + "\ndelegated = []", WIPE, "has no delegated"),
+    (WIPE, WIPE + '\ninferred = { application = ["User.ReadWrite.All & User.Read.All"] }', "infers an"),
+]
+
+TWICE = f'{{"scheme": "DelegatedWork", "id": "{ID}2", "isEnabled": true}}'
+# Each case does the same in a published file, whose checksum the list then gets.
+FILE_CASES = [
+    ("permissions", '"least=Application,DelegatedWork"', '"most=Application"', "unknown constraint most=Application"),
+    ("permissions", '"oAuth2"', '"New"', "unknown kinds of permissions: New"),
+    ("permissions", '"Device.ReadWrite.All"', '"Zork.ReadWrite.All"', "Zork.ReadWrite.All allows PATCH"),
+    ("permissions", '{"permissions"', '["permissions"', "JSONDecodeError"),
+    ("deployments", '"scheme": "DelegatedWork"', '"plan": "DelegatedWork"', "KeyError: 'scheme'"),
+    ("deployments", TWICE, TWICE + f', {{"scheme": "DelegatedWork", "id": "{ID}8", "isEnabled": true}}', "two GUIDs"),
+    ("types", "</Edmx>", "", "ParseError"),
+    ("types", '<EntityType Name="entity">', '<EntityType Name="entity" BaseType="graph.user">', "RecursionError"),
+    ("types", '<Property Name="phone"', '<Property Name="fax"', "user has no such properties: phone"),
+]
+
+
+def load():
+    path = Path(__file__).resolve().parent / "graph-tables"
+    sys.dont_write_bytecode = True
+    loader = importlib.machinery.SourceFileLoader("graph_tables", str(path))
+    module = importlib.util.module_from_spec(importlib.util.spec_from_loader("graph_tables", loader))
+    sys.modules["graph_tables"] = module
+    loader.exec_module(module)
+    return module
+
+
+class Response:
+    def __init__(self, data, length):
+        self.data, self.headers = data, {"Content-Length": str(length)}
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *_):
+        pass
+
+    def read(self, size):
+        return self.data[:size]
+
+
+class Tests:
+    def __init__(self, recipe, crate):
+        self.recipe, self.failures, self.passed = recipe, 0, 0
+        self.files, self.faults = dict(FILES), []
+        recipe.CRATE, recipe.LIST, recipe.TABLES = crate, crate / "modelled.toml", crate / "tables"
+        recipe.WAITS = (0, 0)
+        recipe.urllib.request.urlopen = self.urlopen
+
+    def urlopen(self, address, timeout):
+        data = self.files[address.rsplit("/", 1)[1]].encode("utf-8")
+        fault = self.faults.pop() if self.faults else None
+        if isinstance(fault, Exception):
+            raise fault
+        return Response(data[:-1] if fault == "short" else data, len(data))
+
+    def run(self, command, given=LIST):
+        for name, content in self.files.items():
+            given = given.replace(f"HASH({name})", hashlib.sha256(content.encode("utf-8")).hexdigest())
+        self.recipe.LIST.write_text(given, encoding="utf-8")
+        output, errors = io.StringIO(), io.StringIO()
+        with contextlib.redirect_stdout(output), contextlib.redirect_stderr(errors):
+            status = self.recipe.main([command])
+        return status, output.getvalue(), errors.getvalue()
+
+    def tables(self):
+        return {path.name: path.read_bytes() for path in self.recipe.TABLES.iterdir()}
+
+    def expect(self, name, passed, details=""):
+        self.passed += passed
+        if not passed:
+            self.failures += 1
+            print(f"self-test-graph-tables: failed: {name}: {details}", file=sys.stderr)
+
+
+def rows_of(tests, method, path, kind):
+    for operation in json.loads(tests.tables()["operations.json"]):
+        if (operation["method"], operation["path"]) == (method, path):
+            requirement = operation["requirement"]
+            return (requirement.get("permissions") or requirement["permissionsByType"]["user"])[kind]
+    return None
+
+
+def check_variants(tests):
+    def accepts(name, *changes):
+        given = LIST
+        for old, new in changes:
+            tests.expect(f"the list holds {old!r}", old in given)
+            given = given.replace(old, new, 1)
+        found = tests.run("write", given)
+        tests.expect(f"{name}: the list is accepted", found == (0, "", ""), found)
+
+    name = "an inferred alternative is not the least one"
+    accepts(name, (WIPE, WIPE + '\ninferred = { application = ["User.Make.All"] }'))
+    least = {" & ".join(row["permissions"]): row["least"] for row in rows_of(tests, "POST", "/users/{id}/wipe", APP)}
+    tests.expect(name, least == {"User.Make.All": False, "User.Read.All & User.ReadWrite.All": True}, least)
+
+    name = "a row that is left out for one kind of token stays for the other"
+    kinds = 'kinds = ["application", "delegated"]'
+    accepts(
+        name,
+        (UNLIMITED, UNLIMITED.replace("]", ', "Device.ReadWrite.All"]')),
+        (DROPPED, DROPPED.replace(kinds, 'kinds = ["application"]')),
+    )
+    having = [
+        kind
+        for kind in (APP, "delegated")
+        if any(row["permissions"] == ["Device.ReadWrite.All"] for row in rows_of(tests, "PATCH", "/users/{id}", kind))
+    ]
+    tests.expect(name, having == ["delegated"], having)
+
+    name = "rows that differ only in reach stay separate"
+    accepts(name, (FIRST_LIMIT, FIRST_LIMIT + MINE_LIMIT), (WIPE + "\ndelegated = []", WIPE + MINE))
+    reaches = [row["reach"] for row in rows_of(tests, "POST", "/users/{id}/wipe", "delegated")]
+    tests.expect(name, reaches == ["every", "signedInUser"], reaches)
+    tests.run("write")
+
+
+def check_tables(tests):
+    found = tests.run("write")
+    tests.expect("the small list is accepted", found == (0, "", ""), found)
+    tables = {name: json.loads(data) for name, data in tests.tables().items() if name.endswith(".json")}
+    user = tables["types.json"]["types"][0]
+    tests.expect(
+        "actions are inherited, and only bound ones count",
+        user["actions"] == {"modelled": ["wipe"], "unmodelled": ["revive"]},
+        user["actions"],
+    )
+    ids = {row["name"]: row["id"] for row in tables["delegated-permissions.json"]}
+    tests.expect("two sources outvote the third", ids["User.ReadBasic.All"] == f"{ID}2", ids)
+    tests.expect("a visible deployment gives a GUID", ids["User.ReadWrite.All"] == f"{ID}7", ids)
+    ids = {row["name"]: row["id"] for row in tables["application-permissions.json"]}
+    tests.expect("a disabled deployment gives no GUID", ids["User.Read.All"] is None, ids)
+    tests.expect("a hidden deployment gives no GUID", ids["User.ReadWrite.All"] is None, ids)
+    requirements = {(row["method"], row["path"]): row["requirement"] for row in tables["operations.json"]}
+
+    pair, phone, rest = "User.Read.All & User.Switch.All", {"properties": ["phone"]}, {"allExcept": ["secret"]}
+    limited, everything = {"properties": ["id"]}, "everything"
+    for name, operation, expected in [
+        (
+            "a limit names properties and adds what is needed, and nothing is left that the list leaves out",
+            ("PATCH", "/users/{id}", "application"),
+            [(pair, "every", phone), ("User.ReadWrite.All", "every", rest)],
+        ),
+        (
+            "one of the permissions after AlsoRequires is enough",
+            ("POST", "/users/{id}/switch", "application"),
+            [
+                ("Thing.ReadBasic.All & User.Pair.All", "every", everything),
+                ("User.Pair.All & User.Read.All", "every", everything),
+                (pair, "every", everything),
+            ],
+        ),
+        (
+            "a limit covers everything otherwise",
+            ("POST", "/users/{id}/switch", "delegated"),
+            [(pair, "every", everything)],
+        ),
+        (
+            "a permission has its reach, and the signed-in user can be shown in full",
+            ("GET", "/users/{id}", "delegated"),
+            [
+                ("User.Own", "signedInUser", phone),
+                ("User.Read.All", "every", everything),
+                ("User.ReadBasic.All", "every", limited),
+                ("User.ReadBasic.All", "signedInUser", everything),
+            ],
+        ),
+        (
+            "an application token has no signed-in user",
+            ("GET", "/users/{id}", "application"),
+            [("User.Read.All", "every", everything), ("User.ReadBasic.All", "every", limited)],
+        ),
+        (
+            "a limit applies to related objects",
+            ("GET", "/users/{id}/manager", "application"),
+            [("User.ReadBasic.All", "every", limited)],
+        ),
+        (
+            "a permission can be added to a published row",
+            ("PUT", "/users/{id}/manager/$ref", "application"),
+            [("User.Make.All", "every", everything), ("User.ReadWrite.All", "every", everything)],
+        ),
+        ("like takes no application permission", ("PATCH", "/me", "application"), []),
+        (
+            "like takes the delegated permissions",
+            ("PATCH", "/me", "delegated"),
+            [(pair, "every", phone), ("User.ReadWrite.All", "every", rest)],
+        ),
+        (
+            "a limit applies to the type of a row",
+            ("GET", "/directory/deletedItems/{id}", "application"),
+            [("User.ReadBasic.All", "every", limited)],
+        ),
+    ]:
+        found = rows_of(tests, *operation)
+        rows = [(" & ".join(row["permissions"]), row["reach"], row["coverage"]) for row in found]
+        tests.expect(name, rows == expected, rows)
+    tests.expect("a batch needs only a token", requirements["POST", "/$batch"] == "validToken")
+
+    contradiction = LIST.replace(f'delegated = "{ID}2"', f'delegated = "{ID}9"')
+    status, _, errors = tests.run("write", contradiction)
+    rows = json.loads(tests.tables()["delegated-permissions.json"])
+    ids = {row["name"]: row["id"] for row in rows}
+    tests.expect("three different GUIDs give none", status == 0 and ids["User.ReadBasic.All"] is None, errors)
+    tests.run("write")
+
+
+def check_modes(tests, tables):
+    tests.expect("equal tables pass", tests.run("check") == (0, "", ""))
+    licence = tables / "LICENSE.txt"
+    licence.write_bytes(licence.read_bytes().rstrip(b"\n"))
+    status, output, _ = tests.run("check")
+    tests.expect("a line ending is a difference", status == 1 and "only in its line endings" in output, output)
+    operations = tables / "operations.json"
+    operations.write_text(operations.read_text(encoding="utf-8").replace("secret", "public", 1), encoding="utf-8")
+    status, output, _ = tests.run("check")
+    tests.expect("a changed value is a difference", status == 1 and '-"public"' in output.replace(" ", ""), output)
+    (tables / "types.json").unlink()
+    status, output, _ = tests.run("check")
+    tests.expect("a missing file is a difference", status == 1 and "derived/types.json" in output, output)
+    (tables / "old.json").write_text("[]\n", encoding="utf-8")
+    status, output, _ = tests.run("check")
+    tests.expect("a stale file is a difference", status == 1 and "old.json is not a derived file" in output, output)
+    tests.expect("write repairs all", tests.run("write")[0] == 0 and tests.run("check")[0] == 0)
+    tests.expect("nothing else stays", sorted(p.name for p in tables.parent.iterdir()) == ["modelled.toml", "tables"])
+
+
+def check_downloads(tests):
+
+    def answer(status):
+        return tests.recipe.urllib.error.HTTPError("address", status, "reason", None, None)
+
+    for fault in (TimeoutError("slow"), "short", answer(503), answer(429)):
+        tests.faults = [fault]
+        found = tests.run("check")
+        tests.expect(f"{fault!r} is repeated", found[0] == 0 and not tests.faults, found)
+    tests.faults = [TimeoutError("slow")] * 3
+    status, _, errors = tests.run("check")
+    tests.expect("repeating ends", status == 2 and "cannot download" in errors, errors)
+    tests.faults = [TimeoutError("unused"), answer(404)]
+    status, _, errors = tests.run("check")
+    tests.expect("a missing file is not repeated", status == 2 and len(tests.faults) == 1, errors)
+    tests.faults = []
+    largest, tests.recipe.LARGEST_DOWNLOAD = tests.recipe.LARGEST_DOWNLOAD, 7
+    status, _, errors = tests.run("check")
+    tests.expect("a large file is refused", status == 2 and "has more than 7 bytes" in errors, errors)
+    tests.recipe.LARGEST_DOWNLOAD = largest
+
+
+def check_refusals(tests):
+    before = tests.tables()
+
+    def refuses(name, given, expected):
+        status, output, errors = tests.run("write", given)
+        fits = status == 2 and not output and expected in errors and tests.tables() == before
+        tests.expect(f"{name} is refused with '{expected}'", fits, (status, errors))
+
+    for old, new, expected in LIST_CASES:
+        tests.expect(f"the list holds {old!r}", old in LIST)
+        refuses(f"{new!r} in the list", LIST.replace(old, new, 1), expected)
+    for file, old, new, expected in FILE_CASES:
+        tests.expect(f"{file} holds {old!r}", old in FILES[file])
+        tests.files[file] = FILES[file].replace(old, new, 1)
+        refuses(f"{new!r} in {file}", LIST, expected)
+        tests.files[file] = FILES[file]
+
+
+def main(argv):
+    if argv:
+        wants_help = argv in (["-h"], ["--help"])
+        print(USAGE, file=sys.stdout if wants_help else sys.stderr)
+        return 0 if wants_help else 2
+    with tempfile.TemporaryDirectory() as directory:
+        tests = Tests(load(), Path(directory))
+        check_tables(tests)
+        check_variants(tests)
+        check_modes(tests, tests.recipe.TABLES)
+        check_downloads(tests)
+        check_refusals(tests)
+    if tests.failures:
+        return 1
+    print(f"graph-tables self-test passed: {tests.passed} checks")
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
