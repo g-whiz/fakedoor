@@ -31,7 +31,7 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "S
 
 ## Project Status
 
-As of 2026-12-25, the owner has approved the design, and milestones M1 to M4 in `docs/design/roadmap.md` are built.
+As of 2026-12-30, milestones M1 to M4 in `docs/design/roadmap.md` are built, and a pre-release of the container image is published. The owner has approved the design, including the parts for Microsoft Graph and sample data, for which no code exists yet.
 
 | Area | What exists |
 | --- | --- |
@@ -86,6 +86,8 @@ The server depends on the core, and the core depends on neither of the others.
 | `docs/design/architecture.md` | Crates, state, clock, TLS, control API, faults, and limits |
 | `docs/design/protocol.md` | Endpoints, grants, tokens, claims, and errors |
 | `docs/design/provisioning.md` | Outbound provisioning over SCIM |
+| `docs/design/graph.md` | Microsoft Graph: workloads, shared behaviour, and the directory |
+| `docs/design/sample-data.md` | Bundles, the sample organization, and generated content |
 | `docs/design/roadmap.md` | Milestones, phases, and behaviours to confirm |
 | `.github/` | The workflows, and the templates for issues and pull requests |
 | `justfile`, `scripts/` | Every recipe, and the scripts and checkers that recipes run |

@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Approved |
-| Date | 2026-12-25 |
+| Date | 2026-12-30 |
 | Applies to | The emulated endpoints of phase one, and every token and error that they return |
 
 ## Abstract
@@ -13,6 +13,8 @@ This document specifies what the emulator accepts and returns in phase one: disc
 ## 1. Introduction
 
 An implementer writes the core and the routes from this document. Hosts, the control API, the login page, fault injection, and limits are in `docs/design/architecture.md`, whose Section 3 lists the owner decisions. Everything else here is a proposal until the owner accepts this document.
+
+`docs/design/graph.md` is the approved design for Microsoft Graph. It replaces parts of Sections 4.1, 5.3, 5.4, 6.2, 6.5, 7, 11, and 12 of this document, as its Section 15 lists. The change that builds each part updates the section here, which applies as written until then.
 
 Each behaviour carries one of these marks, with a source key from Section 16. Section 8 of `docs/rust-coding-standards.md` defines the three kinds. Where sources conflict, the order in Section 14 of `docs/design/architecture.md` applies, and Section 13 records the result. Conflicts that concern only phase two are left to its design.
 
@@ -285,7 +287,7 @@ The fields have this order. It was captured for the password, device code, and c
 
 - A scope is `{resource}/{name}`. A name without a resource belongs to Microsoft Graph, and so does a request with only OIDC scopes (D SC). An OIDC scope in its full form, such as `https://graph.microsoft.com/openid`, means the same as its short name (A).
 - Only a space separates two scopes (A: RFC 6749, Section 3.3). Any other white space is a part of the scope, which then has an unknown resource or name.
-- The emulator knows five delegated permissions of Microsoft Graph: `openid`, `profile`, `email`, `offline_access`, and `User.Read`, with the IDs and display names in the documentation (D PERM). Known deviation: every other name without a resource gets the unmodelled response, because Entra ID accepts hundreds of them and the emulator has no list.
+- The emulator knows five delegated permissions of Microsoft Graph: `openid`, `profile`, `email`, `offline_access`, and `User.Read`, with the IDs and display names in the documentation (D PERM). Known deviation: every other name without a resource gets the unmodelled response, because Entra ID accepts hundreds of them and the emulator has no list. Section 8.3 of `docs/design/graph.md` adds a list, and gives the response for a permission that cannot be granted and for an unknown name.
 - An unknown resource gives 500011 (O C13). An unknown scope name, `address`, and `phone` give 70011 (D SC says that the last two are not supported. The code is A).
 - A request can name one scope in several spellings of its resource. The consent and the token hold it once, and the returned `scope` repeats every spelling, as Section 6.4 says (A). A code or a refresh token keeps only the first spelling, which a later request without `scope` returns (a design choice, because each spelling takes memory).
 - A code or a refresh token stays with the API that the sign-in named, also if its Application ID URI later changes or moves to another API, if the request has no `scope` (A). A `scope` in the request is resolved with the URIs of that moment. Without one, tokens and the returned `scope` still name the URI of the sign-in.
@@ -601,6 +603,8 @@ Entra ID acts on each of these, and phase one models none of them. Kerberos stay
 | v1.0 endpoints: `/{tenant}/oauth2/authorize`, `/oauth2/token`, `/.well-known/openid-configuration`, and `/discovery/keys` | `invalid_request` | D V1 for the first two, A for the others |
 | `/{tenant}/users/{id}/getMemberObjects`, to which a client can send the request that the claims of Section 10.6 ask for | `invalid_request` | A |
 | `/{tenant}/saml2`, `/{tenant}/kerberos`, `{base}/v1.0`, and `{base}/beta` (Microsoft Graph) | `invalid_request` | O LV1 for `kerberos`, A for the others |
+
+`docs/design/graph.md` specifies answers for `{base}/v1.0`, an error in the format of Microsoft Graph for `{base}/beta`, and a hint in the response for `getMemberObjects`.
 
 An unknown `grant_type` gives 70003 instead (O LV8). When implicit flows arrive, a token from the authorize endpoint carries `hasgroups` in place of a long `groups` claim (D FED). A federated credential as client assertion gives 700021, because none can be registered. A `spa` redirect URI gives the unmodelled response with `invalid_request`, as Section 5.2 says. The control API rejects the configuration of features that have no request of their own: front-channel logout, federated credentials, claims mapping, guests, directory roles, distribution lists, and `knownClientApplications`.
 

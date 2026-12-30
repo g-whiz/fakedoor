@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Approved |
-| Date | 2026-12-29 |
+| Date | 2026-12-30 |
 | Applies to | The order in which the emulator is built |
 
 ## Abstract
@@ -12,9 +12,9 @@ This document orders the work on the emulator. Phase one makes it complete enoug
 
 ## 1. Introduction
 
-An agent reads this document to learn the order of the milestones and what each must prove. The issues on GitHub hold the status of each feature and what is planned next, an owner decision of 2026-12-29. The designs are in `docs/design/architecture.md`, `docs/design/protocol.md`, and `docs/design/provisioning.md`. Project Status in `AGENTS.md` records what exists.
+An agent reads this document to learn the order of the milestones and what each must prove. The issues on GitHub hold the status of each feature and what is planned next, an owner decision of 2026-12-29. The designs are in `docs/design/architecture.md`, `docs/design/protocol.md`, `docs/design/provisioning.md`, `docs/design/graph.md`, and `docs/design/sample-data.md`. Project Status in `AGENTS.md` records what exists.
 
-The order of the two phases is an owner decision of 2026-12-24. The milestones, the order within phase two, and the numbers in the exit criteria are proposals.
+The order of the two phases is an owner decision of 2026-12-24. The place of Microsoft Graph in phase two and the order of its items are owner decisions of 2026-12-29 and 2026-12-30 (Section 5). The milestones, the order among items 9 to 18 of phase two, and the numbers in the exit criteria are proposals.
 
 ## 2. Terminology
 
@@ -115,21 +115,32 @@ Exit criteria:
 
 ## 5. Phase Two
 
+The owner decided on 2026-12-29 that Microsoft Graph comes first in phase two, and that the Microsoft infrastructure that can be queried through it gets a reasonably realistic mock wherever that is reasonable. On 2026-12-30, the owner approved the division of this work into items 1 to 8 and their order, and decided that all of them come before item 9. The owner looks at the order again after item 2.
+
 Evidence and difficulty are judgements from the published sources.
 
 | Order | Item | Why at this place | Evidence | Difficulty |
 | --- | --- | --- | --- | --- |
-| 1 | Code redemption for single-page applications, then device code, password grant (ROPC), and implicit and hybrid flows | MSAL.js in a browser cannot redeem a code without the first. The rest completes sign-in for command-line tools. | Very good for device code, good for the rest | Low to medium |
-| 2 | `common` and `organizations`, multi-tenant applications, guests | Many applications accept more than one tenant | Good | Medium. Refresh tokens stop being bound to one tenant. |
-| 3 | Admin consent endpoint | Builds on multi-tenant applications | Good for v2.0, thin for v1.0 | Low |
-| 4 | Microsoft Graph directory subset: users, groups, membership, applications, service principals, grants, paging, filters, and batch, then delta and optional replication lag | Lets an application read the directory and resolve a group overage | Very good for reads, good for the rest | Medium to high. Filter support varies by property. |
-| 5 | Directory roles and distribution lists. `DirectoryRole` and `All` give `wids` with role template IDs, `SecurityGroup` adds directory roles to `groups`, and `All` also adds distribution lists. | Completes the values of `groupMembershipClaims` | Good, from the sources FED and ATREF of `docs/design/protocol.md` | Low |
-| 6 | SCIM provisioning: simulation of retry intervals and quarantine | Lets a test check how a job recovers from failures of its target | Good, from the source S4 of `docs/design/provisioning.md` | Medium |
-| 7 | Workload identity federation, managed identity endpoints, and agent identity flows | Replaces secrets in deployed workloads | Good. Federation error codes come from captures. | Medium. Fixed paths and addresses. |
-| 8 | SAML sign-in and logout, and front-channel logout | Serves older enterprise applications | Good for sign-in, partial for logout | High. XML signatures. |
-| 9 | Conditional Access and CAE outcomes | Injected codes from phase one already cover the token endpoint | Thin for errors, good for the claims challenge | Low as injected outcomes |
-| 10 | v1.0 endpoints, and claims mapping policies | Serves older applications and those that customize claims | Partial | Medium |
-| 11 | External ID | A separate product with its own hosts and API | Partial | Medium |
+| 1 | Microsoft Graph, foundation: addresses, authorization, permissions, query options, errors, and batches | Every other Graph item needs it | Good for the formats, thin for error texts | Medium |
+| 2 | Microsoft Graph, directory: users, groups, membership, applications, service principals, grants, and the organization, then delta and optional replication lag. Assignment of built-in directory roles to users. | Lets an application read the directory and resolve a group overage. A delegated write needs a role. | Very good for reads, good for the rest | Medium to high. Filter support varies by property. |
+| 3 | Teams, with the bot connector | An application sends messages through a bot, whose tokens the emulator can issue | Good for requests, thin for errors | Medium |
+| 4 | Mail, calendar, and contacts | The connected organization needs mailboxes and calendars | Good | Medium. Recurrence and time zones. |
+| 5 | Files, sites, and lists | The connected organization needs drives and sites | Good for files, partial for lists | Medium |
+| 6 | Connected organization, and change notifications | A new team then has a site and a mailbox, and an application learns of changes | Very good for notifications, partial for the rest | Medium to high. Encryption, retries, and calls to other hosts. |
+| 7 | Governance: policies, privileged roles, reviews, and the audit and sign-in logs | The emulator performs the logged events itself | Good for logs, partial for the rest | Medium to high. State changes are not documented. |
+| 8 | Workloads with prepared data only | Serves reads whose real values come from engines and devices | Good | Low |
+| 9 | Code redemption for single-page applications, then device code, password grant (ROPC), and implicit and hybrid flows | MSAL.js in a browser cannot redeem a code without the first. The rest completes sign-in for command-line tools. | Very good for device code, good for the rest | Low to medium |
+| 10 | `common` and `organizations`, multi-tenant applications, guests | Many applications accept more than one tenant | Good | Medium. Refresh tokens stop being bound to one tenant. |
+| 11 | Admin consent endpoint | Builds on multi-tenant applications | Good for v2.0, thin for v1.0 | Low |
+| 12 | Directory roles in tokens and lists, and distribution lists. `DirectoryRole` and `All` give `wids` with role template IDs, `SecurityGroup` adds directory roles to `groups`, and `All` also adds distribution lists. | Completes the values of `groupMembershipClaims` | Good, from the sources FED and ATREF of `docs/design/protocol.md` | Low |
+| 13 | SCIM provisioning: simulation of retry intervals and quarantine | Lets a test check how a job recovers from failures of its target | Good, from the source S4 of `docs/design/provisioning.md` | Medium |
+| 14 | Workload identity federation, managed identity endpoints, and agent identity flows | Replaces secrets in deployed workloads | Good. Federation error codes come from captures. | Medium. Fixed paths and addresses. |
+| 15 | SAML sign-in and logout, and front-channel logout | Serves older enterprise applications | Good for sign-in, partial for logout | High. XML signatures. |
+| 16 | Conditional Access and CAE outcomes | Injected codes from phase one already cover the token endpoint | Thin for errors, good for the claims challenge | Low as injected outcomes |
+| 17 | v1.0 endpoints, and claims mapping policies | Serves older applications and those that customize claims | Partial | Medium |
+| 18 | External ID | A separate product with its own hosts and API | Partial | Medium |
+
+`docs/design/graph.md` specifies items 1 and 2, and says what each of the items 3 to 8 contains. `docs/design/sample-data.md` specifies a sample organization that starts with item 2 and grows with each workload, and a program that generates others.
 
 ## 6. Out of Scope
 
@@ -166,7 +177,27 @@ The full contract run in M5 covers the rows not marked "Early", ordered by how m
 | 20 | A refresh returns an ID token when its own `scope` leaves out `openid` | M2 | Applications that read an ID token after a refresh for another API |
 | 21 | `.default` with the client's own client ID gives an access token whose `aud` is the client. Without consent to itself it gives AADSTS65001, although the documentation lists AADSTS90008 for a token for itself. | M2 | Clients and APIs that request a token for themselves |
 
-`docs/design/protocol.md` and `docs/design/provisioning.md` hold the evidence record of each behaviour.
+These rows belong to items of phase two, so "Used from" names the item of Section 5. The run in M5 does not cover them.
+
+| Order | Behaviour to confirm | Used from | What depends on it |
+| --- | --- | --- | --- |
+| 22 | Microsoft Graph gives 401 for a token with a wrong audience, a wrong signature, or no token, with the texts in Section 9.5 of `docs/design/graph.md` | Item 1 | Every client that tells 401 from 403 |
+| 23 | The rights of a member without a role, which roles can create a grant, and whether a role keeps the creator of a group from becoming its owner | Item 2 | Every delegated write |
+| 24 | The bodies of the validation and conflict errors, first for a duplicate `userPrincipalName`, app role assignment, or grant | Item 2 | Tools that create objects and continue after a conflict |
+| 25 | The errors of the query options: an unknown property in `$select`, `$top` out of range, `/$count`, and `not` without the header | Item 1 | Clients that build queries |
+| 26 | `id` can be filtered and is absent when `$select` does not name it, names are compared with case, and `$search` matches the start of a token | Item 1 | Every list and every query |
+| 27 | A next link without `ConsistencyLevel`, a changed page token, and the lifetime of a page token | Item 1 | Clients that follow pages |
+| 28 | An expired delta token gives 410 after 7 days, and when `members@delta` appears | Item 2 | Clients that synchronize the directory. The expiry needs a wait of a week. |
+| 29 | Which identifiers stay reserved after a soft delete, what a restore brings back, and the error of a restore that conflicts | Item 2 | Tests of deletion |
+| 30 | The bodies of batch errors, and of an item whose dependency failed | Item 1 | Clients that send batches |
+| 31 | `memberOf` and `getMemberObjects` contain directory roles, and the page sizes of memberships | Item 2 | Applications that resolve a group overage |
+| 32 | The usual replication delay | Item 2 | The default of the simulated lag, which stays off |
+| 33 | A disabled service principal gives AADSTS7000112 as the client and AADSTS500014 as the API, and Graph accepts its earlier tokens | Item 2 | Tests that block an application |
+| 34 | What the basic permissions for users and groups hide, what a filter on a hidden property gives, whether `Directory.ReadWrite.All` can change `passwordProfile`, and which permissions work that Microsoft's lists leave out | Item 1 | Applications with few permissions |
+| 35 | The context of `/me`, and how `request-id` and `client-request-id` relate | Item 1 | Clients that compare these values |
+| 36 | Which passwords are weak, for which objects `mailNickname` is unique, and the error for a foreign domain in `userPrincipalName` | Item 2 | Tools that create users and groups |
+
+`docs/design/protocol.md`, `docs/design/provisioning.md`, and `docs/design/graph.md` hold the evidence record of each behaviour.
 
 Section 14.1 of `docs/design/architecture.md` describes the commands that observe a tenant. The lines of their report answer these rows:
 
@@ -185,7 +216,11 @@ Section 14.1 of `docs/design/architecture.md` describes the commands that observ
 | 13 | `password-grant`, in part |
 | 21 | `refresh`, `on-behalf-of-scopes`. The kind of a token from a code would need one more sign-in. |
 
-A free tenant leaves the rest open. A Conditional Access policy for row 13, and the assignment of a group for rows Early and 12, need Entra ID P1 (Assumed: the licence terms were not checked). SCIM traffic also needs a target with a public address. Row 14 needs a load that would disturb the service, and row 16 needs an agent identity. No command asks for row 15 yet, because it needs one more sign-in.
+A free tenant leaves the rest open. A Conditional Access policy for row 13, and the assignment of a group for rows Early and 12, need Entra ID P1 (Assumed: the licence terms were not checked). SCIM traffic also needs a target with a public address.
+
+Row 14 needs a load that would disturb the service, and row 16 needs an agent identity. No command asks for row 15 yet, because it needs one more sign-in.
+
+No command covers rows 22 to 36. The owner allows such a command, under the condition in Section 1 of `docs/design/graph.md`.
 
 ## 8. Open Questions
 
@@ -196,7 +231,7 @@ A free tenant leaves the rest open. A Conditional Access policy for row 13, and 
 
 ## 9. Security Considerations
 
-This plan changes no trust boundary. The threat model is in Section 17 of `docs/design/architecture.md`.
+This plan changes no trust boundary. The threat model is in Section 17 of `docs/design/architecture.md`, and Section 18 of `docs/design/graph.md` adds the points of Microsoft Graph.
 
 A run against a real tenant uses real credentials, which never enter the repository and are not available to CI. The contract suite takes them from the environment of the person who runs it. The commands of Section 14.1 of `docs/design/architecture.md` create them, and keep them in `contract/private/`, which git ignores.
 

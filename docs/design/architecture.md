@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Approved |
-| Date | 2026-12-25 |
+| Date | 2026-12-30 |
 | Applies to | The crates `fakedoor-core`, `fakedoor-server`, and `fakedoor-cli`, and the contract tests |
 
 ## Abstract
@@ -15,6 +15,10 @@ This document specifies the structure of the emulator: the crates, the state of 
 `fakedoor` replaces a real Entra ID tenant in the tests of an application. An application points its client library at the emulator, and a test arranges tenants and outcomes through a control API.
 
 `docs/design/protocol.md` specifies endpoints, grants, tokens, and protocol errors. `docs/design/provisioning.md` specifies outbound provisioning, and `docs/design/roadmap.md` gives the order of work.
+
+`docs/design/graph.md` is the approved design for Microsoft Graph. It replaces parts of Sections 4, 5.1, 7.1 to 7.3, 8.2, and 9 to 13 of this document, as its Section 15 lists. The change that builds each part updates the section here, which applies as written until then.
+
+`docs/design/sample-data.md` is the approved design for sample data. It adds to Sections 4, 9, 13, and 18 of this document, as its Section 1 lists.
 
 ## 2. Terminology
 
@@ -121,7 +125,7 @@ Each object belongs to one tenant, and its identifier is unique only within that
 - A redirect URI with a scheme other than `http` and `https` belongs to `publicClient` only, and one that a browser would run or show in place of leaving the page is an error. These are `about`, `blob`, `data`, `file`, `filesystem`, `javascript`, `vbscript`, and `view-source` (a design choice, so that a response never becomes a script).
 - `autoApproveUser` takes the `id` or the `userPrincipalName` of a user and returns the `id`.
 - A scope has `type` `User` and is enabled, because consent of an administrator is not emulated. The consent page shows its display name and its description.
-- `requiredResourceAccess` holds entries of `type` `Scope`. For Microsoft Graph, only the permissions in Section 6.5 of `docs/design/protocol.md` exist.
+- `requiredResourceAccess` holds entries of `type` `Scope`. For Microsoft Graph, only the permissions in Section 6.5 of `docs/design/protocol.md` exist. Section 8.3 of `docs/design/graph.md` adds every permission of Microsoft Graph with a known GUID, and entries of `type` `Role`.
 - A change that would remove an assigned app role or a granted scope is an error, and so is a second grant between the same parties.
 - Phase one accepts only `Member` for `userType`, `AzureADMyOrg` for `signInAudience`, and `true` for `securityEnabled`, because guests, multi-tenant applications, and distribution lists are in phase two.
 - An entry of `keyCredentials` takes a certificate in `key`, as PEM text or as DER in base64. Other lines around the PEM text have no effect, but a second certificate or a private key is an error. The certificate needs an RSA key of 2,048 to 8,192 bits with the type `rsaEncryption`, because Section 6.3 of `docs/design/protocol.md` lists only RSA algorithms. The emulator derives the SHA-1 and SHA-256 thumbprints from it. A response shows them as `x5t` and `x5t#S256` in base64url, and never `key`. An application can have several certificates. An entry with the `x5t#S256` of a certificate and without `key` keeps that certificate, and an unknown one alone is an error. A thumbprint beside `key` has to match the certificate, so an entry that replaces a certificate leaves out the old ones.
@@ -242,7 +246,7 @@ Section 10.3 of `docs/design/protocol.md` gives the issuer of each token version
 
 In mode B on a container network, the emulator itself listens on port 443, under the condition in Section 18.2, and has the network alias `login.microsoftonline.com`. Such a network does not apply port mappings.
 
-An application that calls `graph.microsoft.com` directly still reaches the real Microsoft Graph in mode B, because only the login host is aliased.
+An application that calls `graph.microsoft.com` directly still reaches the real Microsoft Graph in mode B, because only the login host is aliased. Section 7 of `docs/design/graph.md` adds an alias for that host.
 
 A client that follows the overage claims of a token contacts `graph.windows.net` in both modes. Section 10.6 of `docs/design/protocol.md` describes these claims, whose address is the one that Entra ID sends. A test network can alias this host too, with a supplied certificate that names it. The emulator then answers with the unmodelled response.
 
@@ -300,7 +304,7 @@ Paths are relative to `/_fakedoor/v1`, and `{t}` stands for `/tenants/{tid}`.
 
 A soft-deleted user cannot sign in, and appears in no list. The memberships, assignments, and grants of the user come back with a restore and end with the permanent delete (Assumed, because no source in this design describes them).
 
-Another user can take the `userPrincipalName` meanwhile, and a restore then fails (Assumed, for the same reason). A deleted user is deleted permanently once the emulated clock has moved 30 days past the deletion. `docs/design/provisioning.md` names the source of the 30 days, and defines what each deletion sends to a target.
+Another user can take the `userPrincipalName` meanwhile, and a restore then fails (Assumed, for the same reason). A deleted user is deleted permanently once the emulated clock has moved 30 days past the deletion. `docs/design/provisioning.md` names the source of the 30 days, and defines what each deletion sends to a target. Section 10.7 of `docs/design/graph.md` adds a soft delete of groups, applications, and service principals through Microsoft Graph, while their `DELETE` here stays permanent.
 
 Token minting signs whatever claims the test asks for, including an expired token or a wrong audience. It can also sign with a withdrawn key, which the tenant does not publish. The body names the client, the API, and the user with the same fields as a fault. `agentUserId` exists only here.
 
@@ -629,9 +633,7 @@ A request to the start page names no tenant, so only the process log records it.
 
 ## 16. Open Questions
 
-| Question | What decides it |
-| --- | --- |
-| Should mode B also cover `graph.microsoft.com`, with a certificate for both names? | The design of the Graph subset |
+This document has no open question of its own. Section 8 of `docs/design/roadmap.md` asks about the content of the start page.
 
 ## 17. Security Considerations
 

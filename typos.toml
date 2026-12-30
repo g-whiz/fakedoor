@@ -11,3 +11,8 @@ ba = "ba"
 OTPi = "OTPi"
 OTRi = "OTRi"
 ONL = "ONL"
+# Source keys and a header name in the Microsoft Graph design.
+CMO = "CMO"
+ags = "ags"
+# From the title of RFC 9562.
+IDentifiers = "IDentifiers"
