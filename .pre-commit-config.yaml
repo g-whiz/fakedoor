@@ -1,5 +1,5 @@
 minimum_pre_commit_version: 4.2.0
-default_install_hook_types: [pre-commit, commit-msg, post-merge]
+default_install_hook_types: [pre-commit, commit-msg, pre-push]
 repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: 3e8a8703264a2f4a69428a0aa4dcb512790b2c8c
@@ -83,16 +83,16 @@ repos:
         files: (^crates/fakedoor-core/src/catalogue\.rs$|^docs/.*\.md$)
         pass_filenames: false
         stages: [pre-commit]
+      # Git runs no commit hook for cherry-pick, rebase, revert, and am.
+      - id: check-commit-addresses
+        name: check-commit-addresses
+        entry: just check-commit-addresses
+        language: system
+        pass_filenames: false
+        always_run: true
+        stages: [pre-push]
       - id: check-commit-message
         name: check-commit-message
         entry: just check-commit-message
         language: system
         stages: [commit-msg]
-      - id: worktree-prune
-        name: worktree-prune
-        entry: just worktree-prune
-        language: system
-        pass_filenames: false
-        always_run: true
-        verbose: true
-        stages: [post-merge]

@@ -1,0 +1,35 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+usage() {
+    cat <<'USAGE'
+usage: check-commit-addresses [--user | RANGE]
+
+Checks that the author and committer addresses of the commits in RANGE are
+noreply addresses of GitHub, because a push publishes them. Without an argument,
+checks the commits that a push is about to publish, from the variables that
+pre-commit sets, or else those of HEAD that origin does not have. With --user,
+checks user.email. Prints one line per other address and exits 1.
+USAGE
+}
+
+case "${1:-}" in
+    -h | --help)
+        usage
+        exit 0
+        ;;
+    --user) addresses="user.email $(git config user.email)" ;;
+    *)
+        range=("$@")
+        [[ $# -gt 0 ]] || range=("${PRE_COMMIT_TO_REF:-HEAD}" --not "--remotes=${PRE_COMMIT_REMOTE_NAME:-origin}")
+        addresses="$(git log --no-show-signature --format='%h author %ae%n%h committer %ce' "${range[@]}" --)"
+        [[ -n "${addresses}" ]] || exit 0
+        ;;
+esac
+
+# GitHub itself is the committer when it updates a branch with main.
+status=0
+grep --invert-match --ignore-case --extended-regexp '@users\.noreply\.github\.com$|^[0-9a-f]+ committer noreply@github\.com$' <<<"${addresses}" >&2 || status=$?
+[[ ${status} -ne 1 ]] || exit 0
+printf 'check-commit-addresses: these are not noreply addresses of GitHub, or the check failed\n' >&2
+exit 1

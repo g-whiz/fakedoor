@@ -2,39 +2,63 @@
 set -euo pipefail
 
 usage() {
-    cat <<'EOF'
-usage: merge-branch BRANCH [--message SUBJECT] [--push]
+    cat <<'USAGE'
+usage: merge-branch BRANCH
 
-Squash-merges BRANCH onto main from the main checkout. Makes the commit in a
-temporary worktree, where the commit hooks run, and then fast-forwards main to
-it, so a failure or an interrupt before that leaves the main checkout as it was.
-The commit subject is SUBJECT, or by default the subject of the branch's first
-commit, and the body holds the subject and body of every commit on the branch,
-oldest first, with attribution lines removed.
+Merges the open pull request of BRANCH into main as one commit, from the main
+checkout, in two runs:
 
-Refuses in these cases:
+1. Replaces the commits of the branch with one squash commit, here and on origin,
+   so that CI tests the exact commit that will be on main, and exits 1. The
+   subject is the title of the pull request with its number, such as
+   "Add a page (#7)", and the body is its description. The author and the
+   committer have the address in user.email. The original commits stay in the
+   reflog of the branch until the branch is deleted.
+2. Once CI has passed on it, pushes that commit to main, never with force, and
+   only while the branch on origin is still that commit. Waits until GitHub shows
+   the pull request as merged. Then fast-forwards the local main to origin/main,
+   and removes the branch on origin, its worktree, and the local branch.
+
+A branch that already is that one commit on the current main needs only the
+second run. Run the command again after any failure, and it continues where it
+stopped. It makes a new squash commit when the title, the description, or the
+branch has changed. When main has moved, merge origin/main into the branch and
+push it first. When the head of the pull request is already on main, it only does
+the steps after the push, even when somebody has closed the pull request by hand.
+
+Refuses to merge in these cases:
+- There is no open pull request from BRANCH of the same repository into main, or
+  it is a draft.
+- The local branch, the branch on origin, and the head of the pull request are
+  not the same commit, unless an interrupted run left the commits that the local
+  squash commit replaces on origin. That run is then completed.
+- The branch does not contain the current main of origin, or changes nothing.
+- The newest CI run of that commit did not succeed or does not exist, or any
+  other check of the pull request did not pass. A skipped check did not pass.
+- The title with the number, or the description, breaks a rule of
+  check-commit-message, or the description has an unticked checkbox or a
+  "Closes #" or "Part of #" without a number.
+- user.email, or an author or committer address on the branch, is not a noreply
+  address of GitHub.
+- The branch adds a file over an ignored one in the main checkout, or changes a
+  file that is marked assume-unchanged or skip-worktree there.
+
+Refuses to merge or to finish in these cases:
+- The local main has commits that origin does not have.
 - The main checkout or the branch's worktree has uncommitted or untracked changes.
 - The branch's worktree holds ignored files other than the build output in
   target/ and __pycache__/, because removing the worktree would delete them.
 - The branch's worktree holds files marked assume-unchanged or skip-worktree,
   because git status does not show edits to them. Files that a sparse checkout
   leaves out are no obstacle.
-- The branch adds a file over an ignored one in the main checkout.
 - The branch's worktree is locked, or the branch is checked out twice.
 - A rebase or bisect is using the branch.
-- Another merge-branch or worktree-prune is running.
-- --push is given and there is no origin remote.
+- Another merge-branch is running.
 
-Then, only once main holds the squash commit, removes the branch's worktree with
-git worktree remove and deletes the branch, both only while the branch still
-points at the squashed commit and main still holds the squash. Contacts no
-remote, unless --push is given. With --push, first pushes main to origin, and at
-the end deletes BRANCH on origin when its tip there is part of the squash. When
-a step after the commit fails, prints the steps that remain and exits 1. Those
-steps remove the worktree and the branch with just worktree-prune, which first
-checks again that nothing is lost. A failed push leaves the worktree and the
-branch in place.
-EOF
+Removes the worktree and the branches only once the local main holds the squash
+commit, and only while they hold nothing else.
+Needs gh with a login to GitHub.
+USAGE
 }
 
 say() {
@@ -51,118 +75,314 @@ die() {
 }
 
 readonly MAIN=main
+readonly SQUASHED="merge-branch: squash"
+readonly UPSTREAM="refs/remotes/origin/${MAIN}"
 scripts="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 readonly scripts
-# shellcheck source=scripts/worktrees.bash
-source "${scripts}/worktrees.bash"
 
-branch=""
-subject=""
-push=false
-while [[ $# -gt 0 ]]; do
-    case "$1" in
-        -h | --help)
-            usage
-            exit 0
-            ;;
-        --message | -m)
-            [[ $# -ge 2 ]] || die "--message needs a subject"
-            subject="$2"
-            shift 2
-            ;;
-        --message=*)
-            subject="${1#--message=}"
-            shift
-            ;;
-        --push)
-            push=true
-            shift
-            ;;
-        -*) die "unknown option $1" ;;
-        *)
-            if [[ -z "${branch}" ]]; then
-                branch="$1"
-            elif [[ -z "${subject}" ]]; then
-                subject="$1"
-            else
-                die "unexpected argument $1"
-            fi
-            shift
-            ;;
-    esac
-done
-[[ -n "${branch}" ]] || {
+case "${1:-}" in
+    -h | --help)
+        usage
+        exit 0
+        ;;
+    -*) die "unknown option $1" ;;
+esac
+[[ $# -eq 1 && -n "$1" ]] || {
     usage >&2
     exit 2
 }
+branch="$1"
+
+# Git exports GIT_DIR and more to hooks and aliases, and they would redirect
+# git -C to the wrong worktree.
+mapfile -t repository_variables < <(git rev-parse --local-env-vars)
+# The names, addresses, and dates in the environment would reach the public commit.
+unset "${repository_variables[@]}" GIT_{AUTHOR,COMMITTER}_{NAME,EMAIL,DATE}
+
+# Descriptor 9 holds the lock. A process that git or gh leaves behind, such as
+# git gc or a file system monitor, would keep the lock after the script ends. The
+# user's own showUntrackedFiles setting could hide untracked files from the
+# checks, and followTags could push a version tag, which publishes the image.
+git() {
+    command git -c status.showUntrackedFiles=normal -c push.followTags=false "$@" 9>&-
+}
+
+gh() {
+    command gh "$@" 9>&-
+}
+
+require_main() {
+    [[ "$(git symbolic-ref --quiet HEAD || true)" == "refs/heads/${MAIN}" ]] \
+        || die "the main checkout is not on ${MAIN}, switch it back and run this again"
+}
+
+# Sets base to main of origin. All else uses base, because a fetch in another
+# worktree can move the reference at any time.
+fetch_main() {
+    git fetch --quiet origin "+refs/heads/${MAIN}:${UPSTREAM}" || die "fetching ${MAIN} from origin failed"
+    base="$(git rev-parse "${UPSTREAM}")"
+}
+
+is_on_main() {
+    git merge-base --is-ancestor "${tip}" "${base}"
+}
+
+# Prints the commit of the branch on origin, or nothing when it is not there.
+remote_tip() {
+    local line
+    line="$(git ls-remote --heads origin "refs/heads/${branch}")" || return 1
+    printf '%s\n' "${line%%$'\t'*}"
+}
+
+# Prints the state file of a rebase or bisect that will move or restore the
+# branch. Its worktree is detached, so git worktree list does not name the branch.
+operation_on_branch() {
+    local directory file status
+    for directory in "${common_dir}" "${common_dir}"/worktrees/*; do
+        for file in rebase-merge/head-name rebase-merge/update-refs rebase-apply/head-name BISECT_START; do
+            [[ -f "${directory}/${file}" ]] || continue
+            status=0
+            grep --quiet --line-regexp --fixed-strings -e "refs/heads/${branch}" -e "${branch}" -- "${directory}/${file}" || status=$?
+            [[ ${status} -le 1 ]] || return 1
+            [[ ${status} -eq 1 ]] || {
+                printf '%s\n' "${directory}/${file}"
+                return
+            }
+        done
+    done
+}
+
+# Fills hidden with the files in the worktree $1 whose edits git status does not
+# show. ls-files -v prints a lowercase tag for assume-unchanged, and S or s for
+# skip-worktree. A sparse checkout sets the latter on files that are absent.
+read_hidden() {
+    local entry name entries=()
+    hidden=()
+    mapfile -d '' -t entries < <(git -C "$1" ls-files -v -z)
+    wait "$!" || return 1
+    for entry in "${entries[@]}"; do
+        [[ "${entry}" == [[:lower:]S]" "* ]] || continue
+        name="${entry:2}"
+        [[ ! -e "$1/${name}" && ! -L "$1/${name}" ]] || hidden+=("${name}")
+    done
+}
+
+# Prints what git worktree remove would lose in the worktree, or nothing. Build
+# output and empty directories are not a loss.
+worktree_loss() {
+    local entry name found entries=() kept=() hidden=()
+    [[ -d "${worktree}" ]] || return 0
+    if [[ ! -e "${worktree}/.git" ]]; then
+        printf 'it has no .git, so git cannot tell what it holds. Move the files that you need away before you delete the directory'
+        return
+    fi
+    if [[ "$(git -C "${worktree}" symbolic-ref --quiet HEAD)" != "refs/heads/${branch}" \
+        || "$(git -C "${worktree}" rev-parse HEAD)" != "${tip}" ]]; then
+        printf 'it does not have %s checked out at %s' "${branch}" "${tip}"
+        return
+    fi
+    mapfile -d '' -t entries < <(git -C "${worktree}" status --porcelain -z --ignored=matching)
+    if ! wait "$!"; then
+        printf 'git status failed there'
+        return
+    fi
+    for entry in "${entries[@]}"; do
+        if [[ "${entry}" != "!! "* ]]; then
+            printf 'it has uncommitted or untracked changes'
+            return
+        fi
+        name="${entry#!! }"
+        case "/${name}" in
+            */target/ | */__pycache__/) ;;
+            */)
+                found="$(find "${worktree}/${name}" ! -type d -print -quit)" || found=unreadable
+                [[ -z "${found}" ]] || kept+=("${name}")
+                ;;
+            *) kept+=("${name}") ;;
+        esac
+    done
+    if ! read_hidden "${worktree}"; then
+        printf 'git ls-files failed there'
+        return
+    fi
+    if [[ ${#hidden[@]} -gt 0 ]]; then
+        printf 'it has files marked assume-unchanged or skip-worktree, whose edits git status does not show:'
+        printf ' %q' "${hidden[@]}"
+        return
+    fi
+    if [[ ${#kept[@]} -gt 0 ]]; then
+        printf 'it has ignored files:'
+        printf ' %q' "${kept[@]}"
+    fi
+}
+
+# Stops when removing the branch and its worktree would lose something.
+require_removable() {
+    local operation loss
+    operation="$(operation_on_branch)" || die "reading the state of a rebase or bisect failed"
+    [[ -z "${operation}" ]] || die "a rebase or bisect is using ${branch}: ${operation}"
+    [[ -n "${worktree}" ]] || return 0
+    loss="$(worktree_loss)"
+    [[ -z "${loss}" ]] || die "the worktree ${worktree} of ${branch} is not safe to remove: ${loss}"
+}
+
+# GitHub keeps a line that starts with #, such as a heading, so the checker must not skip it as a comment.
+check_message() {
+    GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=core.commentChar GIT_CONFIG_VALUE_0=$'\x01' \
+        "${scripts}/check-commit-message" "${message}"
+}
+
+# Stops when the files of the main checkout would block the fast-forward to tip.
+check_main_checkout() {
+    local path existing hidden=() paths=()
+    declare -A changed=()
+    mapfile -d '' -t paths < <(git diff --name-only --no-renames -z "refs/heads/${MAIN}" "${tip}")
+    wait "$!" || die "comparing ${branch} with ${MAIN} failed"
+    for path in "${paths[@]}"; do
+        changed["${path}"]=true
+        # An ignored file can also stand where the new file needs a directory.
+        existing="${path}"
+        while [[ ! -e "${existing}" && ! -L "${existing}" && "${existing}" == */* ]]; do
+            existing="${existing%/*}"
+        done
+        [[ -e "${existing}" || -L "${existing}" ]] || continue
+        [[ "${existing}" == "${path}" || ! -d "${existing}" ]] || continue
+        ! git check-ignore --quiet -- "${existing}" || die "${branch} changes ${path}, but the main checkout has the ignored file ${existing}, move it away first"
+    done
+    read_hidden . || die "git ls-files failed in the main checkout"
+    for path in "${hidden[@]}"; do
+        [[ -z "${changed["${path}"]:-}" ]] || die "${branch} changes ${path}, which is marked assume-unchanged or skip-worktree in the main checkout"
+    done
+}
+
+check_ci() {
+    local run checks
+    # A job that has not started yet is missing from the checks of a pull request, and only the result of the whole run shows it.
+    run="$(gh run list --repo "${repository}" --workflow ci.yml --event pull_request --commit "${tip}" --limit 1 \
+        --json status,conclusion --jq '.[] | "\(.status) \(.conclusion)"')" || die "reading the CI run of ${tip} failed"
+    [[ "${run}" == "completed success" ]] || die "CI has not passed for ${tip}: ${run:-there is no run}"
+    checks="$(gh pr checks "${number}" --repo "${repository}" --json name,bucket \
+        --jq '.[] | select(.bucket != "pass") | "\(.bucket) \(.name)"')" || die "reading the checks of ${url} failed"
+    [[ -z "${checks}" ]] || die "not every check of ${url} passed:"$'\n'"${checks}"
+}
+
+push_squash_commit() {
+    git push --quiet --force-with-lease="refs/heads/${branch}:${pushed}" origin "${tip}:refs/heads/${branch}" \
+        || die "pushing the squash commit to ${branch} on origin failed"
+    die "CI now tests the squash commit ${tip}. When it has passed, run just merge ${branch} again"
+}
+
+# Stops unless the branch on origin is tip. Sets pushed to its commit.
+require_pushed() {
+    pushed="$(remote_tip)" || die "reading ${branch} on origin failed"
+    [[ "${pushed}" != "${tip}" ]] || return 0
+    if [[ -z "${pushed}" ]] || git merge-base --is-ancestor "${pushed}" "${tip}" 2>/dev/null; then
+        die "${branch} is ${tip} here and ${pushed:-absent} on origin, push it first"
+    fi
+    # An interrupted run left the commits that the local squash commit replaces. An
+    # amended commit is not from this script, and nothing has checked its message.
+    if [[ "$(git log -1 --walk-reflogs --no-show-signature --format=%gs "refs/heads/${branch}")" == "${SQUASHED}" ]] \
+        && grep --quiet --line-regexp --fixed-strings -e "${pushed}" <<<"$(git rev-list --walk-reflogs "refs/heads/${branch}")" \
+        && [[ "$(git rev-parse "${pushed}^{tree}")" == "$(git rev-parse "${tip}^{tree}")" ]]; then
+        push_squash_commit
+    fi
+    die "${branch} is ${tip} here, but ${pushed} on origin is not part of it. Run git fetch origin, merge origin/${branch} into ${branch}, and push it, because a forced push would delete the commits there"
+}
+
+# Writes the text of the pull request to message.
+check_pull_request() {
+    local status=0
+    "${scripts}/check-commit-addresses" --user || die "user.email is not a noreply address of GitHub, and the commit would publish it"
+    "${scripts}/check-commit-addresses" "${base}..${tip}" || die "correct these addresses on ${branch}, and tell the owner when a push has already published them"
+    require_pushed
+    git merge-base --is-ancestor "${base}" "${tip}" || die "${branch} does not contain the current ${MAIN} of origin, merge origin/${MAIN} into it, push it, and run this again when CI has passed"
+    [[ "$(git rev-parse "${tip}^{tree}")" != "$(git rev-parse "${base}^{tree}")" ]] || die "${branch} changes nothing on ${MAIN}"
+    check_main_checkout
+    [[ "${draft}" == false ]] || die "${url} is a draft"
+    [[ "${head}" == "${tip}" ]] || die "the head of ${url} is ${head}, not ${tip}"
+    check_ci
+
+    gh pr view "${number}" --repo "${repository}" --json number,title,body \
+        --jq '"\(.title) (#\(.number))\n\n\(.body)" | gsub("\r"; "")' | git stripspace >"${message}" || die "reading the text of ${url} failed"
+    grep --line-number --ignore-case --extended-regexp '^[[:space:]]*([-*+]|[0-9]+[.)])[[:space:]]+\[[[:space:]]\]|(closes|part of) #([^0-9]|$)' "${message}" >&2 || status=$?
+    [[ ${status} -le 1 ]] || die "checking the text of ${url} failed"
+    [[ ${status} -eq 1 ]] || die "correct ${url}: tick or remove each checkbox, and give the number of each issue"
+    check_message || die "correct ${url}: line 1 is its title with the number, and its description starts at line 3"
+}
+
+is_squash_commit() {
+    local addresses
+    addresses="$(git log -1 --no-show-signature --format='%ae %ce' "${tip}")"
+    [[ "$(git log -1 --no-show-signature --format=%P "${tip}")" == "${base}" \
+        && "$(git log -1 --no-show-signature --format=%B "${tip}")" == "$(<"${message}")" \
+        && "${addresses,,}" == "${email,,} ${email,,}" ]]
+}
+
+# Moves the branch to one commit with the same files, here first, because a push
+# without the local commit would look like the work of somebody else to the next run.
+squash_branch() {
+    local squash
+    squash="$(GIT_AUTHOR_EMAIL="${email}" GIT_COMMITTER_EMAIL="${email}" \
+        git commit-tree -p "${base}" -F "${message}" "${tip}^{tree}")" || die "making the squash commit failed"
+    git update-ref -m "${SQUASHED}" "refs/heads/${branch}" "${squash}" "${tip}" || die "${branch} moved, run this again"
+    say "replaced ${tip} with the squash commit ${squash} on ${branch}"
+    tip="${squash}"
+    push_squash_commit
+}
+
+# Pushes both references or none, so that origin refuses when the branch has moved
+# since the checks. The lease covers only the branch, and main cannot be forced.
+push_main() {
+    local before="${base}"
+    outcome="it is unknown whether ${url} is merged, and it is safe to run just merge ${branch} again"
+    git push --quiet --atomic --force-with-lease="refs/heads/${branch}:${tip}" origin \
+        "${tip}:refs/heads/${MAIN}" "${tip}:refs/heads/${branch}" || true
+    # Only origin shows the result, because the answer can get lost, and a push URL can name another repository.
+    fetch_main
+    if ! is_on_main; then
+        outcome="nothing is merged"
+        [[ "${base}" == "${before}" ]] || die "${MAIN} moved, so merge origin/${MAIN} into ${branch}, push it, and run this again when CI has passed"
+        require_pushed
+        die "origin/${MAIN} does not hold ${tip} after the push"
+    fi
+}
+
+# GitHub marks a pull request as merged by itself, some time after its head is on
+# main. One that somebody closed by hand stays closed.
+wait_for_merged() {
+    local tries
+    for ((tries = 0; tries < 15; tries++)); do
+        [[ ${tries} -eq 0 ]] || sleep 2
+        state="$(gh pr view "${number}" --repo "${repository}" --json state --jq .state)" || state=""
+        [[ "${state}" != MERGED && "${state}" != CLOSED ]] || return 0
+    done
+    die "${tip} is on ${MAIN}, but the state of ${url} reads ${state:-nothing}, so nothing is removed"
+}
 
 git rev-parse --is-inside-work-tree >/dev/null 2>&1 || die "not inside a git working tree"
-git_dir="$(git rev-parse --path-format=absolute --git-dir)"
 common_dir="$(git rev-parse --path-format=absolute --git-common-dir)"
-[[ "${git_dir}" == "${common_dir}" ]] || die "run this from the main checkout, not from a linked worktree"
-[[ "$(git symbolic-ref --quiet --short HEAD || true)" == "${MAIN}" ]] || die "the main checkout is not on ${MAIN}"
+[[ "$(git rev-parse --path-format=absolute --git-dir)" == "${common_dir}" ]] || die "run this from the main checkout, not from a linked worktree"
+require_main
 [[ "${branch}" != "${MAIN}" ]] || die "cannot merge ${MAIN} into itself"
-top="$(git rev-parse --show-toplevel)"
-cd "${top}"
+cd "$(git rev-parse --show-toplevel)"
 
+exec 9>"${common_dir}/merge-branch.lock"
 lock_status=0
-take_lock "${common_dir}" || lock_status=$?
-[[ ${lock_status} -ne 75 ]] || die "another merge-branch or worktree-prune is running in this repository"
+flock --nonblock --conflict-exit-code 75 9 || lock_status=$?
+[[ ${lock_status} -ne 75 ]] || die "another merge-branch is running in this repository"
 [[ ${lock_status} -eq 0 ]] || die "cannot lock ${common_dir}/merge-branch.lock"
 
-work=""
-base=""
-squash=""
-finished=false
-push_state=no
-worktree=""
-worktree_left=false
-branch_left=true
-remote_left=false
-remote_tip=""
-
-print_remaining() {
-    local state
-    case "${push}-${push_state}" in
-        true-no) state="holds the unpushed squash commit ${squash} of ${branch}" ;;
-        true-maybe) state="holds the squash commit ${squash} of ${branch}, which may not be on origin" ;;
-        *) state="holds the squash commit ${squash} of ${branch}" ;;
-    esac
-    warn "${MAIN} ${state}"
-    printf 'To finish, run these commands in %s:\n' "${PWD}"
-    if [[ "${push}" == true && "${push_state}" != yes ]]; then
-        # git pull --rebase would overwrite an ignored file that origin now tracks.
-        printf '    git fetch origin %s && git checkout --no-overwrite-ignore --detach FETCH_HEAD && git rebase FETCH_HEAD %s\n' "${MAIN}" "${MAIN}"
-        printf '    git push origin %s\n' "${MAIN}"
-    fi
-    # git worktree remove deletes ignored files without a word.
-    if [[ "${branch_left}" == true ]]; then
-        printf '    just worktree-prune\n'
-    fi
-    if [[ "${remote_left}" == true ]]; then
-        printf 'If origin still has %s, also run:\n' "${branch}"
-        printf '    git push --force-with-lease=%q origin --delete %q\n' "refs/heads/${branch}:${remote_tip:-${tip}}" "${branch}"
-    fi
-} >&2
+work="$(mktemp -d)"
+message="${work}/message"
+outcome="this run has merged nothing"
 
 on_exit() {
-    local status="${1:-$?}" now
+    local status="${1:-$?}"
     trap '' INT TERM HUP PIPE
     trap - EXIT
     set +e
-    now="$(git rev-parse --verify "refs/heads/${MAIN}")"
-    if [[ -n "${squash}" ]] && git merge-base --is-ancestor "${squash}" "${now}"; then
-        [[ "${finished}" == true ]] || print_remaining
-    elif [[ "${now}" == "${base}" ]]; then
-        warn "${MAIN} is unchanged"
-    elif [[ -n "${base}" ]]; then
-        warn "another process moved ${MAIN} from ${base} to ${now}, and ${branch} is not merged"
-    fi
-    if [[ -n "${work}" ]]; then
-        # Forced twice, because git locks a worktree until it has finished adding it.
-        [[ ! -e "${work}/squash" ]] || git worktree remove --force --force "${work}/squash"
-        rm -rf -- "${work}"
-    fi
+    [[ -z "${outcome}" ]] || warn "${outcome}"
+    rm -rf -- "${work}"
     exit "${status}"
 }
 trap on_exit EXIT
@@ -173,147 +393,96 @@ trap 'warn interrupted; on_exit 130' INT
 trap 'on_exit 141' PIPE
 trap 'warn interrupted; on_exit 143' TERM
 
-git show-ref --verify --quiet "refs/heads/${branch}" || die "no local branch ${branch}"
-if [[ "${push}" == true ]]; then
-    remotes="$(git remote)" || die "git remote failed"
-    [[ $'\n'"${remotes}"$'\n' == *$'\norigin\n'* ]] || die "there is no origin remote to push to"
-fi
-remote_left="${push}"
+tip="$(git rev-parse --verify --quiet "refs/heads/${branch}^{commit}")" || die "no local branch ${branch}"
+email="$(git config user.email)" || die "user.email is not set"
+# Naming the repository keeps GH_HOST and the default repository of gh out of the choice.
+repository="$(git remote get-url origin)" || die "there is no origin remote"
 
-operation="$(operation_on_branch "${common_dir}" "${branch}")"
-[[ -z "${operation}" ]] || die "a rebase or bisect is using ${branch}: ${operation}"
+listing="$(gh pr list --repo "${repository}" --head "${branch}" --base "${MAIN}" --state all \
+    --json number,url,state,isDraft,headRefOid,isCrossRepository \
+    --jq 'map(select(.isCrossRepository | not))
+        | map(select(.state == "OPEN" and .headRefOid == "'"${tip}"'"))
+            + map(select(.state == "MERGED" and .headRefOid == "'"${tip}"'"))
+            + map(select(.state == "OPEN"))
+            + map(select(.state == "CLOSED" and .headRefOid == "'"${tip}"'"))
+        | .[0] // empty | "\(.number) \(.isDraft) \(.headRefOid) \(.url) \(.state)"')" \
+    || die "reading the pull requests of ${branch} failed"
+[[ -n "${listing}" ]] || die "${branch} has no open pull request into ${MAIN}, and none with the head ${tip}"
+read -r number draft head url state <<<"${listing}"
 
-read_worktrees || die "git worktree list failed"
-for index in "${!worktree_paths[@]}"; do
-    [[ "${worktree_refs[index]}" == "refs/heads/${branch}" ]] || continue
-    [[ "${worktree_left}" == false ]] || die "${branch} is checked out in two worktrees, ${worktree} and ${worktree_paths[index]}"
-    worktree="${worktree_paths[index]}"
-    worktree_left=true
-    [[ "${worktree_locks[index]}" == false ]] || die "the worktree ${worktree} of ${branch} is locked, run git worktree unlock first"
+worktree=""
+mapfile -d '' -t fields < <(git worktree list --porcelain -z)
+wait "$!" || die "git worktree list failed"
+for field in "${fields[@]}"; do
+    case "${field}" in
+        "worktree "*) path="${field#worktree }" ;;
+        "branch refs/heads/${branch}")
+            [[ -z "${worktree}" ]] || die "${branch} is checked out in two worktrees, ${worktree} and ${path}"
+            worktree="${path}"
+            ;;
+        locked | "locked "*)
+            [[ "${path}" != "${worktree}" ]] || die "the worktree ${worktree} of ${branch} is locked, run git worktree unlock first"
+            ;;
+    esac
 done
-if [[ "${worktree_left}" == true ]]; then
-    loss="$(worktree_loss "${worktree}")"
-    [[ -z "${loss}" ]] || die "the worktree ${worktree} of ${branch} is not safe to remove: ${loss}"
-fi
-
+require_removable
 changes="$(git status --porcelain)" || die "git status failed in the main checkout"
 [[ -z "${changes}" ]] || die "the main checkout has uncommitted or untracked changes"
 
-base="$(git rev-parse --verify "refs/heads/${MAIN}^{commit}")"
-tip="$(git rev-parse --verify "refs/heads/${branch}^{commit}")"
-listing="$(git rev-list --reverse "${base}..${tip}")" || die "git rev-list failed"
-[[ -n "${listing}" ]] || die "${branch} has no commits that are not on ${MAIN}"
-mapfile -t commits <<<"${listing}"
-
-if [[ -z "${subject}" ]]; then
-    subject="$(git log -1 --format=%s "${commits[0]}")"
+fetch_main
+git merge-base --is-ancestor "refs/heads/${MAIN}" "${base}" || die "the local ${MAIN} has commits that are not on origin"
+if ! is_on_main; then
+    [[ "${state}" == OPEN ]] || die "${url} is ${state}, but origin/${MAIN} does not hold its head ${tip}, so nothing is removed"
+    check_pull_request
+    is_squash_commit || squash_branch
+    push_main
+elif [[ "${head}" != "${tip}" ]]; then
+    git fetch --quiet origin "refs/heads/${branch}" || die "fetching ${branch} from origin failed"
+    die "${branch} is ${tip} here, which is on ${MAIN}, but ${url} has commits that are not, so take them over first:"$'\n'"$(git log --no-show-signature --format='%h %s' "${base}..${head}")"
 fi
-[[ "${subject}" != *$'\n'* ]] || die "the subject must be a single line"
+outcome="${tip} is on ${MAIN}, and to finish, run just merge ${branch} again"
+wait_for_merged
+say "${tip} is on ${MAIN}, and ${url} is ${state}"
 
-work="$(mktemp -d)"
-message="${work}/message"
-{
-    printf '%s\n' "${subject}"
-    for commit in "${commits[@]}"; do
-        printf '\n'
-        git log -1 --format=%B "${commit}" >"${work}/commit"
-        "${scripts}/check-commit-message" --strip-attribution "${work}/commit"
-    done
-} >"${message}"
-
-tree_status=0
-tree="$(git merge-tree --write-tree --name-only "${base}" "${tip}")" || tree_status=$?
-if [[ ${tree_status} -eq 1 ]]; then
-    printf '%s\n' "${tree#*$'\n'}" >&2
-    die "squash-merging ${branch} failed with conflicts"
-fi
-[[ ${tree_status} -eq 0 ]] || die "git merge-tree failed on ${branch}"
-[[ "${tree}" != "$(git rev-parse "${base}^{tree}")" ]] || die "${branch} changes nothing on ${MAIN}"
-
-git worktree add --quiet --detach "${work}/squash" "${base}"
-git -C "${work}/squash" read-tree -m -u "${tree}"
-git -C "${work}/squash" commit --quiet --cleanup=whitespace --file "${message}" \
-    || die "committing the squash failed, correct ${branch} and run this again"
-squash="$(git -C "${work}/squash" rev-parse --verify HEAD)"
-
-[[ "$(git symbolic-ref --quiet HEAD)" == "refs/heads/${MAIN}" ]] || die "the main checkout is no longer on ${MAIN}"
+require_main
 # A session of its own keeps an interrupt at the terminal from stopping git
 # between writing the files and moving the branch. The options --squash and
 # --strategy=ours in mergeoptions make git merge succeed without fast-forwarding.
-if ! setsid --wait git -c "branch.${MAIN}.mergeoptions=" merge --quiet --ff-only --no-overwrite-ignore --no-autostash "${squash}" 9>&- \
-    || ! git merge-base --is-ancestor "${squash}" "refs/heads/${MAIN}"; then
+if ! setsid --wait git -c "branch.${MAIN}.mergeoptions=" merge --quiet --ff-only --no-overwrite-ignore --no-autostash "${base}" 9>&- \
+    || ! git merge-base --is-ancestor "${tip}" "refs/heads/${MAIN}"; then
     changes="$(git status --porcelain)" || changes="git status failed"
     # Without a path, git stash push resets the files marked assume-unchanged too.
     [[ -z "${changes}" ]] || warn "the main checkout is not clean:"$'\n'"${changes}"$'\n'"To set these changes aside, run git stash push --include-untracked -- :/"
-    die "fast-forwarding ${MAIN} to ${squash} failed"
-fi
-say "squash-merged ${branch} onto ${MAIN} as ${squash}"
-
-if [[ "${push}" == true ]]; then
-    push_state=maybe
-    if ! git push origin "refs/heads/${MAIN}"; then
-        push_state=no
-        die "pushing ${MAIN} to origin failed, so the worktree and the branch are left in place"
-    fi
-    push_state=yes
+    die "fast-forwarding ${MAIN} to origin/${MAIN} failed"
 fi
 
-git merge-base --is-ancestor "${squash}" "refs/heads/${MAIN}" \
-    || die "${MAIN} no longer holds the squash commit ${squash}, so the worktree and the branch are left in place"
+# The local branch goes last, because the next run finds the merged pull request by its commit.
+now="$(remote_tip)" || die "reading ${branch} on origin failed"
+if [[ "${now}" == "${tip}" ]]; then
+    # GitHub can delete the branch by itself while this runs.
+    git push --quiet --force-with-lease="refs/heads/${branch}:${tip}" origin --delete "refs/heads/${branch}" \
+        || { now="$(remote_tip)" && [[ -z "${now}" ]]; } || die "deleting ${branch} on origin failed"
+    say "deleted ${branch} on origin"
+elif [[ -n "${now}" ]]; then
+    warn "origin/${branch} moved after the merge of ${tip}, so it is left in place"
+fi
 
-failed=false
-now="$(git rev-parse --verify --quiet "refs/heads/${branch}")" || true
-if [[ "${now}" == "${tip}" && "${worktree_left}" == true ]]; then
-    loss="$(worktree_loss "${worktree}")"
-    if [[ -z "${loss}" ]] && git worktree remove "${worktree}"; then
-        worktree_left=false
+if [[ "$(git rev-parse --verify --quiet "refs/heads/${branch}")" == "${tip}" ]]; then
+    # Other processes can have used the worktree since the first check.
+    require_removable
+    if [[ -n "${worktree}" ]]; then
+        if ! setsid --wait git -c status.showUntrackedFiles=normal worktree remove "${worktree}" 9>&-; then
+            # Git can stop at a file that it cannot delete, and forget the worktree all the same.
+            [[ ! -d "${worktree}" ]] || { [[ -e "${worktree}/.git" ]] && git -C "${worktree}" rev-parse --git-dir >/dev/null 2>&1; } \
+                || die "git removed only a part of the worktree, delete the directory ${worktree} by hand"
+            die "removing the worktree ${worktree} failed"
+        fi
         say "removed the worktree ${worktree}"
-    else
-        failed=true
-        warn "the worktree ${worktree} was not removed, so the branch is left in place${loss:+: ${loss}}"
     fi
-fi
-if [[ "${failed}" == false ]]; then
-    delete_error=""
-    if [[ "${now}" == "${tip}" ]] && delete_error="$(git update-ref -d "refs/heads/${branch}" "${tip}" 2>&1)"; then
-        branch_left=false
-        say "deleted the branch ${branch}"
-    else
-        now="$(git rev-parse --verify --quiet "refs/heads/${branch}")" || true
-        if [[ "${now}" == "${tip}" ]]; then
-            failed=true
-            warn "deleting the branch ${branch} failed: ${delete_error}"
-        else
-            branch_left=false
-            worktree_left=false
-            if [[ -n "${now}" ]]; then
-                warn "${branch} moved after the squash of ${tip}, so the branch is left in place"
-            else
-                warn "${branch} was deleted by another process"
-            fi
-        fi
-    fi
+    git update-ref -d "refs/heads/${branch}" "${tip}" || die "deleting the branch ${branch} failed"
+    say "deleted the branch ${branch}"
+else
+    warn "the local ${branch} moved or was deleted after the merge of ${tip}, so nothing more is removed here"
 fi
 
-if [[ "${push}" == true ]]; then
-    if ! remote_head="$(git ls-remote --heads origin "refs/heads/${branch}")"; then
-        failed=true
-        warn "reading ${branch} on origin failed"
-    else
-        remote_tip="${remote_head%%$'\t'*}"
-        # Without the subshell, a trap that runs meanwhile would lose its messages too.
-        if [[ -z "${remote_tip}" ]]; then
-            remote_left=false
-        elif ! (git merge-base --is-ancestor "${remote_tip}" "${tip}" 2>/dev/null); then
-            remote_left=false
-            warn "origin/${branch} has commits that were not squashed, so it is left in place"
-        elif git push --force-with-lease="refs/heads/${branch}:${remote_tip}" origin --delete "refs/heads/${branch}"; then
-            remote_left=false
-        else
-            failed=true
-            warn "deleting ${branch} on origin failed"
-        fi
-    fi
-fi
-[[ "${failed}" == false ]] || exit 1
-finished=true
+outcome=""

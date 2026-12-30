@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Approved |
-| Date | 2026-12-25 |
+| Date | 2026-12-29 |
 | Applies to | The order in which the emulator is built |
 
 ## Abstract
@@ -12,7 +12,7 @@ This document orders the work on the emulator. Phase one makes it complete enoug
 
 ## 1. Introduction
 
-An agent reads this document to learn what to build next and what a milestone must prove. The designs are in `docs/design/architecture.md`, `docs/design/protocol.md`, and `docs/design/provisioning.md`. Project Status in `AGENTS.md` records what exists.
+An agent reads this document to learn the order of the milestones and what each must prove. The issues on GitHub hold the status of each feature and what is planned next, an owner decision of 2026-12-29. The designs are in `docs/design/architecture.md`, `docs/design/protocol.md`, and `docs/design/provisioning.md`. Project Status in `AGENTS.md` records what exists.
 
 The order of the two phases is an owner decision of 2026-12-24. The milestones, the order within phase two, and the numbers in the exit criteria are proposals.
 

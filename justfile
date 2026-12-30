@@ -10,7 +10,7 @@ unexport FAKEDOOR_BIND
 default:
     @just --list --unsorted
 
-# Run every check: prose, shell, the self-tests of the checkers and of the merge scripts, spelling, TOML formatting, workflows, references to project documents, the error catalogue, and the Rust checks
+# Run every check: prose, shell, the self-tests of the checkers and of the merge script, spelling, TOML formatting, workflows, references to project documents, the error catalogue, and the Rust checks
 [group('checks')]
 check: check-prose check-shell check-commit-message-self-test check-prose-self-test check-rust-comments-self-test check-doc-headings-self-test check-workflow-pins-self-test check-doc-references-self-test check-error-catalogue-self-test merge-branch-self-test check-typos check-toml check-workflows check-workflow-pins check-doc-references check-error-catalogue check-rust
 
@@ -31,33 +31,43 @@ check-prose-self-test:
 check-shell:
     @scripts/check-shell
 
-# Check a commit message file for attribution, non-ASCII text, and subject format
+# Check a commit message file for attribution, email addresses, non-ASCII text, and subject format
 [group('checks')]
 [no-cd]
 [no-exit-message]
 check-commit-message *file:
     @python3 -I "{{ justfile_directory() }}/scripts/check-commit-message" "$@"
 
-# Check that the commit message checker accepts a clean message, rejects attribution, and strips it
+# Check that the author and committer addresses of the commits that a push would publish, or of the commits in a range, are noreply addresses of GitHub. With --user, check user.email
+[group('checks')]
+check-commit-addresses *range:
+    @scripts/check-commit-addresses "$@"
+
+# Check that the commit message checker accepts a clean message and rejects attribution and email addresses
 [group('checks')]
 check-commit-message-self-test:
     #!/usr/bin/env bash
     set -euo pipefail
     work="$(mktemp -d)"
     trap 'rm -rf -- "${work}"' EXIT
-    printf 'Add the token endpoint\n\nThe body says why.\n' >"${work}/good"
-    printf 'Add the token endpoint\n\nCo-Authored-By: Someone <someone@example.com>\n' >"${work}/bad"
-    printf 'Add the token endpoint\n\nThe body says why.\nGenerated  with Claude\nClaude Code: generated with care\n' >"${work}/generated"
-    python3 -I scripts/check-commit-message "${work}/good"
-    if python3 -I scripts/check-commit-message "${work}/bad" >/dev/null; then
-        printf 'check-commit-message accepted an attribution line\n' >&2
-        exit 1
-    fi
-    python3 -I scripts/check-commit-message --strip-attribution "${work}/generated" >"${work}/stripped"
-    if ! cmp "${work}/good" "${work}/stripped"; then
-        printf 'check-commit-message --strip-attribution did not remove exactly the attribution lines\n' >&2
-        exit 1
-    fi
+    message="${work}/message"
+    printf '%s\n' 'Add the token endpoint' '' 'Pin just@1.59.0 for user@login.example and user@mail.test.' \
+        'Clone git@github.com:owner/repository.git without a link to claude.ai.' \
+        'Signed-off-by: Someone <1+someone@users.noreply.github.com>' >"${message}"
+    python3 -I scripts/check-commit-message "${message}"
+    for case in 'attribution line|Co-Authored-By: Someone <someone@example.com>' \
+        'attribution line|Generated  with Claude' 'attribution line|Claude Code: generated with care' \
+        'attribution line|Assisted-by: Claude' 'attribution line|See https://claude.ai/share/1' \
+        'email address|Signed-off-by: Someone <someone@mail.invalid>' \
+        'email address|Ask someone@example.com.invalid' 'email address|Ask not-git@github.com'; do
+        printf '%s\n' 'Add the token endpoint' '' "${case#*|}" >"${message}"
+        status=0
+        output="$(python3 -I scripts/check-commit-message "${message}")" || status=$?
+        if [[ ${status} -ne 1 || "${output}" != "${message}:3: ${case%%|*}"* ]]; then
+            printf 'check-commit-message gave status %s and the output "%s" for the line: %s\n' "${status}" "${output}" "${case#*|}" >&2
+            exit 1
+        fi
+    done
     printf 'check-commit-message self-test passed\n'
 
 # Check that Rust source holds only API documentation and no other comments, in the given files or in every Rust file when none are given
@@ -124,22 +134,17 @@ check-error-catalogue:
 check-error-catalogue-self-test:
     @python3 -I scripts/self-test-checker check-error-catalogue
 
-# Install the pre-commit, commit-msg, and post-merge git hooks
+# Install the pre-commit, commit-msg, and pre-push git hooks
 [group('checks')]
 hooks-install:
     pre-commit install
 
-# Squash-merge BRANCH onto main from the main checkout, then remove its worktree and branch. Pushes main only with --push
+# Merge the pull request of BRANCH in two runs: replace its commits with one squash commit for CI to test, then push that commit to main, update the local main, and remove the worktree and the branch. Run it from the main checkout, and again after a failure
 [group('git')]
-merge BRANCH *ARGS:
+merge BRANCH:
     @scripts/merge-branch "$@"
 
-# Remove the worktrees and branches that are already squash-merged into main
-[group('git')]
-worktree-prune:
-    @scripts/worktree-prune
-
-# Check in throwaway repositories that merge and worktree-prune lose no work and report the state they leave
+# Check in throwaway repositories that merge loses no work and reports the state it leaves
 [group('git')]
 merge-branch-self-test:
     @scripts/self-test-merge-branch

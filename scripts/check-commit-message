@@ -4,23 +4,28 @@ import subprocess
 import sys
 from pathlib import Path
 
-USAGE = """usage: check-commit-message [--strip-attribution] <message-file>
+USAGE = """usage: check-commit-message <message-file>
 
-Checks a git commit message file. Fails on attribution lines, non-ASCII
-characters, an empty subject, a subject longer than 72 characters after
-trailing whitespace is removed, and a non-empty second line when there is
-a body. Everything from the scissors line down is ignored. The attribution
-check reads every other line, including comment lines, because git keeps
-them when the message comes from -m or a cleanup mode other than strip.
-The other checks skip comment lines, unless the message has only comment
+Checks a git commit message file. Fails on attribution lines, an email
+address outside users.noreply.github.com and the example domains, which
+include .example and .test, non-ASCII characters, an empty subject, a
+subject longer than 72 characters after trailing whitespace is removed, and
+a non-empty second line when there is a body. Everything from the scissors
+line down is ignored. The checks for attribution and addresses read every
+other line, including comment lines, because git keeps them when the
+message comes from -m or a cleanup mode other than strip. The other checks skip comment lines, unless the message has only comment
 lines. The comment character is core.commentChar when it is set in a git
 repository, otherwise #. Prints one path:line: reason line per failure
-and exits 1 if there are failures. With --strip-attribution, checks nothing
-and prints the message without its attribution lines."""
+and exits 1 if there are failures."""
 
-ATTRIBUTION = re.compile(r"co-authored-by|claude\.ai/code|claude-session", re.IGNORECASE)
-GENERATED = re.compile(r"generated\s+(?:with|by)", re.IGNORECASE)
+ATTRIBUTION = re.compile(r"co-authored-by|claude\.ai/(?:code|share|chat)|claude-session", re.IGNORECASE)
+GENERATED = re.compile(r"generated\s+(?:with|by)|^\s*[\w-]+-by\s*:", re.IGNORECASE)
 VENDOR = re.compile(r"claude|anthropic", re.IGNORECASE)
+ADDRESS = re.compile(r"[^\s<>@]+@((?:[a-z0-9-]+\.)+[a-z]{2,})", re.IGNORECASE)
+ALLOWED_DOMAIN = re.compile(
+    r"users\.noreply\.github\.com|(?:.+\.)?(?:test|example(?:\.(?:com|net|org))?)", re.IGNORECASE
+)
+SSH_REMOTE = re.compile(r"(?<![\w.+-])git@github\.com$", re.IGNORECASE)
 SCISSORS = " ------------------------ >8 ------------------------"
 SUBJECT_LIMIT = 72
 
@@ -54,10 +59,6 @@ def attribution(line):
     return None
 
 
-def strip_attribution(text):
-    return "".join(line for line in text.splitlines(keepends=True) if not attribution(line))
-
-
 def strip_leading_blank(lines):
     while lines and not lines[0][1].strip():
         lines.pop(0)
@@ -76,6 +77,9 @@ def check(text, comment):
         found = attribution(line)
         if found:
             failures.append((number, f"attribution line matching '{found}'"))
+        for address in ADDRESS.finditer(line):
+            if not ALLOWED_DOMAIN.fullmatch(address.group(1)) and not SSH_REMOTE.search(address.group(0)):
+                failures.append((number, f"email address '{address.group(0)}'"))
     lines = strip_leading_blank([(n, l) for n, l in all_lines if not l.startswith(comment)])
     if not lines:
         lines = strip_leading_blank(list(all_lines))
@@ -105,9 +109,6 @@ def main(argv):
     if argv in (["-h"], ["--help"]):
         print(USAGE)
         return 0
-    strip = argv[:1] == ["--strip-attribution"]
-    if strip:
-        argv = argv[1:]
     if len(argv) != 1:
         print(USAGE, file=sys.stderr)
         return 2
@@ -117,9 +118,6 @@ def main(argv):
     except OSError as error:
         print(f"check-commit-message: cannot read {path}: {error.strerror}", file=sys.stderr)
         return 2
-    if strip:
-        sys.stdout.buffer.write(strip_attribution(text).encode("utf-8", "surrogateescape"))
-        return 0
     failures = sorted(check(text, comment_char()), key=lambda failure: failure[0])
     for number, reason in failures:
         print(f"{path}:{number}: {reason}".encode("ascii", "backslashreplace").decode("ascii"))

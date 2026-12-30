@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Living document |
-| Date | 2026-12-24 |
+| Date | 2026-12-29 |
 | Applies to | Every Markdown document and all API documentation in this repository |
 
 ## Abstract
@@ -102,7 +102,7 @@ Diagrams supplement the prose. When they disagree, the prose is authoritative.
 
 ## 6. Public Repository
 
-The repository will be public. An author MUST NOT put any of these into a committed file or a commit message, because a push publishes them permanently:
+The repository is public. An author MUST NOT put any of these into a committed file, a commit message, an issue, a pull request, or a comment on one, because that publishes them permanently:
 
 - A personal email address, an internal hostname, a network detail, or a local absolute path.
 - The name of an employer, a customer, or another private project.
