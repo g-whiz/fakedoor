@@ -179,7 +179,7 @@ impl fmt::Debug for Form {
 
 /// Whether the text after the first equals sign is a value. A secret in base64
 /// that a client sends as a name can end with more equals signs.
-pub(crate) fn has_value(text: &[u8]) -> bool {
+fn has_value(text: &[u8]) -> bool {
     text.iter().any(|byte| *byte != b'=')
 }
 
@@ -188,7 +188,15 @@ pub(crate) fn words(text: &str) -> impl Iterator<Item = &str> {
     text.split(' ').filter(|word| !word.is_empty())
 }
 
-pub(crate) fn is_loggable_parameter_name(name: &str) -> bool {
+/// Whether a log may show `name`, which is decoded, when `encoded_value` follows
+/// its equals sign. Any other name can be a secret that was sent without its
+/// parameter.
+#[must_use]
+pub fn is_loggable_parameter(name: &str, encoded_value: &str) -> bool {
+    is_loggable_parameter_name(name) && has_value(encoded_value.as_bytes())
+}
+
+fn is_loggable_parameter_name(name: &str) -> bool {
     (1..=LONGEST_LOGGED_NAME).contains(&name.len())
         && name
             .bytes()
@@ -196,8 +204,9 @@ pub(crate) fn is_loggable_parameter_name(name: &str) -> bool {
 }
 
 /// Decodes one form-encoded name or value, or returns `None` for an invalid
-/// escape or text that is not UTF-8.
-pub(crate) fn decode(encoded: &[u8]) -> Option<String> {
+/// escape or text that is not UTF-8. A plus sign stands for a space.
+#[must_use]
+pub fn decode(encoded: &[u8]) -> Option<String> {
     let mut decoded = Vec::with_capacity(encoded.len());
     let mut bytes = encoded.iter();
     while let Some(byte) = bytes.next() {

@@ -4,7 +4,7 @@
 | --- | --- |
 | Status | Approved |
 | Date | 2026-12-30 |
-| Applies to | The planned crate `fakedoor-graph`, and the parts of `fakedoor-core` and `fakedoor-server` that it needs |
+| Applies to | The crate `fakedoor-graph`, and the parts of `fakedoor-core` and `fakedoor-server` that it needs |
 
 ## Abstract
 
@@ -320,7 +320,7 @@ One listed permission is enough, unless the operation needs two together, such a
 | `Application.ReadWrite.OwnedBy` | Section 8.5 | - |
 
 - A call for another object, or a write of another property, gives 403. A write of several properties needs permissions that cover all of them (A).
-- A filter, a search, or an order on a property that the token cannot see gives 403, so that the result does not reveal the hidden value (A). This also holds for a list of related objects if the token cannot read every type that the list, or its cast, can hold.
+- A valid filter that names a property that the token cannot see finds no object, whatever its value and the rest of the filter are. The answer is 200 with an empty list and a count of 0, and the log gets a note (D FILTERQ: such objects "are omitted from the response"). A search or an order on such a property gives 403, because no page describes it (A). Both rules keep the result from revealing the hidden value, and a structure that is hidden hides the properties inside it. They also hold for a list of related objects if the token cannot read every type that the list, or its cast, can hold.
 - No source says whether `Directory.ReadWrite.All` changes `passwordProfile`. The emulator allows it (A).
 - An app-only create of a group with `Group.Create` that names others as owners or members also needs `User.Read.All` for users, `Application.Read.All` for service principals, or `Directory.Read.All` for both (D GPOST).
 - Groups to which a role can be assigned, and groups with hidden members, would need `RoleManagement.ReadWrite.Directory` and `Member.Read.Hidden` too (D GPOST, GMEM). The emulator holds neither kind.
@@ -423,9 +423,12 @@ A user who creates an application in a delegated call becomes its owner (D USERP
 - In a path, `graph.{type}` means `microsoft.graph.{type}`, and a function without parameters can end in `()`, as in `/users/delta()` (A: Microsoft's libraries send both forms, SDKPY, SDKGO).
 - One object takes only `$select`, `$expand`, and `$format`, and `/$count` only `$filter`, `$search`, and `$format`. Another option there gives `NotEmulated`.
 - `$orderby` with several properties, and `*` or a path in `$select` or `$expand`, give `NotEmulated`.
+- The value `eventual` of the header `ConsistencyLevel` is compared with case, and any other value counts as absent (A).
+- A plus sign in the query string stands for a space (D QPARAM, from an example).
 - An option that appears twice gives 400 (A).
-- `$orderby`, `$filter`, and `$search` on a list of grants, assignments, or the organization accept only what Section 9.3 lists.
-- The list of notes in the request log is closed. Its only entry so far is `countIgnored`.
+- `$orderby`, `$filter`, and `$search` on a list of grants or assignments accept only what Section 9.3 lists.
+- The organization takes only `$select` and `$format`. Another option there, except `$skip`, gives `NotEmulated`.
+- The list of notes in the request log is closed. Its entries so far are `countIgnored` and `filterOnHiddenProperty` (Section 8.2).
 
 Two rules of the coding standard do not fit Graph. The change that builds item 1 amends both:
 
@@ -436,7 +439,7 @@ Two rules of the coding standard do not fit Graph. The change that builds item 1
 
 | Form | Rule | Evidence |
 | --- | --- | --- |
-| `eq`, `in` | Allowed by default where Section 9.3 says so. By default, `in` takes at most 15 values, and a text for `eq` has at most 120 characters. In an advanced query, the length of the address is limited to 2,048 characters instead, which the emulator does not check (known deviation). | D ADVQ, KNOWN |
+| `eq`, `in` | Allowed by default where Section 9.3 says so. By default, `in` takes at most 15 values, and a text for `eq` has at most 120 characters. In an advanced query, the address has at most 2,048 characters instead. | D ADVQ, KNOWN |
 | `startsWith` | Allowed by default where Section 9.3 says so | D ADVQ |
 | `ne`, `not`, and `eq null` | Need an advanced query | D ADVQ |
 | `endsWith` | Needs an advanced query, and works on `mail`, `otherMails`, and `userPrincipalName` | D ADVQ |
@@ -448,11 +451,12 @@ Two rules of the coding standard do not fit Graph. The change that builds item 1
 | Any other function or operator that OData defines | `NotEmulated` | None |
 
 - Text is compared without case (A).
+- The limit of 2,048 characters holds for every filter in an advanced query (D KNOWN for `eq` and `in`, A for the other operators). Known deviation: the emulator counts only the query string, without `$skiptoken`, so an address that exceeds the limit through its host and path is accepted.
 - `$filter` with `$orderby` always needs an advanced query (D ADVQ).
 - `$filter` on a relationship needs an advanced query (D ADVQ), except on app role assignments (Section 16). So do `$search`, `$orderby`, and a cast there (D GMEM, UTMO for members and memberships, A for the rest).
 - `$orderby` takes `displayName` and `userPrincipalName` of users and `displayName` of groups by default. In an advanced query it also takes `createdDateTime` and `deletedDateTime` of all four types, and `displayName` of applications and service principals (D ADVQ).
 - `asc` and `desc` can also be written in uppercase (A). `null` sorts first, and objects with the same value follow the order of `id` (A).
-- `startsWith` and `endsWith` on `null` are neither true nor false, so neither the function nor its negation finds the object (A: OData).
+- `startsWith` and `endsWith` on `null` are neither true nor false, so neither the function nor its negation finds the object (A: OData). `ge` and `le` with `null` are false (A: OData).
 - Without `$orderby`, a list is in the order of its object IDs. This is a design choice that makes tests repeatable, because the order of the real service has no source.
 
 These rules apply to `$search` (D SEARCH, where no other mark stands):
@@ -481,7 +485,8 @@ The table holds the modelled properties (D ADVQ).
 - `id` takes `eq` and `in` by default on all four types (A: the table of the documentation does not list it).
 - Grants take `eq` on `clientId`, `consentType`, `principalId`, and `resourceId` (D RGRANTR).
 - App role assignments take `eq` on `id`, `resourceId`, and `principalDisplayName`, and `startsWith` on the last one (D RASSIGNR). The GUID in `resourceId` has no quotes (D? RASSIGNL).
-- The organization takes `$select` only (D RORG).
+- A list of directory objects of several types takes `displayName` and `id` in a filter, and `displayName` in `$orderby` in an advanced query (A). A filter on another property gives `NotEmulated`.
+- The organization takes no filter (D RORG).
 
 ADVQ names more properties, which the emulator does not hold. `fakedoor-graph` lists them by hand, and a filter on one of them returns `NotEmulated`. Any other property cannot be filtered.
 
@@ -512,7 +517,7 @@ An error has `code`, `message`, and `innerError` with `date`, `request-id`, and 
 | Wrong issuer, a tenant that does not exist, or a user who is disabled or deleted | 401 | The same | Text of the emulator | A |
 | Expired, or not valid yet | 401 | The same | `Lifetime validation failed, the token is expired.` | O? G22. For a token before its `nbf` A. |
 | Client without a service principal | 401 | `Authorization_IdentityNotFound` | `The identity of the calling application could not be established.` | O? Q14 |
-| Missing permission, missing right of the user, or a query on a property that the token cannot see | 403 | `Authorization_RequestDenied` | `Insufficient privileges to complete the operation.` | D DENIED. For the user and the query A. |
+| Missing permission, missing right of the user, or a search or an order on a property that the token cannot see | 403 | `Authorization_RequestDenied` | `Insufficient privileges to complete the operation.` | D DENIED. For the user, the search, and the order A. |
 | Unknown object | 404 | `Request_ResourceNotFound` | `Resource '{guid}' does not exist or one of its queried reference-property objects are not present.` | O? AZ404 |
 | Path that Graph does not have | 400 | `BadRequest` | `Resource not found for the segment '{segment}'.` | O? Q15. The status is A. |
 | Method that Graph does not have there | 405 | `Request_BadRequest` | `Specified HTTP method is not allowed for the request target.` | D BATCH for the body, from an example of another case (Section 16). A for this one. |
@@ -549,6 +554,7 @@ An error has `code`, `message`, and `innerError` with `date`, `request-id`, and 
 | `all` | 400 | `Request_UnsupportedQuery` | Text of the emulator | D ADVQ for the lack of support, A for the error |
 | More than 15 values in `in` outside an advanced query | 400 | `Request_UnsupportedQuery` | Text of the emulator | D KNOWN for the limit, A for the error |
 | Text of more than 120 characters for `eq` outside an advanced query | 400 | `Request_UnsupportedQuery` | Text of the emulator | D KNOWN for the limit, A for the error |
+| Query string of more than 2,048 characters in an advanced query with `$filter` | 400 | `Request_UnsupportedQuery` | Text of the emulator | D KNOWN for the limit, A for the error |
 | `$filter` with `$orderby`, or an order that needs an advanced query | 400 | `Request_UnsupportedQuery` | `Sorting not supported for current query.` | O? BLOGQ for the first, A for the second |
 | `/$count` without the header | 400 | `Request_UnsupportedQuery` | `Raw count (/$count) is not supported because the 'ConsistencyLevel:eventual' header is missing.` | O? G16 |
 | Filter with a syntax error | 400 | `BadRequest` | `Invalid filter clause` | O? Q8 |
@@ -577,8 +583,9 @@ A message repeats a value only where the table shows one, and at most its first 
 ### 9.6. Paging
 
 - A list that continues has `@odata.nextLink` with the original options and `$skiptoken` (D PAGING).
-- The token is opaque. It holds the position after the last object, and a message authentication code with a key of the tenant, so that the emulator recognizes a token that it did not issue. It uses no memory.
-- A token works only for its own list and type, with the same `$filter`, `$search`, and `$orderby` (A). Otherwise, the error is that of a token that the emulator did not issue.
+- The token is opaque. It holds the position after the last object, encrypted and authenticated with a key of the tenant, so that the emulator recognizes a token that it did not issue and a link shows no value that the response leaves out. It uses no memory.
+- A token works only for its own list, type, and cast, with the same `$filter`, `$search`, and `$orderby` (A). Otherwise, the error is that of a token that the emulator did not issue.
+- Known deviation: a page token can add about 1,500 characters to a link, so the next link of a very long filter or search can exceed the limit for path and query.
 - A page can miss an object that is created during the paging, because no copy of the list is kept.
 - The link does not carry `ConsistencyLevel`, so the client sends the header again (D PAGING). Without it, the request is judged as if it were new (A).
 - No source gives the lifetime of a page token. It never expires by itself, and a fault produces the expiry error.
@@ -897,7 +904,8 @@ These defaults have not been measured. The first and the third can be configured
 | Directory objects, and memberships | The limits of `docs/design/architecture.md`. Owners count as memberships, and deleted objects count as objects. | HTTP 400 |
 | Entries in the change log | 100,000 | The oldest is dropped, and older delta tokens expire |
 | Assignments of directory roles | 1,000 | The control API returns an error |
-| Terms in a filter, and nested parentheses | 100, and 20 | HTTP 400 |
+| Terms in a filter, and different words in a search | 100 each. A search clause on a property that is not split into tokens counts as one word. | HTTP 400 |
+| Nested parentheses in a filter or a search | 20 | HTTP 400 |
 
 The other limits in Section 13 of `docs/design/architecture.md` apply too: 408 for a slow body, 414 for a path and query above 8 KiB, and 503 when all bodies above 64 KiB need too much memory. When the emulator refuses a Graph request because of a limit, the body has the code `EmulatorLimit`. Only the answers that the HTTP library sends by itself have none, which are the 431 for a header and the 414 from 65,535 bytes.
 
@@ -917,7 +925,8 @@ The tenant comes from a token with a valid signature, so no request reaches an o
 | The same in mode A and in mode B, without a network | Links lead back to the emulator in both |
 | The clients' requests in Section 10.8, sent as plain HTTP | The group overage can be resolved |
 | One pass over the derived table of operations | Each modelled operation has a route, one accepted call for each kind of token with its least permission, and one refused call without any. `/$batch` needs no permission, so it has no refused call. |
-| `User.Read` with an existing and an unknown other user in the path, a permission for one property outside that property, a filter, a search, and an order on a hidden property, and the bare `DELETE` of a member without the permission to delete it | Each gives 403 (Sections 8.1, 8.2, and 10.5) |
+| `User.Read` with an existing and an unknown other user in the path, a permission for one property outside that property, a search and an order on a hidden property, and the bare `DELETE` of a member without the permission to delete it | Each gives 403 (Sections 8.1, 8.2, and 10.5) |
+| A filter that names a hidden property, with an operator and with its negation | The list is empty for every value, and the log has the note (Section 8.2) |
 | A service principal that is disabled after it got a token | It gets no new token, and Graph accepts the earlier one (Section 8.1) |
 | One pass over the derived table of types | Each modelled property can be selected and has the type that the CSDL gives |
 | One test for each row of Section 9.5, checked by a script like `just check-error-catalogue` | Every error has the stated status, code, and text |
@@ -991,10 +1000,10 @@ This design replaces these parts of `docs/design/architecture.md` and `docs/desi
 | --- | --- |
 | 8.1 | Which status and body does a token get that has a wrong audience, a wrong signature, or a wrong issuer, that is missing, or that is no JWT? In what order do the checks run, and does an unknown path come before a missing permission? What does an app-only token get at `/me`? |
 | 8.1 | Which codes does a disabled service principal give, for the client and for the API? Does Graph accept a token that was issued before? |
-| 8.2 | Does `User.Read` with the key of another user give 403 also when that user does not exist? Does a property that `User.ReadBasic.All` hides give `null` or an error? Which properties do `Group.ReadBasic.All` and `GroupMember.ReadBasic.All` hide? What does a filter, a search, or an order on a hidden property give? Can `Directory.ReadWrite.All` change `passwordProfile`? Which permissions work that the lists leave out? |
+| 8.2 | Does `User.Read` with the key of another user give 403 also when that user does not exist? Does a property that `User.ReadBasic.All` hides give `null` or an error? Which properties do `Group.ReadBasic.All` and `GroupMember.ReadBasic.All` hide? Does a filter that names a hidden property leave out every object, as the page says? What does a search or an order on one give? Can `Directory.ReadWrite.All` change `passwordProfile`? Which permissions work that the lists leave out? |
 | 8.4, 8.5 | What does a member get who changes another property of their own profile? Can a Privileged Role Administrator create every grant? Does any role keep the creator of a group from becoming its owner? |
-| 9.1 | Are names compared with case? Is `id` returned when `$select` does not name it? What does an unknown property in `$select` give? |
-| 9.2, 9.3 | Can `id` be filtered? What does `not` give outside an advanced query? In what order is a list without `$orderby`? Does `$search` match the start of a token everywhere? |
+| 9.1 | Are names, and the value of `ConsistencyLevel`, compared with case? Is `id` returned when `$select` does not name it? What does an unknown property in `$select` give? |
+| 9.2, 9.3 | Can `id` be filtered? What does an advanced query above 2,048 characters give? What does `not` give outside an advanced query? In what order is a list without `$orderby`? Does `$search` match the start of a token everywhere? |
 | 9.5 | The exact body of every row with A or O?. The most used are the duplicate `userPrincipalName`, the duplicate app role assignment, the unknown app role, `$top` out of range, and more than 20 items in a batch. |
 | 9.6 | What does a next link give without `ConsistencyLevel`? How long does a page token last, and what does a changed one give? |
 | 9.7 | What is the context of `/me`? How do `request-id` and `client-request-id` relate? |
@@ -1046,7 +1055,7 @@ All sources were read on 2026-12-29, and many of them again on 2026-12-30. A dat
 - [META] Microsoft, `msgraph-metadata`, <https://github.com/microsoftgraph/msgraph-metadata>. Raw CSDL, annotated CSDL, its transform `transforms/csdl/preprocess_csdl.xsl`, and `LICENSE`.
 - [DEVX] Microsoft, `microsoft-graph-devx-content`, <https://github.com/microsoftgraph/microsoft-graph-devx-content>. Permission files and `LICENSE`.
 - [DOCS] Microsoft, `microsoft-graph-docs-contrib`, <https://github.com/microsoftgraph/microsoft-graph-docs-contrib>. `LICENSE`, and `LICENSE.md` (2020-06-25).
-- Below `https://learn.microsoft.com/en-us/graph/`: ADVQ `aad-advanced-queries` (2026-03-07), AUTHERR `resolve-auth-errors` (2025-08-06), BATCH `json-batching` (2025-02-26), DELTA `delta-query-overview` (2026-05-14), DELTAG `delta-query-groups` (2026-05-14), DELTAU `delta-query-users` (2026-05-14), ERRORS `errors` (2025-08-06), KNOWN `known-issues` (2026-04-11), OVERVIEW `overview` (2026-04-16), PAGING `paging` (2025-08-06), PERMO `permissions-overview` (2026-09-04), PERMREF `permissions-reference`, QPARAM `query-parameters` (2026-03-07), SEARCH `search-query-parameter` (2026-03-07), THROTTLE `throttling` (2025-08-06).
+- Below `https://learn.microsoft.com/en-us/graph/`: ADVQ `aad-advanced-queries` (2026-03-07), AUTHERR `resolve-auth-errors` (2025-08-06), BATCH `json-batching` (2025-02-26), DELTA `delta-query-overview` (2026-05-14), DELTAG `delta-query-groups` (2026-05-14), DELTAU `delta-query-users` (2026-05-14), ERRORS `errors` (2025-08-06), FILTERQ `filter-query-parameter` (2026-03-07), KNOWN `known-issues` (2026-04-11), OVERVIEW `overview` (2026-04-16), PAGING `paging` (2025-08-06), PERMO `permissions-overview` (2026-09-04), PERMREF `permissions-reference`, QPARAM `query-parameters` (2026-03-07), SEARCH `search-query-parameter` (2026-03-07), THROTTLE `throttling` (2025-08-06).
 - Below `https://learn.microsoft.com/en-us/graph/api/`, each with `?view=graph-rest-1.0`, users and groups: FINDTIMES `user-findmeetingtimes` (2026-06-19), GMEM `group-list-members` (2026-03-07), GMEMADD `group-post-members` (2026-06-19), GMEMDEL `group-delete-members` (2025-07-23), GOWNDEL `group-delete-owners` (2025-07-23), GPOST `group-post-groups` (2026-06-26), GUPDATE `group-update` (2026-08-01), GUPSERT `group-upsert` (2026-06-26), UDEL `user-delete`, UGET `user-get` (2025-07-23), ULIST `user-list` (2026-05-14), UPOST `user-post-users` (2026-07-04), UTMO `user-list-transitivememberof` (2025-07-23).
 - In the same place, other objects: ADDPW `application-addpassword` (2025-09-04), APPGET `application-get` (2026-04-17), BYIDS `directoryobject-getbyids` (2026-04-07), CHMSG `channel-post-messages` (2026-05-16), CMG `directoryobject-checkmembergroups` (2026-06-12), CMO `directoryobject-checkmemberobjects` (2025-07-23), DOGET `directoryobject-get` (2026-04-07), GMG `directoryobject-getmembergroups` (2026-04-07), SPLIST `serviceprincipal-list` (2026-03-14), SPOWN `serviceprincipal-list-owners` (2025-09-04).
 - Source of the reference pages, below `https://raw.githubusercontent.com/microsoftgraph/microsoft-graph-docs-contrib/main/api-reference/v1.0/`: RADDKEY `api/application-addkey.md`, RAPPPOST `api/application-post-applications.md`, RASSIGN `api/serviceprincipal-post-approleassignedto.md` and `api/serviceprincipal-post-approleassignments.md`, RASSIGNL `api/serviceprincipal-list-approleassignedto.md`, RASSIGNR `resources/approleassignment.md`, RBACAPP `includes/rbac-for-apis/rbac-application-apis-write.md`, RBACDEL `includes/rbac-for-apis/rbac-directory-deleted-items-apis.md`, RDEL `api/directory-deleteditems-list.md`, RGDELTA `api/group-delta.md`, RGOWNPOST `api/group-post-owners.md`, RGRANT `api/oauth2permissiongrant-post.md`, RGRANTR `resources/oauth2permissiongrant.md`, RGROUP `resources/group.md` (2026-05-26), RGROUPL `api/group-list.md`, RKEYCRED `resources/keycredential.md`, RMANAGER `api/user-post-manager.md` and `api/user-delete-manager.md`, RORG `api/organization-list.md` and `api/organization-get.md`, RPURGE `api/directory-deleteditems-delete.md`, RRESTORE `api/directory-deleteditems-restore.md`, RREVOKE `api/user-revokesigninsessions.md`, RSPGET `api/serviceprincipal-get.md`, RSPPOST `api/serviceprincipal-post-serviceprincipals.md`, RUDELTA `api/user-delta.md`, RUPDATE `api/user-update.md`, `api/group-update.md`, `api/application-update.md`, `api/serviceprincipal-update.md`, and `api/oauth2permissiongrant-update.md`.

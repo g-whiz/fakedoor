@@ -1,0 +1,23 @@
+[package]
+name = "fakedoor-graph"
+description = "Microsoft Graph logic of fakedoor, an unofficial Microsoft Entra ID emulator for CI."
+version.workspace = true
+authors.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+publish.workspace = true
+
+[dependencies]
+aws-lc-rs.workspace = true
+base64.workspace = true
+fakedoor-core.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+time.workspace = true
+
+[dev-dependencies]
+proptest.workspace = true
+
+[lints]
+workspace = true

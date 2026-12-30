@@ -4,7 +4,7 @@ use serde::Serialize;
 
 use crate::base_url::{HTTPS_PORT, join_authority, split_authority};
 use crate::control::ControlError;
-use crate::form::{has_value, is_loggable_parameter_name};
+use crate::form::is_loggable_parameter;
 
 const FIELD: &str = "tenantUrl";
 const HTTP_PORT: u16 = 80;
@@ -115,9 +115,9 @@ fn dialect(query: &str) -> Result<Dialect, ControlError> {
             _ => {
                 let name = parameter
                     .split_once('=')
-                    .filter(|(_, value)| has_value(value.as_bytes()))
+                    .filter(|(name, value)| is_loggable_parameter(name, value))
                     .map(|(name, _)| name);
-                let what = match name.filter(|name| is_loggable_parameter_name(name)) {
+                let what = match name {
                     Some(name) => format!("the query parameter '{name}' is not emulated"),
                     None => "a query parameter is not emulated".to_owned(),
                 };

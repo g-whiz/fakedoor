@@ -64,7 +64,7 @@ pub use control::{ControlBody, ControlError, ControlErrorCode, error_json};
 pub use emulator::{Collection, Emulator, Limits, RunMode};
 pub use entropy::Entropy;
 pub use fault::AppliedFault;
-pub use form::{Form, FormBody};
+pub use form::{Form, FormBody, decode as decode_form_text, is_loggable_parameter};
 pub use id::Guid;
 pub use operation::Operation;
 pub use page::{

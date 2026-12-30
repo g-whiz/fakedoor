@@ -3,6 +3,7 @@ resolver = "3"
 members = [
     "crates/fakedoor-cli",
     "crates/fakedoor-core",
+    "crates/fakedoor-graph",
     "crates/fakedoor-server",
 ]
 

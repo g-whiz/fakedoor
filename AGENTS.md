@@ -31,7 +31,7 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "S
 
 ## Project Status
 
-As of 2026-12-30, milestones M1 to M4 in `docs/design/roadmap.md` are built, and a pre-release of the container image is published. The owner has approved the design, including the parts for Microsoft Graph and sample data, for which no code exists yet.
+As of 2026-12-30, milestones M1 to M4 in `docs/design/roadmap.md` are built, and a pre-release of the container image is published. The owner has approved the design, including the parts for Microsoft Graph and sample data. Of these, only the query options of Microsoft Graph have code.
 
 | Area | What exists |
 | --- | --- |
@@ -44,6 +44,7 @@ As of 2026-12-30, milestones M1 to M4 in `docs/design/roadmap.md` are built, and
 | UserInfo | The name and the email address of the user of an access token for Microsoft Graph |
 | Control API | Health, tenants, users with session revocation, groups, applications, service principals, app role assignments, permission grants, agent identities, the clock, the rotation of the signing keys, token minting, faults, and the request log |
 | Provisioning | Jobs, test connections, cycles, and on-demand runs that send users and groups to a SCIM service, in both dialects, with `--outbound-ca-file` for its CA |
+| Microsoft Graph | The query options in `fakedoor-graph`: their parser, the evaluation of filters, searches, and orders against an object, page tokens, and their errors. No route uses them yet. |
 | Contract tests | MSAL Python and MSAL Go against the built binary and against the container image, with app-only tokens, with sign-ins on the login page and through auto-approve, with silent refreshes until a revocation, with rotations of the signing keys, with minted tokens, one of them at UserInfo, and with a chain of On-Behalf-Of exchanges, in mode A and mode B, without access to a public network |
 | Container image | A static binary without a shell, with a health check, licence texts, and a compose example for each mode. CI builds and tests it on x86-64 and on ARM64. A workflow publishes it as a pre-release, and only when a version tag with a pre-release part is pushed. |
 | Observations of a tenant | Commands that set up a test tenant, compare it with the emulator, write a report without private values, and remove what they created |
@@ -60,10 +61,11 @@ This table gives the purpose of each crate and not what it does today.
 | Crate | Purpose |
 | --- | --- |
 | `fakedoor-core` | Tenants, grants, and tokens, with no HTTP and no `async` code |
+| `fakedoor-graph` | The logic of Microsoft Graph, with no HTTP and no `async` code |
 | `fakedoor-server` | Routes, TLS, the login page, and the control API |
 | `fakedoor-cli` | The binary `fakedoor` |
 
-The server depends on the core, and the core depends on neither of the others.
+The server and `fakedoor-graph` depend on the core, and the core depends on none of the others.
 
 ## Repository Layout
 

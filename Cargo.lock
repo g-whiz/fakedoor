@@ -363,6 +363,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "fakedoor-graph"
+version = "0.1.0-alpha.1"
+dependencies = [
+ "aws-lc-rs",
+ "base64",
+ "fakedoor-core",
+ "proptest",
+ "serde",
+ "serde_json",
+ "time",
+]
+
+[[package]]
 name = "fakedoor-server"
 version = "0.1.0-alpha.1"
 dependencies = [

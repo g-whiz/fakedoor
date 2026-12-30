@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Living document |
-| Date | 2026-12-25 |
+| Date | 2026-12-30 |
 | Applies to | All Rust code in this repository |
 
 ## Abstract
@@ -111,7 +111,7 @@ A test suite trusts the emulator to act as Entra ID does. A plausible wrong answ
 | EMU-3 | A parameter that Entra ID accepts and that the emulator deliberately ignores has its own evidence record. |
 | EMU-4 | Each emulated behaviour of Entra ID has an evidence record with its source and one of the kinds in the next table. |
 | EMU-5 | An assumed behaviour is never described as documented or observed. The record changes when better evidence arrives. |
-| EMU-6 | A parameter that the emulator does not recognize is ignored in the response, as Sections 3.1 and 3.2 of [RFC6749] require. The request log records its name, never its value, as unrecognized, so that a test author can see it. A name is logged only when it has at most 64 characters from `A-Z a-z 0-9 _ . -`, and an equals sign and a value follow it. A value of only equals signs does not count, because base64 text can end in them. Any other name is recorded as invalid, without its text. |
+| EMU-6 | An OAuth endpoint ignores a parameter that the emulator does not recognize in its response, as Sections 3.1 and 3.2 of [RFC6749] require. Microsoft Graph refuses such a parameter with an error instead. The request log records its name, never its value, as unrecognized, so that a test author can see it. A name is logged only when it has at most 64 characters from `A-Z a-z 0-9 _ . -`, and an equals sign and a value follow it. A value of only equals signs does not count, because base64 text can end in them. Any other name is recorded as invalid, without its text. |
 
 | Evidence | Meaning | Source that the record names |
 | --- | --- | --- |
