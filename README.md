@@ -1,6 +1,6 @@
 # fakedoor
 
-![The salesman of Real Fake Doors on a television screen. He wears a red cap with a small door on it and stands in front of an open door to a kitchen.](docs/images/real-fake-doors.jpg)
+![The salesman of Real Fake Doors raises both arms, with a sandwich in one hand and a small door on his red cap. Doors cover the walls, the floor, and the ceiling around him. Some have windows and panels in the shape of the logos of Microsoft Entra ID, Copilot, Teams, Excel, Outlook, and other Microsoft 365 products.](docs/images/real-fake-doors.png)
 
 > "Hey, are you tired of real doors, cluttering up your house, where you open 'em, and they actually go somewhere?"
 >
