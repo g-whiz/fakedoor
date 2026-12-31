@@ -17,6 +17,7 @@ async fn start_page_says_what_it_is_also_in_the_place_of_the_real_host() {
             "fakedoor, an unofficial emulator",
             "Never use it to protect anything real.",
             "Its signing keys are public",
+            "are you tired of real doors",
             env!("CARGO_PKG_VERSION"),
             &format!("<code>{base_url}</code>"),
             &format!("<code>{base_url}/{{tenant}}/v2.0/.well-known/openid-configuration</code>"),

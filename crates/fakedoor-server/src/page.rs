@@ -169,7 +169,11 @@ pub(crate) fn start(page: &StartPage) -> String {
         "<dl>\n<dt>Version</dt>\n<dd>{version}</dd>\n<dt>Base URL</dt>\n<dd><code>{base_url}</code></dd>\n<dt>Discovery document of a tenant</dt>\n<dd><code>{base_url}/{{tenant}}/v2.0/.well-known/openid-configuration</code>, where <code>{{tenant}}</code> is the ID or a domain of the tenant</dd>\n</dl>\n"
     );
     let links = "<ul>\n<li><a href=\"/_fakedoor/v1/health\">Health</a></li>\n<li><a href=\"/_fakedoor/v1/tenants\">Tenants</a></li>\n</ul>\n";
-    document("Emulator for tests", &[warning, &facts, links].concat())
+    let pitch = "<blockquote><p>&quot;Hey, are you tired of real doors, cluttering up your house, where you open &#39;em, and they actually go somewhere?&quot;</p></blockquote>\n";
+    document(
+        "Emulator for tests",
+        &[warning, &facts, links, pitch].concat(),
+    )
 }
 
 pub(crate) fn signed_out(page: &SignedOutPage) -> String {
