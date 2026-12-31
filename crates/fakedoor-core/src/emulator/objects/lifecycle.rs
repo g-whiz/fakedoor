@@ -231,6 +231,9 @@ fn redemption(code: &str) -> String {
 #[test]
 fn restored_object_has_everything_that_was_hidden_while_it_was_deleted() {
     let emulator = emulator();
+    let extension = br#"{"extension_66666666777788889999aaaaaaaaaaaa_costCentre": "4711"}"#;
+    let updated = emulator.update(TENANT, Collection::Users, &text(ADA), extension, NOW);
+    assert!(updated.expect("valid").into_string().contains("4711"));
     let before = snapshot(&emulator, TENANT);
     let other = snapshot(&emulator, OTHER_TENANT);
     for (object, kind, hidden) in [
@@ -1158,6 +1161,27 @@ fn change_log_has_each_member_owner_and_object_of_one_request() {
         (guid(API_PRINCIPAL), ChangeKind::DeletedPermanently),
     ];
     assert_eq!(changes, Ok(expected));
+}
+
+#[test]
+fn change_log_names_an_extension_property_that_is_set_or_removed() {
+    let emulator = emulator();
+    let start = directory(&emulator, |directory| Ok(directory.last_change())).expect("a number");
+    let name = "extension_66666666777788889999aaaaaaaaaaaa_costCentre";
+    for value in [json!("4711"), json!("4711"), json!(null)] {
+        let body = json!({name: value}).to_string();
+        let updated = emulator.update(TENANT, Collection::Users, &text(ADA), body.as_bytes(), NOW);
+        updated.expect("the change is valid");
+    }
+    let changes = directory(&emulator, |directory| {
+        let changes = directory.changes_since(start).expect("the log is complete");
+        Ok(changes
+            .iter()
+            .map(|change| change.kind().clone())
+            .collect::<Vec<_>>())
+    });
+    let update = ChangeKind::Updated(vec![name.into()]);
+    assert_eq!(changes, Ok(vec![update.clone(), update]));
 }
 
 #[test]

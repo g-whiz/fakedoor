@@ -3,11 +3,16 @@
 
 mod properties;
 
+use std::fmt;
+
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
-use serde::{Deserialize, Serialize};
+use serde::de::value::MapAccessDeserializer;
+use serde::de::{MapAccess, Visitor};
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::control::{ControlError, Property};
+use crate::extension::{ExtensionChanges, Extensions, WithoutExtensions, apply_extensions};
 use crate::id::{Guid, ObjectId};
 use crate::lifetime::{Lifetime, SentTimes};
 use crate::model::refuse_change;
@@ -26,7 +31,12 @@ enum UserType {
 }
 
 #[derive(Debug, Default, Deserialize)]
-#[serde(deny_unknown_fields, rename_all = "camelCase", default)]
+#[serde(
+    deny_unknown_fields,
+    rename_all = "camelCase",
+    default,
+    remote = "Self"
+)]
 pub(crate) struct UserSpec {
     pub(crate) id: Option<Guid>,
     user_principal_name: Property<String>,
@@ -56,6 +66,33 @@ pub(crate) struct UserSpec {
     created_date_time: Property<String>,
     deleted_date_time: Property<String>,
     amr: Property<Vec<String>>,
+    #[serde(skip)]
+    extensions: ExtensionChanges,
+}
+
+impl<'de> Deserialize<'de> for UserSpec {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        struct UserVisitor;
+
+        impl<'de> Visitor<'de> for UserVisitor {
+            type Value = UserSpec;
+
+            fn expecting(&self, formatter: &mut fmt::Formatter<'_>) -> fmt::Result {
+                formatter.write_str("an object")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(self, fields: A) -> Result<UserSpec, A::Error> {
+                let mut extensions = ExtensionChanges::new();
+                let spec = UserSpec::deserialize(MapAccessDeserializer::new(WithoutExtensions {
+                    fields,
+                    changes: &mut extensions,
+                }))?;
+                Ok(UserSpec { extensions, ..spec })
+            }
+        }
+
+        deserializer.deserialize_map(UserVisitor)
+    }
 }
 
 /// The properties of a user that are plain text and can be absent.
@@ -96,6 +133,7 @@ pub struct User {
     /// The authentication methods that a token reports.
     pub(crate) amr: Vec<String>,
     pub(crate) profile: Profile,
+    pub(crate) extensions: Extensions,
     pub(crate) revocations: Revocations,
     pub(crate) lifetime: Lifetime,
 }
@@ -114,6 +152,8 @@ pub(crate) struct UserView<'a> {
     business_phones: &'a [String],
     other_mails: &'a [String],
     amr: &'a [String],
+    #[serde(flatten)]
+    extensions: &'a Extensions,
     #[serde(flatten)]
     lifetime: Lifetime,
 }
@@ -177,6 +217,7 @@ impl User {
             other_mails: Vec::new(),
             amr: vec![PASSWORD.to_owned()],
             profile: Profile::default(),
+            extensions: Extensions::new(),
             revocations: Revocations::default(),
             lifetime: Lifetime::new(now),
         };
@@ -271,7 +312,7 @@ impl User {
                 "expected the two capital letters of a country, such as CA",
             ));
         }
-        Ok(())
+        apply_extensions(spec.extensions, &mut self.extensions)
     }
 
     /// The opaque text that names the user in the claim `login_hint`, and that
@@ -318,6 +359,7 @@ impl User {
             business_phones: &self.business_phones,
             other_mails: &self.other_mails,
             amr: &self.amr,
+            extensions: &self.extensions,
             lifetime: self.lifetime,
         }
     }

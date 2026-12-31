@@ -31,7 +31,7 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "S
 
 ## Project Status
 
-As of 2026-12-30, milestones M1 to M4 in `docs/design/roadmap.md` are built, and a pre-release of the container image is published. The owner has approved the design, including the parts for Microsoft Graph and sample data. Of these, only the reads of the organization, users, and groups through Microsoft Graph, and the directory in the core, have code.
+As of 2026-12-31, milestones M1 to M4 in `docs/design/roadmap.md` are built, and a pre-release of the container image is published. The owner has approved the design, including the parts for Microsoft Graph and sample data. Of these, only the reads of the organization, users, and groups through Microsoft Graph, and the directory in the core, have code.
 
 | Area | What exists |
 | --- | --- |
@@ -40,6 +40,7 @@ As of 2026-12-30, milestones M1 to M4 in `docs/design/roadmap.md` are built, and
 | Metadata | Discovery, the key set with the two published keys of the tenant, and instance discovery |
 | Authorize endpoint | The authorization code flow with Proof Key for Code Exchange (PKCE), the login page with a consent page, auto-approve, sessions, and every response mode |
 | Token endpoint | Client credentials, authorization codes, and refresh tokens with rotation and resource switching, for public clients and for clients with a secret, in the body or in HTTP Basic, or with a signed assertion. On-Behalf-Of for clients with a credential, with the tenant properties `oboCopySid` and `oboCapExpiry`. Access tokens of version 1.0 and 2.0, and ID tokens, both with the groups of the user or the overage claims. |
+| Custom claims | Directory extensions of users, claims from a claims mapping policy, and `xms_edov`, in access tokens and ID tokens |
 | Logout | The end of the browser session, with a redirect to a registered address, or a page. Refresh tokens stay valid. |
 | UserInfo | The name and the email address of the user of an access token for Microsoft Graph |
 | Control API | Health, tenants, users with session revocation, groups, applications, service principals, the owners of the last three, deleted objects with restore, app role assignments, permission grants, assignments of directory roles as data only, agent identities, the clock, the rotation of the signing keys, token minting, faults, and the request log |

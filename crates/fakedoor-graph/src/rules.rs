@@ -3,6 +3,8 @@
 //! Microsoft publishes these facts only as prose and tables for readers, so
 //! they are written by hand.
 
+use fakedoor_core::EXTENSION_PREFIX;
+
 use crate::error::GraphError;
 use crate::property::{Cardinality, Property, ResourceType, TypeName, ValueType};
 
@@ -340,7 +342,7 @@ fn filter_support(resource: TypeName, path: &str) -> FilterSupport {
         TypeName::Organization => &[],
     };
     let row = rows.iter().find(|(_, paths)| paths.contains(&path));
-    let is_extension = path.starts_with("extension_")
+    let is_extension = path.starts_with(EXTENSION_PREFIX)
         || (resource == TypeName::User && path.starts_with("onPremisesExtensionAttributes/"));
     match row {
         Some((support, _)) => *support,

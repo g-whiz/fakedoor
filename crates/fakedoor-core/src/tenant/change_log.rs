@@ -1,6 +1,6 @@
 //! The ordered record of the changes in the directory of a tenant.
 
-use std::collections::{BTreeSet, VecDeque};
+use std::collections::{BTreeMap, VecDeque};
 use std::sync::Arc;
 
 use crate::id::Guid;
@@ -84,8 +84,9 @@ pub(super) struct ChangeLog {
     changes: VecDeque<Change>,
     /// The number of the last change that was dropped, or 0.
     dropped: u64,
-    /// Each property name that a change has used, so that the entries share it.
-    names: BTreeSet<Arc<str>>,
+    /// Each property name in the entries, which share it, and how often it occurs
+    /// in them.
+    names: BTreeMap<Arc<str>, usize>,
 }
 
 impl ChangeLog {
@@ -100,6 +101,9 @@ impl ChangeLog {
             && let Some(oldest) = self.changes.pop_front()
         {
             self.dropped = oldest.sequence;
+            if let ChangeKind::Updated(names) = oldest.kind {
+                self.forget_unused(names);
+            }
         }
         self.changes.push_back(Change {
             sequence,
@@ -110,16 +114,29 @@ impl ChangeLog {
         });
     }
 
-    /// The change of the properties `names`.
+    /// Forgets those of `names`, from a dropped entry, that no other entry has.
+    /// Extension properties can have any number of names.
+    fn forget_unused(&mut self, names: Vec<Arc<str>>) {
+        for name in names {
+            if let Some(uses) = self.names.get_mut(&name) {
+                *uses -= 1;
+                if *uses == 0 {
+                    self.names.remove(&name);
+                }
+            }
+        }
+    }
+
+    /// The change of the properties `names`, which the caller has to push.
     pub(super) fn update_of(&mut self, names: &[impl AsRef<str>]) -> ChangeKind {
         let shared = names.iter().map(|name| {
             let name = name.as_ref();
-            if let Some(known) = self.names.get(name) {
-                return Arc::clone(known);
-            }
-            let new: Arc<str> = name.into();
-            self.names.insert(Arc::clone(&new));
-            new
+            let shared = match self.names.get_key_value(name) {
+                Some((known, _)) => Arc::clone(known),
+                None => name.into(),
+            };
+            *self.names.entry(Arc::clone(&shared)).or_default() += 1;
+            shared
         });
         ChangeKind::Updated(shared.collect())
     }
@@ -154,5 +171,22 @@ mod tests {
         assert!(log.since(0).is_none());
         assert_eq!(log.since(1).map(Iterator::count), Some(MOST_CHANGES));
         assert_eq!(log.since(last).map(Iterator::count), Some(0));
+    }
+
+    #[test]
+    fn name_of_a_property_is_kept_only_while_an_entry_has_it() {
+        let mut log = ChangeLog::default();
+        let object = (ObjectType::User, Guid::from_u128(1));
+        let mut held = Vec::new();
+        for number in 0..MOST_CHANGES + 50 {
+            let update = log.update_of(&["shared", &number.to_string()]);
+            held.push(update.clone());
+            log.push(1, UnixTime::EPOCH, object, update);
+        }
+        assert_eq!(log.names.len(), MOST_CHANGES + 1);
+        for _ in 0..MOST_CHANGES {
+            log.push(2, UnixTime::EPOCH, object, ChangeKind::Created);
+        }
+        assert!(log.names.is_empty(), "{:?}", log.names);
     }
 }

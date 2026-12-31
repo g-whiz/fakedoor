@@ -21,7 +21,7 @@ The owner decided on 2026-12-29:
 
 The owner made these decisions on 2026-12-30 and approved the rest of the design on the same day:
 
-- All eight items of Section 4.2 come before the rest of phase two. Small sign-in features, such as code redemption for single-page applications and the device code flow, wait for them. After item 2, the owner looks at the order again.
+- All eight items of Section 4.2 come before the rest of phase two. Small sign-in features, such as code redemption for single-page applications and the device code flow, wait for them. Custom claims and then the v1.0 endpoints are exceptions by an owner decision of 2026-12-31, and come directly after the reads of users and groups of item 2 (Section 5 of `docs/design/roadmap.md`). After item 2, the owner looks at the order again.
 - The observations of a real tenant may also cover Graph, and may create and delete users, groups, and applications. They use the same test tenant and the same guards as today, and need more permissions. They start only after the owner has read the terms of the Microsoft APIs (Section 6.4).
 - The project may restate facts from Microsoft's documentation in its own words, with a link.
 
@@ -580,6 +580,7 @@ An error has `code`, `message`, and `innerError` with `date`, `request-id`, and 
 | `/$count` without the header | 400 | `Request_UnsupportedQuery` | `Raw count (/$count) is not supported because the 'ConsistencyLevel:eventual' header is missing.` | O? G16 |
 | Filter with a syntax error | 400 | `BadRequest` | `Invalid filter clause` | O? Q8 |
 | Unknown property in `$select` | 400 | `BadRequest` | `Parsing OData Select and Expand failed: Could not find a property named '{name}' on type 'microsoft.graph.{type}'.` | A: G27 shows the start of this text for another type |
+| Name that starts with `extension_`, as a directory extension has it, in `$select` or `$filter` | 400 | `NotEmulated` | The text of Section 9.4 | A design choice, because Graph can have such a property and the emulator does not show it |
 | `$top` outside its range | 400 | `Request_BadRequest` | `Invalid page size specified: '{value}'. Must be between 1 and 999 inclusive.` | O? Q10. The code, and the text for service principals with 100, are A. |
 | `$top` that is no number | 400 | `Request_BadRequest` | `Invalid value '{value}' for $top query option found. The $top query option requires a non-negative integer value.` | O? G17. The code is A. |
 | `$skip` | 400 | `Request_BadRequest` | `'$skip' is not supported by the service.` | O? G19 |

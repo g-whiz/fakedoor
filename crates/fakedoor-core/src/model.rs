@@ -1,22 +1,25 @@
 //! The directory objects of a tenant: their JSON input, their validated form,
 //! and their JSON output.
 
-use std::collections::HashSet;
+use std::collections::{BTreeSet, HashSet};
 use std::sync::Arc;
 
-use serde::{Deserialize, Serialize};
+use serde::de::IntoDeserializer;
+use serde::{Deserialize, Deserializer, Serialize};
 
 use crate::certificate::{ClientCertificate, Thumbprint};
+use crate::claims_mapping::{ClaimsMappingPolicy, PolicySpec};
 use crate::client_auth::ClientAuthentication;
 use crate::control::{ControlError, Object, Property};
 use crate::entropy::Generator;
 use crate::error::Aadsts;
+use crate::extension::ExtensionName;
 use crate::graph_permission::{ApplicationGraphPermission, GraphPermissions};
 use crate::id::{ClientId, Guid, ObjectId, RoleId, ScopeId};
 use crate::lifetime::{Lifetime, SentTimes, check_creation, parse_time};
 use crate::permission::{
-    PermissionScope, PermissionScopeSpec, PreAuthorizedApplication, RequiredResourceAccess,
-    RequiredResourceAccessSpec, validate_scopes,
+    MICROSOFT_GRAPH, PermissionScope, PermissionScopeSpec, PreAuthorizedApplication,
+    RequiredResourceAccess, RequiredResourceAccessSpec, validate_scopes,
 };
 use crate::redirect_uri::{Platform, PlatformSpec, RedirectUris};
 use crate::secret::Secret;
@@ -30,6 +33,9 @@ const HINT_LENGTH: usize = 3;
 
 /// The number of characters after which the name of a certificate is cut.
 const LONGEST_CERTIFICATE_NAME: usize = 90;
+
+/// The most extensions that an application can ask for.
+const MOST_EXTENSION_CLAIMS: usize = 10;
 
 const TOKEN_LIFETIME_SECONDS: std::ops::RangeInclusive<u32> = 600..=86_399;
 
@@ -114,6 +120,7 @@ struct ApiSpec {
     #[serde(rename = "oauth2PermissionScopes")]
     permission_scopes: Property<Vec<Object<PermissionScopeSpec>>>,
     pre_authorized_applications: Property<Vec<Object<PreAuthorizedApplication>>>,
+    accept_mapped_claims: Property<bool>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -153,6 +160,7 @@ pub(crate) enum AccessTokenClaim {
     Ipaddr,
     Upn,
     XmsCc,
+    XmsEdov,
 }
 
 /// The claims that an application can ask for in ID tokens to it.
@@ -167,6 +175,7 @@ pub(crate) enum IdTokenClaim {
     LoginHint,
     Sid,
     Upn,
+    XmsEdov,
 }
 
 #[derive(Clone, Copy, Debug, Deserialize, Serialize)]
@@ -179,9 +188,101 @@ enum AdditionalProperty {
 #[derive(Clone, Debug, Deserialize, Serialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 struct OptionalClaim<N> {
-    name: N,
+    name: ClaimName<N>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    source: Option<ClaimSource>,
+    /// Shown again without an effect.
+    #[serde(
+        default,
+        deserialize_with = "false_if_null",
+        skip_serializing_if = "std::ops::Not::not"
+    )]
+    essential: bool,
     #[serde(default = "Vec::new", skip_serializing_if = "Vec::is_empty")]
     additional_properties: Vec<AdditionalProperty>,
+}
+
+fn false_if_null<'de, D: Deserializer<'de>>(deserializer: D) -> Result<bool, D::Error> {
+    Ok(Option::deserialize(deserializer)?.unwrap_or_default())
+}
+
+/// Where the value of an extension comes from.
+#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+enum ClaimSource {
+    User,
+}
+
+/// The name of an optional claim, of which `N` has those that are no extension.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(untagged)]
+enum ClaimName<N> {
+    Known(N),
+    Extension(ExtensionName),
+}
+
+impl<'de, N: Deserialize<'de>> Deserialize<'de> for ClaimName<N> {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let text = String::deserialize(deserializer)?;
+        match ExtensionName::recognize(&text)? {
+            Some(name) => Ok(Self::Extension(name)),
+            None => N::deserialize(text.into_deserializer()).map(Self::Known),
+        }
+    }
+}
+
+impl<N> OptionalClaim<N> {
+    fn extension(&self) -> Option<&ExtensionName> {
+        match &self.name {
+            ClaimName::Extension(name) => Some(name),
+            ClaimName::Known(_) => None,
+        }
+    }
+
+    /// Checks the claim, for which `application` asks, and adds it to
+    /// `extensions` if it is one.
+    fn check<'a>(
+        &'a self,
+        application: ClientId,
+        has_property: bool,
+        extensions: &mut BTreeSet<&'a ExtensionName>,
+    ) -> Result<(), ControlError> {
+        if !has_property && !self.additional_properties.is_empty() {
+            return Err(ControlError::invalid(
+                "additionalProperties",
+                "expected none, because only idtyp in an access token has one",
+            ));
+        }
+        let Some(name) = self.extension() else {
+            return match self.source {
+                None => Ok(()),
+                Some(ClaimSource::User) => Err(ControlError::invalid(
+                    "source",
+                    "expected null, because the claim is no extension",
+                )),
+            };
+        };
+        if self.source.is_none() {
+            return Err(ControlError::invalid(
+                "source",
+                "expected `user`, because the claim is an extension",
+            ));
+        }
+        if !name.belongs_to(application) {
+            return Err(ControlError::invalid(
+                "name",
+                "expected an extension of the application itself",
+            ));
+        }
+        extensions.insert(name);
+        if extensions.len() > MOST_EXTENSION_CLAIMS {
+            return Err(ControlError::invalid(
+                "name",
+                format!("an application has at most {MOST_EXTENSION_CLAIMS} extensions as claims"),
+            ));
+        }
+        Ok(())
+    }
 }
 
 /// The version of the access tokens that an application accepts.
@@ -257,6 +358,9 @@ pub(crate) struct Application {
     pub(crate) token_version: TokenVersion,
     pub(crate) permission_scopes: Arc<[PermissionScope]>,
     pre_authorized_applications: Vec<PreAuthorizedApplication>,
+    /// Whether a claims mapping policy can apply without a signing key of the
+    /// application's own.
+    pub(crate) accepts_mapped_claims: bool,
     pub(crate) app_roles: Arc<[AppRole]>,
     assignable_roles: Arc<HashSet<(RoleId, MemberType)>>,
     pub(crate) group_membership_claims: GroupMembershipClaims,
@@ -296,6 +400,7 @@ impl Application {
             token_version: TokenVersion::default(),
             permission_scopes: Arc::default(),
             pre_authorized_applications: Vec::new(),
+            accepts_mapped_claims: false,
             app_roles: Arc::default(),
             assignable_roles: Arc::default(),
             group_membership_claims: GroupMembershipClaims::default(),
@@ -395,6 +500,7 @@ impl Application {
                     requested_access_token_version: Property::Null,
                     permission_scopes: Property::Null,
                     pre_authorized_applications: Property::Null,
+                    accept_mapped_claims: Property::Null,
                 },
                 generator,
             )?,
@@ -439,6 +545,8 @@ impl Application {
     }
 
     fn apply_api(&mut self, spec: ApiSpec, generator: &mut Generator) -> Result<(), ControlError> {
+        spec.accept_mapped_claims
+            .apply_to(&mut self.accepts_mapped_claims);
         match spec.requested_access_token_version {
             Property::Absent => {}
             Property::Null | Property::Set(1) => self.token_version = TokenVersion::V1,
@@ -485,23 +593,18 @@ impl Application {
         Ok(())
     }
 
-    /// Refuses `include_user_token` where it has no effect.
     fn check_optional_claims(&self) -> Result<(), ControlError> {
-        let without_effect = |index: usize, token: &str| {
-            Err(ControlError::invalid(
-                format!("optionalClaims.{token}[{index}].additionalProperties"),
-                "expected none, because only idtyp in an access token has one",
-            ))
-        };
+        let mut extensions = BTreeSet::new();
         for (index, claim) in self.optional_access_token_claims.iter().enumerate() {
-            if claim.name != AccessTokenClaim::Idtyp && !claim.additional_properties.is_empty() {
-                return without_effect(index, "accessToken");
-            }
+            let has_property = claim.name == ClaimName::Known(AccessTokenClaim::Idtyp);
+            claim
+                .check(self.app_id, has_property, &mut extensions)
+                .map_err(|error| error.within(&format!("optionalClaims.accessToken[{index}]")))?;
         }
         for (index, claim) in self.optional_id_token_claims.iter().enumerate() {
-            if !claim.additional_properties.is_empty() {
-                return without_effect(index, "idToken");
-            }
+            claim
+                .check(self.app_id, false, &mut extensions)
+                .map_err(|error| error.within(&format!("optionalClaims.idToken[{index}]")))?;
         }
         Ok(())
     }
@@ -604,13 +707,14 @@ impl Application {
     pub(crate) fn wants_claim(&self, name: AccessTokenClaim) -> bool {
         self.optional_access_token_claims
             .iter()
-            .any(|claim| claim.name == name)
+            .any(|claim| claim.name == ClaimName::Known(name))
     }
 
     /// Whether `idtyp` is also in access tokens of users.
     pub(crate) fn wants_idtyp_of_users(&self) -> bool {
         self.optional_access_token_claims.iter().any(|claim| {
-            claim.name == AccessTokenClaim::Idtyp && !claim.additional_properties.is_empty()
+            claim.name == ClaimName::Known(AccessTokenClaim::Idtyp)
+                && !claim.additional_properties.is_empty()
         })
     }
 
@@ -618,7 +722,28 @@ impl Application {
     pub(crate) fn wants_id_token_claim(&self, name: IdTokenClaim) -> bool {
         self.optional_id_token_claims
             .iter()
-            .any(|claim| claim.name == name)
+            .any(|claim| claim.name == ClaimName::Known(name))
+    }
+
+    /// The extensions that access tokens to the application show.
+    pub(crate) fn access_token_extensions(&self) -> impl Iterator<Item = &ExtensionName> {
+        let claims = self.optional_access_token_claims.iter();
+        claims.filter_map(OptionalClaim::extension)
+    }
+
+    /// The extensions that ID tokens to the application show.
+    pub(crate) fn id_token_extensions(&self) -> impl Iterator<Item = &ExtensionName> {
+        let claims = self.optional_id_token_claims.iter();
+        claims.filter_map(OptionalClaim::extension)
+    }
+
+    /// The claim `aud` of an access token for which the request named the
+    /// application with `identifier`.
+    pub(crate) fn audience(&self, identifier: &str) -> String {
+        match self.token_version {
+            TokenVersion::V1 => identifier.to_owned(),
+            TokenVersion::V2 => self.app_id.to_string(),
+        }
     }
 
     pub(crate) fn view(&self, secrets: &Secrets, owners: Vec<ObjectId>) -> ApplicationView<'_> {
@@ -665,6 +790,7 @@ impl Application {
                 },
                 permission_scopes: &self.permission_scopes,
                 pre_authorized_applications: &self.pre_authorized_applications,
+                accept_mapped_claims: self.accepts_mapped_claims,
             },
             app_roles: &self.app_roles,
             group_membership_claims: self.group_membership_claims,
@@ -1074,6 +1200,7 @@ struct ApiView<'a> {
     #[serde(rename = "oauth2PermissionScopes")]
     permission_scopes: &'a [PermissionScope],
     pre_authorized_applications: &'a [PreAuthorizedApplication],
+    accept_mapped_claims: bool,
 }
 
 #[derive(Serialize)]
@@ -1090,6 +1217,7 @@ pub(crate) struct ServicePrincipalSpec {
     pub(crate) id: Option<Guid>,
     account_enabled: Property<bool>,
     app_role_assignment_required: Property<bool>,
+    claims_mapping_policies: Property<Vec<Object<PolicySpec>>>,
     owners: Property<Vec<Guid>>,
     created_date_time: Property<String>,
     deleted_date_time: Property<String>,
@@ -1104,16 +1232,18 @@ pub(crate) struct ServicePrincipal {
     pub(crate) app_role_assignment_required: bool,
     /// Whether the application gets tokens, and others get tokens for it.
     pub(crate) account_enabled: bool,
+    pub(crate) claims_mapping_policy: Option<ClaimsMappingPolicy>,
     pub(crate) lifetime: Lifetime,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct ServicePrincipalView {
+pub(crate) struct ServicePrincipalView<'a> {
     app_id: ClientId,
     id: ObjectId,
     account_enabled: bool,
     app_role_assignment_required: bool,
+    claims_mapping_policies: &'a [ClaimsMappingPolicy],
     owners: Vec<ObjectId>,
     #[serde(flatten)]
     lifetime: Lifetime,
@@ -1153,9 +1283,10 @@ impl ServicePrincipal {
             id,
             app_role_assignment_required: false,
             account_enabled: true,
+            claims_mapping_policy: None,
             lifetime: Lifetime::new(now),
         };
-        principal.apply(&spec);
+        principal.apply(spec)?;
         Ok(principal)
     }
 
@@ -1177,11 +1308,11 @@ impl ServicePrincipal {
         refuse_change("id", spec.id, self.id.0)?;
         self.lifetime.refuse_change(&spec.take_times())?;
         let mut principal = self.clone();
-        principal.apply(&spec);
+        principal.apply(spec)?;
         Ok(principal)
     }
 
-    fn apply(&mut self, spec: &ServicePrincipalSpec) {
+    fn apply(&mut self, spec: ServicePrincipalSpec) -> Result<(), ControlError> {
         spec.app_role_assignment_required
             .apply_to(&mut self.app_role_assignment_required);
         match spec.account_enabled {
@@ -1189,14 +1320,36 @@ impl ServicePrincipal {
             Property::Null => self.account_enabled = true,
             Property::Set(enabled) => self.account_enabled = enabled,
         }
+        match spec.claims_mapping_policies {
+            Property::Absent => {}
+            Property::Null => self.claims_mapping_policy = None,
+            Property::Set(policies) => {
+                const FIELD: &str = "claimsMappingPolicies";
+                if policies.len() > 1 {
+                    return Err(ControlError::invalid(FIELD, "expected at most one policy"));
+                }
+                if self.app_id == MICROSOFT_GRAPH && !policies.is_empty() {
+                    return Err(ControlError::invalid(
+                        FIELD,
+                        "expected none, because Microsoft Graph accepts no policy",
+                    ));
+                }
+                self.claims_mapping_policy = each(FIELD, policies, |Object(policy)| {
+                    ClaimsMappingPolicy::from_spec(policy)
+                })?
+                .pop();
+            }
+        }
+        Ok(())
     }
 
-    pub(crate) fn view(&self, owners: Vec<ObjectId>) -> ServicePrincipalView {
+    pub(crate) fn view(&self, owners: Vec<ObjectId>) -> ServicePrincipalView<'_> {
         ServicePrincipalView {
             app_id: self.app_id,
             id: self.id,
             account_enabled: self.account_enabled,
             app_role_assignment_required: self.app_role_assignment_required,
+            claims_mapping_policies: self.claims_mapping_policy.as_slice(),
             owners,
             lifetime: self.lifetime,
         }

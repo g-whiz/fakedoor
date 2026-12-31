@@ -265,7 +265,15 @@ impl Redemption<'_> {
             graph_scopes.contains(&name)
                 && (self.requested.oidc.contains(&name) || self.grant.scopes.oidc.contains(&name))
         };
-        let id_token = is_wanted("openid").then(|| {
+        let has_id_token = is_wanted("openid");
+        tenant.check_claims_mapping(
+            target.resource,
+            &target.resource.audience(target.identifier),
+        )?;
+        if has_id_token {
+            tenant.check_claims_mapping(client, &client.app_id.to_string())?;
+        }
+        let id_token = has_id_token.then(|| {
             Identification {
                 client,
                 delegator,

@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Approved |
-| Date | 2026-12-30 |
+| Date | 2026-12-31 |
 | Applies to | The order in which the emulator is built |
 
 ## Abstract
@@ -14,7 +14,7 @@ This document orders the work on the emulator. Phase one makes it complete enoug
 
 An agent reads this document to learn the order of the milestones and what each must prove. The issues on GitHub hold the status of each feature and what is planned next, an owner decision of 2026-12-29. The designs are in `docs/design/architecture.md`, `docs/design/protocol.md`, `docs/design/provisioning.md`, `docs/design/graph.md`, and `docs/design/sample-data.md`. Project Status in `AGENTS.md` records what exists.
 
-The order of the two phases is an owner decision of 2026-12-24. The place of Microsoft Graph in phase two and the order of its items are owner decisions of 2026-12-29 and 2026-12-30 (Section 5). The milestones, the order among items 9 to 18 of phase two, and the numbers in the exit criteria are proposals.
+The order of the two phases is an owner decision of 2026-12-24. The place of Microsoft Graph in phase two and the order of its items are owner decisions of 2026-12-29 and 2026-12-30, and the place of item 17 is one of 2026-12-31 (Section 5). The milestones, the order among the other items from 9 to 18 of phase two, and the numbers in the exit criteria are proposals.
 
 ## 2. Terminology
 
@@ -117,9 +117,18 @@ Exit criteria:
 
 The owner decided on 2026-12-29 that Microsoft Graph comes first in phase two, and that the Microsoft infrastructure that can be queried through it gets a reasonably realistic mock wherever that is reasonable. On 2026-12-30, the owner approved the division of this work into items 1 to 8 and their order, and decided that all of them come before item 9. The owner looks at the order again after item 2.
 
+On 2026-12-31, the owner moved item 17 forward. The work goes in this order:
+
+1. Item 1, and the reads of users and groups of item 2.
+2. Custom claims, the first part of item 17.
+3. The v1.0 endpoints, the second part of item 17.
+4. The rest of item 2, and then the other items in the order of their numbers.
+
+Item 17 keeps its number, because other sections and documents cite items by number.
+
 Evidence and difficulty are judgements from the published sources.
 
-| Order | Item | Why at this place | Evidence | Difficulty |
+| Item | Contents | Why at this place | Evidence | Difficulty |
 | --- | --- | --- | --- | --- |
 | 1 | Microsoft Graph, foundation: addresses, authorization, permissions, query options, errors, and batches | Every other Graph item needs it | Good for the formats, thin for error texts | Medium |
 | 2 | Microsoft Graph, directory: users, groups, membership, applications, service principals, grants, and the organization, then delta and optional replication lag. Assignment of built-in directory roles to users. | Lets an application read the directory and resolve a group overage. A delegated write needs a role. | Very good for reads, good for the rest | Medium to high. Filter support varies by property. |
@@ -137,10 +146,10 @@ Evidence and difficulty are judgements from the published sources.
 | 14 | Workload identity federation, managed identity endpoints, and agent identity flows | Replaces secrets in deployed workloads | Good. Federation error codes come from captures. | Medium. Fixed paths and addresses. |
 | 15 | SAML sign-in and logout, and front-channel logout | Serves older enterprise applications | Good for sign-in, partial for logout | High. XML signatures. |
 | 16 | Conditional Access and CAE outcomes | Injected codes from phase one already cover the token endpoint | Thin for errors, good for the claims challenge | Low as injected outcomes |
-| 17 | v1.0 endpoints, and claims mapping policies | Serves older applications and those that customize claims | Partial | Medium |
+| 17 | Custom claims: directory extensions, claims mapping policies, and `xms_edov`. Then the v1.0 endpoints. Custom claims providers and claims transformations come later, without a place in the order yet. | Comes directly after the reads of users and groups of item 2, by the owner decision above. Serves applications that customize claims, and older ones. | Good for the configuration of custom claims, thin for errors and value types. Partial for the v1.0 endpoints. | Medium |
 | 18 | External ID | A separate product with its own hosts and API | Partial | Medium |
 
-`docs/design/graph.md` specifies items 1 and 2, and says what each of the items 3 to 8 contains. `docs/design/sample-data.md` specifies a sample organization that starts with item 2 and grows with each workload, and a program that generates others.
+`docs/design/graph.md` specifies items 1 and 2, and says what each of the items 3 to 8 contains. Section 10.8 of `docs/design/protocol.md` specifies the custom claims of item 17. `docs/design/sample-data.md` specifies a sample organization that starts with item 2 and grows with each workload, and a program that generates others.
 
 ## 6. Out of Scope
 
@@ -196,6 +205,14 @@ These rows belong to items of phase two, so "Used from" names the item of Sectio
 | 34 | What the basic permissions for users and groups hide, what a filter on a hidden property gives, whether `Directory.ReadWrite.All` can change `passwordProfile`, and which permissions work that Microsoft's lists leave out | Item 1 | Applications with few permissions |
 | 35 | The context of `/me`, and how `request-id` and `client-request-id` relate | Item 1 | Clients that compare these values |
 | 36 | Which passwords are weak, for which objects `mailNickname` is unique, and the error for a foreign domain in `userPrincipalName` | Item 2 | Tools that create users and groups |
+| 37 | `extn.{name}` is an array with one text in access tokens of both versions and in ID tokens, and is absent without a value | Item 17 | Applications that read a directory extension |
+| 38 | AADSTS50146 and AADSTS501461 come from the token endpoint with `invalid_request` and HTTP 400, and the policy of the client gives AADSTS50146 also when only an ID token follows it | Item 17 | Applications with a claims mapping policy |
+| 39 | A claims mapping policy on the API applies to client credentials, with its checks and its constants | Item 17 | Services that call such an API |
+| 40 | A policy that names a restricted claim is refused, and the claim is not dropped silently | Item 17 | Tools that create policies |
+| 41 | A mapped claim is a text, and `name`, `given_name`, and `family_name` keep their usual value when the mapped attribute has none | Item 17 | Applications that read a mapped claim |
+| 42 | `xms_edov` is absent, and not `false`, for an email domain that is not verified | Item 17 | Applications that link accounts by email address |
+| 43 | What Microsoft Graph answers to an unknown name in `optionalClaims`, which the emulator refuses as a known deviation | Item 17 | Tools that configure applications |
+| 44 | Which claims a policy leaves out when `IncludeBasicClaimSet` is `false`, a value that the emulator refuses as a known deviation | Item 17 | Applications whose policy leaves out the basic claims |
 
 `docs/design/protocol.md`, `docs/design/provisioning.md`, and `docs/design/graph.md` hold the evidence record of each behaviour.
 
@@ -220,7 +237,7 @@ A free tenant leaves the rest open. A Conditional Access policy for row 13, and 
 
 Row 14 needs a load that would disturb the service, and row 16 needs an agent identity. No command asks for row 15 yet, because it needs one more sign-in.
 
-No command covers rows 22 to 36. The owner allows such a command, under the condition in Section 1 of `docs/design/graph.md`.
+No command covers rows 22 to 44. For rows 22 to 36, the owner allows such a command, under the condition in Section 1 of `docs/design/graph.md`.
 
 ## 8. Open Questions
 

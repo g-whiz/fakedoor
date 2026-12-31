@@ -99,7 +99,7 @@ Each object belongs to one tenant, and its identifier is unique only within that
 | User | `id`, `userPrincipalName` | The properties in the next table, `amr`, and the time of the last session revocation |
 | Group | `id` | `displayName`, `description`, `mailNickname`, `securityEnabled`, `mailEnabled`, `owners`, users and nested groups as members |
 | Application | `appId`, the client ID | `id`, `owners`, and the properties in the next table |
-| Service principal | `appId` | `id`, `accountEnabled` (`true` by default), `appRoleAssignmentRequired`, `owners` |
+| Service principal | `appId` | `id`, `accountEnabled` (`true` by default), `appRoleAssignmentRequired`, `owners`, and `claimsMappingPolicies` with at most one policy |
 | App role assignment | `id` | `principalId`, `resourceId`, `appRoleId`, `createdDateTime` |
 | Assignment of a directory role | `id` | `principalId`, `roleDefinitionId` |
 | Grant | `id` | `clientId`, `resourceId`, `consentType`, `principalId`, `scope` |
@@ -116,17 +116,19 @@ Each object belongs to one tenant, and its identifier is unique only within that
 | User, identity | `id`, `userPrincipalName`, `mailNickname`, `accountEnabled` (`true` by default), `userType`, `employeeId` |
 | User, profile | `displayName`, `givenName`, `surname`, `mail`, `jobTitle`, `department`, `companyName`, `officeLocation`, `manager`, `preferredLanguage` |
 | User, contact | `streetAddress`, `city`, `state`, `postalCode`, `country`, `usageLocation`, `businessPhones`, `mobilePhone`, `otherMails` |
+| User, directory extensions | `extension_{appId}_{name}`, where `{appId}` is a client ID without hyphens |
 | Application, identity | `displayName`, `identifierUris`, `signInAudience` |
 | Application, redirect URIs | `web.redirectUris`, `publicClient.redirectUris`, `spa.redirectUris` |
 | Application, credentials | `passwordCredentials` with `secretText`, and `keyCredentials`, each with `displayName`, `startDateTime`, and an optional `endDateTime`. The times have whole seconds, so a fraction is left out. A secret without `endDateTime` never expires. |
-| Application, as an API | `api.requestedAccessTokenVersion`, `api.oauth2PermissionScopes`, `api.preAuthorizedApplications`, `appRoles` |
-| Application, claims | `groupMembershipClaims`, `optionalClaims.accessToken`, and `optionalClaims.idToken`, such as `idtyp` with `include_user_token` |
+| Application, as an API | `api.requestedAccessTokenVersion`, `api.oauth2PermissionScopes`, `api.preAuthorizedApplications`, `api.acceptMappedClaims` (`false` by default), `appRoles` |
+| Application, claims | `groupMembershipClaims`, `optionalClaims.accessToken`, and `optionalClaims.idToken`, such as `idtyp` with `include_user_token`. An entry can also have `source` and `essential`. |
 | Application, as a client | `requiredResourceAccess`, the permissions that `.default` asks consent for |
 | Application, emulator only | `accessTokenLifetimeSeconds` (600 to 86,399, or absent for a random lifetime) and `autoApproveUser` |
 
 - A user, a group, an application, and a service principal also have `createdDateTime` and `deletedDateTime`, by the emulated clock. The emulator sets both. A create accepts a valid `createdDateTime` without using it, and only `null` for `deletedDateTime`. An update accepts only the value that a response shows. A `hint` shows the start of a secret, and a request without `secretText` can repeat it only with the right value.
 - `owners` lists the `id` of each user and each service principal that owns the object. A create sets it, and an update replaces it. Section 10.2 of `docs/design/graph.md` has the rules for the other properties that Microsoft Graph needs.
 - `mailNickname` of a user defaults to the local part of `userPrincipalName`, and `manager` holds the `id` of a user. An empty text counts as absent.
+- Section 10.8 of `docs/design/protocol.md` has the rules for directory extensions, `api.acceptMappedClaims`, `claimsMappingPolicies`, and `source` and `essential` in `optionalClaims`.
 - `userPrincipalName` is unique in the tenant without regard to case. Its domain can be one that the tenant does not list.
 - The path of a group shows and changes its members one by one. Only the body that creates a group can also list them, as IDs in `members`.
 - An app role assignment names a user, a group, or a service principal in `principalId`. An assignment to a group counts for its direct members only (Documented, [ASSIGN]). An application without app roles accepts an assignment of the role `00000000-0000-0000-0000-000000000000` (Documented, [ASSIGN]). Microsoft Graph has app roles, so that role is an error for it (Assumed, because no source shows such an assignment).
@@ -335,6 +337,7 @@ Token minting signs whatever claims the test asks for, including an expired toke
 | `claims` | Claims with any JSON value. Each replaces or adds a claim, and `null` removes one. |
 
 - Without `claims`, the token has the claims of Section 10 of `docs/design/protocol.md` for these parties, at the emulated time. An application counts as authenticated with a secret if it has one, else with a certificate if it has one, and else as a public client. Section 10.7 of `docs/design/protocol.md` gives the value for an agent identity.
+- These claims include the custom claims of Section 10.8 of `docs/design/protocol.md`. The two conditions of its Section 10.8.7 for a claims mapping policy do not apply, because a test asks for the token itself.
 - A delegated token has the scopes that are granted, and a new `sid` that belongs to no session. It has no `scp` without a grant, and no `ipaddr`. For Microsoft Graph, a missing grant is an error unless `claims` has `scp`, because Graph takes a token without `scp` for one of an application.
 - Minting is no sign-in, so a user who is disabled or whose sessions were revoked still gets a token. A deleted user is an error.
 - In `claims`, a whole number from -2^63 to 2^64 - 1 stays exact. Any other number, and `-0`, becomes a 64-bit floating-point number, so `1e3` arrives as `1000.0` and `-0` as `-0.0`. Only a number that is too large for a 64-bit floating-point number is an error.
@@ -488,6 +491,8 @@ These defaults are proposed and have not been measured. A deleted object counts 
 | `userPrincipalName` | 1,024 bytes, so that `login_hint` reaches every user | The control API returns an error, or the start fails |
 | Slashes in the value of a scope | 15, because a request does not show where the resource ends. The value cannot end with `/.default` either, which names all scopes of an API (a design choice), or start with a dot (Documented, [SCOPE]). | The control API returns an error, or the start fails |
 | Domains of a tenant | 1,000 | The control API returns an error |
+| Directory extensions of a user | 100, each with a value of at most 1 KiB | The control API returns an error, or the start fails |
+| Definition of a claims mapping policy | 64 KiB, with at most 50 entries in `ClaimsSchema` and 1 KiB for each constant | The control API returns an error, or the start fails |
 | Names and permissions in a log entry | 20 recognized names, 20 others, 10 scopes, and 10 application permissions | The rest is counted in `omittedParameters`, `omittedScopes`, and `omittedRoles` |
 | Text in a log entry | 256 bytes for each path, scope, or other value | The text is cut and ends in `...` |
 | Names from the input in an error of the control API | 256 bytes for the field, and 1,024 for the reason | The text is cut and ends in `...` |
@@ -509,6 +514,8 @@ These defaults are proposed and have not been measured. A deleted object counts 
 | Paths and bodies of the requests in a run report | 16 MiB | A body that exceeds it is left out, a path is cut after 256 characters, and the report says so |
 | Identifier that a provisioning target gives to a resource | 1 KiB | The object fails, as Section 11 of `docs/design/provisioning.md` says |
 | Response body from a provisioning target | 1 MiB | A transport failure, as Section 11 of `docs/design/provisioning.md` says |
+
+A claims mapping policy can make a token larger than the default of `--max-body-bytes`. The emulator then answers a request that sends the token in its body, such as On-Behalf-Of, with HTTP 413.
 
 At the limit of connections, everything waits, including `/health`. A connection whose client does nothing closes after 60 s, so this is how long idle clients can hold up another one.
 

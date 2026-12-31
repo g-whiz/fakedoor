@@ -15,7 +15,7 @@ use crate::support::{API, Answer, CLIENT, SECRET, TENANT, TestServer};
 use crate::token::{parts, validate_token};
 
 pub(crate) const ON_BEHALF_OF: &str = "urn:ietf:params:oauth:grant-type:jwt-bearer";
-const BILLING: &str = "77777777-8888-4999-8aaa-bbbbbbbbbbbb";
+pub(crate) const BILLING: &str = "77777777-8888-4999-8aaa-bbbbbbbbbbbb";
 const ARCHIVE: &str = "88888888-9999-4aaa-8bbb-cccccccccccc";
 const GRAPH: &str = "00000003-0000-0000-c000-000000000000";
 const PASSWORD: &str = "api-secret";
@@ -28,7 +28,7 @@ fn principal(number: usize) -> String {
 /// The seed with a chain of APIs: Orders of version 2.0, then Billing of
 /// version 1.0, then Archive of version 2.0. Each may call the next one, and
 /// Archive may call Orders.
-fn seed_with_chain() -> Value {
+pub(crate) fn seed_with_chain() -> Value {
     let mut seed = seed_with_public_client();
     let tenant = &mut seed["tenants"][0];
     tenant["applications"][1]["passwordCredentials"] = json!([{"secretText": PASSWORD}]);
@@ -61,7 +61,11 @@ async fn started() -> TestServer {
 
 /// Exchanges a token as the Orders API for one to Billing, with `changes` to
 /// the parameters.
-async fn on_behalf_of(server: &TestServer, assertion: &str, changes: &[(&str, &str)]) -> Answer {
+pub(crate) async fn on_behalf_of(
+    server: &TestServer,
+    assertion: &str,
+    changes: &[(&str, &str)],
+) -> Answer {
     let grant = [
         ("grant_type", ON_BEHALF_OF),
         ("requested_token_use", "on_behalf_of"),

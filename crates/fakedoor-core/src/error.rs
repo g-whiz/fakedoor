@@ -112,6 +112,8 @@ pub(crate) enum Aadsts {
     },
     EmptyScope,
     UserDisabled,
+    OwnSigningKeyMissing,
+    MappedClaimsForOtherAudience,
     WrongReplyAddress {
         actual: String,
         provided: String,
@@ -219,6 +221,10 @@ impl Aadsts {
             }
             Self::EmptyScope => (catalogue::EMPTY_SCOPE, vec![]),
             Self::UserDisabled => (catalogue::USER_DISABLED, vec![]),
+            Self::OwnSigningKeyMissing => (catalogue::OWN_SIGNING_KEY_MISSING, vec![]),
+            Self::MappedClaimsForOtherAudience => {
+                (catalogue::MAPPED_CLAIMS_FOR_OTHER_AUDIENCE, vec![])
+            }
             Self::WrongReplyAddress { actual, provided } => (
                 catalogue::WRONG_REPLY_ADDRESS,
                 vec![("actual", actual.clone()), ("provided", provided.clone())],

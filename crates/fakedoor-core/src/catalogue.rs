@@ -492,8 +492,22 @@ pub(crate) const TOKEN_WITHOUT_USER: Entry = Entry::new(
     "Application '{client}' is not allowed to make application on-behalf-of calls.",
 );
 
+pub(crate) const OWN_SIGNING_KEY_MISSING: Entry = Entry::new(
+    50146,
+    "invalid_request",
+    400,
+    "This app is required to be configured with an app-specific signing key. It's either not configured with one, or the key has expired or isn't yet valid. Please contact the owner of the application.",
+);
+
+pub(crate) const MAPPED_CLAIMS_FOR_OTHER_AUDIENCE: Entry = Entry::new(
+    501_461,
+    "invalid_request",
+    400,
+    "AcceptMappedClaims is only supported for a token audience matching the application GUID or an audience within the tenant's verified domains. Either change the resource identifier, or use an application-specific signing key.",
+);
+
 /// The errors with a JSON response.
-const JSON_ERRORS: [Entry; 54] = [
+const JSON_ERRORS: [Entry; 56] = [
     CLIENT_DISABLED,
     RESOURCE_DISABLED,
     USER_NOT_ASSIGNED,
@@ -542,6 +556,8 @@ const JSON_ERRORS: [Entry; 54] = [
     TOKEN_WITHOUT_USER,
     CREDENTIAL_PARAMETER_MISSING,
     CROSS_ORIGIN_REDEMPTION,
+    OWN_SIGNING_KEY_MISSING,
+    MAPPED_CLAIMS_FOR_OTHER_AUDIENCE,
     Entry::with_suberror(
         50076,
         ["invalid_grant", "basic_action"],

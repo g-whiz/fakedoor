@@ -61,7 +61,7 @@ async fn properties_and_owners_of_the_seed_are_shown() {
         .read(&format!("/servicePrincipals/{CLIENT}"))
         .await;
     let expected = json!({"id": object(5), "appId": CLIENT, "accountEnabled": true,
-        "appRoleAssignmentRequired": false, "createdDateTime": SOME_TIME,
+        "appRoleAssignmentRequired": false, "claimsMappingPolicies": [], "createdDateTime": SOME_TIME,
         "deletedDateTime": null, "owners": [object(1)]});
     assert_eq!(with_marked_times(principal), expected);
 }

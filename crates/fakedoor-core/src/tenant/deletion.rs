@@ -389,12 +389,14 @@ impl Tenant {
 /// The names of the properties of which `old` and `new`, two forms of one
 /// object, have different values.
 pub(super) fn changed_properties<T: Serialize>(old: &T, new: &T) -> Vec<String> {
-    let old = json_value(old);
-    let Value::Object(new) = json_value(new) else {
+    let (Value::Object(mut old), Value::Object(new)) = (json_value(old), json_value(new)) else {
         return Vec::new();
     };
-    new.into_iter()
-        .filter(|(name, value)| old.get(name) != Some(value))
+    let mut changed: Vec<_> = new
+        .into_iter()
+        .filter(|(name, value)| old.remove(name).as_ref() != Some(value))
         .map(|(name, _)| name)
-        .collect()
+        .collect();
+    changed.extend(old.into_iter().map(|(name, _)| name));
+    changed
 }

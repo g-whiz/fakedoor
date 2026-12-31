@@ -14,6 +14,10 @@ mod code;
 #[cfg(test)]
 mod control;
 #[cfg(test)]
+mod custom_claims;
+#[cfg(test)]
+mod custom_claims_settings;
+#[cfg(test)]
 mod directory;
 #[cfg(test)]
 mod directory_properties;

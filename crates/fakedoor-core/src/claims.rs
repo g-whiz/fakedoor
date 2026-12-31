@@ -1,5 +1,6 @@
 //! The claims of access tokens and ID tokens.
 
+use std::iter;
 use std::net::IpAddr;
 
 use serde::Serialize;
@@ -7,6 +8,7 @@ use serde_json::{Map, Value};
 
 use crate::client_auth::ClientAuthentication;
 use crate::entropy::Generator;
+use crate::extension::ExtensionName;
 use crate::id::{ClientId, Guid, ObjectId, TenantId};
 use crate::keys::SigningKey;
 use crate::model::{AccessTokenClaim, Application, IdTokenClaim, TokenVersion};
@@ -190,6 +192,49 @@ struct AccessTokenClaims {
     ver: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     xms_cc: Option<[&'static str; 1]>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    xms_edov: Option<bool>,
+    #[serde(flatten)]
+    custom: Map<String, Value>,
+}
+
+/// The claim `xms_edov` of a token with the claim `email`, if it is wanted.
+fn email_domain_verified(tenant: &Tenant, email: Option<&str>, is_wanted: bool) -> Option<bool> {
+    let (_, domain) = email?.rsplit_once('@')?;
+    (is_wanted && tenant.settings.has_domain(domain)).then_some(true)
+}
+
+/// The claims from `extensions` of the user and from the policy for
+/// `application`, whose settings the token follows.
+fn custom_claims<'a>(
+    tenant: &Tenant,
+    application: &Application,
+    user: Option<&User>,
+    extensions: impl Iterator<Item = &'a ExtensionName>,
+) -> Map<String, Value> {
+    let mut claims: Map<_, _> = extensions
+        .filter_map(|name| {
+            let value = user?.extensions.get(name)?;
+            Some((name.claim(), Value::from([value.as_str()])))
+        })
+        .collect();
+    if let Some(policy) = tenant.claims_mapping_policy(application.app_id) {
+        claims.extend(policy.claims(user));
+    }
+    claims
+}
+
+/// Removes the claims `name`, `given_name`, and `family_name`, in this order,
+/// that `custom` has too. A policy can replace no other claim.
+fn drop_replaced(custom: &Map<String, Value>, claims: [&mut Option<String>; 3]) {
+    for (name, claim) in ["name", "given_name", "family_name"]
+        .into_iter()
+        .zip(claims)
+    {
+        if custom.contains_key(name) {
+            *claim = None;
+        }
+    }
 }
 
 impl Grant<'_> {
@@ -214,10 +259,7 @@ impl Grant<'_> {
             .min(self.most_seconds.unwrap_or(u32::MAX));
         let has_capability = self.has_capability && self.wants(AccessTokenClaim::XmsCc);
         let mut claims = AccessTokenClaims {
-            aud: match version {
-                TokenVersion::V1 => self.identifier.to_owned(),
-                TokenVersion::V2 => self.resource.app_id.to_string(),
-            },
+            aud: self.resource.audience(self.identifier),
             iss,
             times: Times::new(now, expires_in),
             acr: None,
@@ -248,6 +290,8 @@ impl Grant<'_> {
             uti: randomness.uti,
             ver: if v1 { "1.0" } else { "2.0" },
             xms_cc: has_capability.then_some(["cp1"]),
+            xms_edov: None,
+            custom: Map::new(),
         };
         match &self.subject {
             Subject::Client(principal) => {
@@ -255,12 +299,32 @@ impl Grant<'_> {
                 claims.idtyp = self.wants(AccessTokenClaim::Idtyp).then_some("app");
                 claims.oid = Some(*principal);
                 claims.sub = principal.0.to_string();
+                claims.custom = custom_claims(tenant, self.resource, None, iter::empty());
             }
             Subject::User { delegator, scopes } => {
                 self.describe_user(&mut claims, *delegator, version);
                 claims.groups = tenant.group_claims(delegator.user.id, self.resource);
                 claims.scp = Some(scopes.clone()).filter(|scopes| !scopes.is_empty());
                 claims.sub = tenant.subject(delegator.user.id, self.resource.app_id);
+                claims.xms_edov = email_domain_verified(
+                    tenant,
+                    claims.email.as_deref(),
+                    self.wants(AccessTokenClaim::XmsEdov),
+                );
+                claims.custom = custom_claims(
+                    tenant,
+                    self.resource,
+                    Some(delegator.user),
+                    self.resource.access_token_extensions(),
+                );
+                drop_replaced(
+                    &claims.custom,
+                    [
+                        &mut claims.name,
+                        &mut claims.given_name,
+                        &mut claims.family_name,
+                    ],
+                );
             }
         }
         AccessToken {
@@ -387,6 +451,10 @@ pub(crate) struct IdToken {
     upn: Option<String>,
     uti: String,
     ver: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    xms_edov: Option<bool>,
+    #[serde(flatten)]
+    custom: Map<String, Value>,
 }
 
 /// The decisions about an ID token.
@@ -413,13 +481,17 @@ impl Identification<'_> {
         let name = || user.principal_name.clone();
         let has_email = self.delegator.has("email") || wants(IdTokenClaim::Email);
         let has_auth_time = self.wants_auth_time || wants(IdTokenClaim::AuthTime);
-        IdToken {
+        let email = user.profile.mail.clone().filter(|_| has_email);
+        let xms_edov =
+            email_domain_verified(tenant, email.as_deref(), wants(IdTokenClaim::XmsEdov));
+        let extensions = self.client.id_token_extensions();
+        let mut token = IdToken {
             aud: self.client.app_id,
             iss: issuer,
             times: Times::new(now, ID_TOKEN_LIFETIME_SECONDS),
             aio: randomness.aio,
             auth_time: has_auth_time.then_some(sign_in.time.as_seconds()),
-            email: user.profile.mail.clone().filter(|_| has_email),
+            email,
             family_name: user
                 .profile
                 .surname
@@ -445,7 +517,18 @@ impl Identification<'_> {
             upn: wants(IdTokenClaim::Upn).then(name),
             uti: randomness.uti,
             ver: "2.0",
-        }
+            xms_edov,
+            custom: custom_claims(tenant, self.client, Some(user), extensions),
+        };
+        drop_replaced(
+            &token.custom,
+            [
+                &mut token.name,
+                &mut token.given_name,
+                &mut token.family_name,
+            ],
+        );
+        token
     }
 }
 

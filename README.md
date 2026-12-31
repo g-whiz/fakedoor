@@ -102,6 +102,7 @@ By default, both Compose files use a `fakedoor` image that you build yourself wi
 | --- | --- |
 | Sign-in | The authorization code flow with Proof Key for Code Exchange (PKCE), a login page and a consent page, sessions, and logout. Auto-approve signs a user in without a browser. |
 | Tokens | Client credentials, refresh tokens with rotation, ID tokens, and access tokens of version 1.0 and 2.0. Clients authenticate with a secret or a signed assertion. |
+| Custom claims | Directory extensions of a user, claims from a claims mapping policy, and `xms_edov`, in ID tokens and access tokens. They are not in the published image yet. |
 | Groups | The groups of a user in the token, or the overage claims for a user in more than 200 groups |
 | On-Behalf-Of | An API that exchanges the token of a user for a token to another API, also in chains |
 | Provisioning | Cycles and on-demand runs that send users and groups to your System for Cross-domain Identity Management (SCIM) service |
@@ -131,13 +132,14 @@ The request after that succeeds again. [Section 8 of the architecture](docs/desi
 
 Microsoft Graph is being built and is not in the published image. The directory comes first, with users, groups, and applications. Teams, mail, calendars, and files follow.
 
+The v1.0 endpoints come next, before the rest of Microsoft Graph.
+
 These larger items come after Microsoft Graph:
 
 - Sign-in for single-page applications, the device code flow, and the implicit and hybrid flows
 - The `common` and `organizations` endpoints, multi-tenant applications, and guests
 - Workload identity federation and managed identities
 - Security Assertion Markup Language (SAML) sign-in
-- The v1.0 endpoints
 
 A request for a feature that is known but not emulated gets HTTP 400 with an error that names the feature, and never a guessed answer. A Conditional Access policy engine is out of scope, but a fault can inject its errors.
 

@@ -23,7 +23,8 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::agent::{AgentIdentity, AgentIdentitySpec};
-use crate::base_url::is_dns_name;
+use crate::base_url::{HTTPS_PORT, is_dns_name, split_authority};
+use crate::claims_mapping::ClaimsMappingPolicy;
 use crate::codes::Codes;
 use crate::control::{ControlError, ControlErrorCode, List, Object, Property, json_value};
 use crate::directory_role::{RoleAssignment, RoleAssignmentSpec};
@@ -132,6 +133,12 @@ pub(crate) struct Settings {
 }
 
 impl Settings {
+    pub(crate) fn has_domain(&self, domain: &str) -> bool {
+        self.domains
+            .iter()
+            .any(|known| known.eq_ignore_ascii_case(domain))
+    }
+
     fn new(domains: Vec<String>, v1_issuer: Option<String>) -> Result<Self, ControlError> {
         if domains.len() > MOST_DOMAINS {
             return Err(ControlError::new(
@@ -937,11 +944,14 @@ impl Tenant {
         Ok(())
     }
 
-    pub(super) fn principal_view(&self, principal: &ServicePrincipal) -> ServicePrincipalView {
+    pub(super) fn principal_view<'a>(
+        &self,
+        principal: &'a ServicePrincipal,
+    ) -> ServicePrincipalView<'a> {
         principal.view(self.owners(principal.id))
     }
 
-    pub(crate) fn service_principals(&self) -> List<ServicePrincipalView> {
+    pub(crate) fn service_principals(&self) -> List<ServicePrincipalView<'_>> {
         List {
             value: self
                 .service_principals
@@ -958,6 +968,52 @@ impl Tenant {
         self.service_principals
             .get(&app_id)
             .ok_or_else(|| ControlError::not_found("service principal"))
+    }
+
+    /// The policy for the tokens that follow the settings of `app_id`.
+    pub(crate) fn claims_mapping_policy(&self, app_id: ClientId) -> Option<&ClaimsMappingPolicy> {
+        self.service_principals
+            .get(&app_id)?
+            .claims_mapping_policy
+            .as_ref()
+    }
+
+    /// Fails if `application` has a policy that cannot apply to a token with
+    /// the claim `aud` of `audience`.
+    pub(crate) fn check_claims_mapping(
+        &self,
+        application: &Application,
+        audience: &str,
+    ) -> Result<(), Aadsts> {
+        if self.claims_mapping_policy(application.app_id).is_none() {
+            return Ok(());
+        }
+        if !application.accepts_mapped_claims {
+            return Err(Aadsts::OwnSigningKeyMissing);
+        }
+        if Guid::parse(audience) == Some(application.app_id.0) || self.is_on_own_domain(audience) {
+            Ok(())
+        } else {
+            Err(Aadsts::MappedClaimsForOtherAudience)
+        }
+    }
+
+    /// Whether the host of `uri` is a domain of the tenant or a subdomain.
+    fn is_on_own_domain(&self, uri: &str) -> bool {
+        let Some((scheme, rest)) = uri.split_once("://") else {
+            return false;
+        };
+        let has_scheme = scheme
+            .bytes()
+            .all(|byte| byte.is_ascii_alphanumeric() || b"+-.".contains(&byte));
+        let Some((host, _, _)) = split_authority(rest, HTTPS_PORT).filter(|_| has_scheme) else {
+            return false;
+        };
+        self.settings.has_domain(&host)
+            || host
+                .match_indices('.')
+                .filter_map(|(dot, _)| host.get(dot + 1..))
+                .any(|parent| self.settings.has_domain(parent))
     }
 
     /// The service principal with the object ID `id`, unless it is deleted.
@@ -1219,7 +1275,7 @@ pub(crate) struct CreatedTenantView<'a> {
     users: Vec<UserView<'a>>,
     groups: Vec<GroupView<'a>>,
     applications: Vec<ApplicationView<'a>>,
-    service_principals: Vec<ServicePrincipalView>,
+    service_principals: Vec<ServicePrincipalView<'a>>,
     app_role_assignments: Vec<&'a AppRoleAssignment>,
     #[serde(rename = "oauth2PermissionGrants")]
     permission_grants: Vec<PermissionGrantView>,

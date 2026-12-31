@@ -331,6 +331,7 @@ fn client_credentials(tenant: &mut Tenant, request: &TokenRequest<'_>) -> Result
         }
         .into());
     }
+    tenant.check_claims_mapping(resource, &resource.audience(identifier))?;
     let grant = Grant {
         client: client.app_id,
         client_auth,

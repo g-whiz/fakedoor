@@ -599,6 +599,11 @@ fn features_that_only_the_emulator_lacks_are_named() {
             "the property 'employeeHireDate'",
         ),
         ("user", "$select=manager", "the property 'manager'"),
+        (
+            "user",
+            "$select=extension_66666666777788889999aaaaaaaaaaaa_costCentre",
+            "the property 'extension_66666666777788889999aaaaaaaaaaaa_costCentre'",
+        ),
         ("user", "$select=*", "'$select' with an asterisk or a path"),
         (
             "application",

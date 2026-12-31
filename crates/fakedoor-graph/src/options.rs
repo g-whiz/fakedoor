@@ -2,6 +2,8 @@
 
 use std::fmt;
 
+use fakedoor_core::EXTENSION_PREFIX;
+
 use crate::error::GraphError;
 use crate::filter::Filter;
 use crate::object::Object;
@@ -546,7 +548,7 @@ fn selected_names(text: &str, resource: &dyn ResourceType) -> Result<Vec<String>
         match resource.property(name) {
             Some(Property::Held { .. } | Property::Hidden { .. } | Property::Constant) => {}
             Some(Property::NotHeld) => return Err(GraphError::not_emulated("property", name)),
-            None if resource.relationship(name).is_some() => {
+            None if resource.relationship(name).is_some() || name.starts_with(EXTENSION_PREFIX) => {
                 return Err(GraphError::not_emulated("property", name));
             }
             None => return Err(GraphError::unknown_property(name, resource.name())),

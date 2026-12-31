@@ -21,6 +21,7 @@ mod capped;
 mod catalogue;
 mod certificate;
 mod claims;
+mod claims_mapping;
 mod client_auth;
 mod code_grant;
 mod codes;
@@ -29,6 +30,7 @@ mod directory_role;
 mod emulator;
 mod entropy;
 mod error;
+mod extension;
 mod fault;
 mod form;
 mod graph;
@@ -69,6 +71,7 @@ pub use control::{ControlBody, ControlError, ControlErrorCode, error_json};
 pub use directory_role::DirectoryRole;
 pub use emulator::{Collection, Emulator, Limits, RunMode};
 pub use entropy::Entropy;
+pub use extension::EXTENSION_PREFIX;
 pub use fault::{
     AppliedFault, BatchPlace, GRAPH_BATCH, GraphCall, GraphMethod, InjectedGraphCode,
     InjectedGraphError, UsualGraphError,
