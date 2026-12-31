@@ -20,7 +20,7 @@ use crate::server::{App, JSON_MEDIA_TYPE, draw_entropy, has_media_type, real_tim
 
 type Answer = Result<ControlBody, ControlError>;
 
-const COLLECTIONS: [(&str, Collection); 7] = [
+const COLLECTIONS: [(&str, Collection); 8] = [
     ("users", Collection::Users),
     ("groups", Collection::Groups),
     ("applications", Collection::Applications),
@@ -28,6 +28,7 @@ const COLLECTIONS: [(&str, Collection); 7] = [
     ("appRoleAssignments", Collection::AppRoleAssignments),
     ("oauth2PermissionGrants", Collection::PermissionGrants),
     ("agentIdentities", Collection::AgentIdentities),
+    ("roleAssignments", Collection::RoleAssignments),
 ];
 
 pub(crate) fn router() -> Router<Arc<App>> {
@@ -55,12 +56,16 @@ pub(crate) fn router() -> Router<Arc<App>> {
             get(list_faults).post(create_fault).delete(clear_faults),
         )
         .route(
+            "/tenants/{tenant}/directory/deletedItems",
+            get(list_deleted),
+        )
+        .route(
             "/tenants/{tenant}/directory/deletedItems/{id}",
-            get(get_deleted_user).delete(purge_user),
+            get(get_deleted).delete(purge),
         )
         .route(
             "/tenants/{tenant}/directory/deletedItems/{id}/restore",
-            post(restore_user),
+            post(restore),
         )
         .route(
             "/tenants/{tenant}/users/{id}/revokeSignInSessions",
@@ -89,7 +94,7 @@ pub(crate) fn router() -> Router<Arc<App>> {
                                 Path(tenant): Path<String>,
                                 request: HttpRequest| {
                         with_json(&app, &request, StatusCode::CREATED, |json| {
-                            app.emulator.create(&tenant, collection, json)
+                            app.emulator.create(&tenant, collection, json, real_time())
                         })
                     },
                 ),
@@ -107,14 +112,15 @@ pub(crate) fn router() -> Router<Arc<App>> {
                                 Path((tenant, id)): Path<(String, String)>,
                                 request: HttpRequest| {
                         with_json(&app, &request, StatusCode::OK, |json| {
-                            app.emulator.update(&tenant, collection, &id, json)
+                            app.emulator
+                                .update(&tenant, collection, &id, json, real_time())
                         })
                     },
                 )
                 .delete(
                     async move |State(app): State<Arc<App>>,
                                 Path((tenant, id)): Path<(String, String)>| {
-                        respond_deleted(app.emulator.delete(&tenant, collection, &id))
+                        respond_deleted(app.emulator.delete(&tenant, collection, &id, real_time()))
                     },
                 ),
             );
@@ -158,7 +164,7 @@ async fn create_tenant(State(app): State<Arc<App>>, request: HttpRequest) -> Res
         );
     };
     with_json(&app, &request, StatusCode::CREATED, |json| {
-        app.emulator.create_tenant(json, &entropy)
+        app.emulator.create_tenant(json, &entropy, real_time())
     })
 }
 
@@ -244,27 +250,31 @@ async fn clear_faults(State(app): State<Arc<App>>, Path(tenant): Path<String>) -
     respond_deleted(app.emulator.clear_faults(&tenant))
 }
 
-async fn get_deleted_user(
+async fn list_deleted(State(app): State<Arc<App>>, Path(tenant): Path<String>) -> Response {
+    respond(StatusCode::OK, app.emulator.deleted_items(&tenant))
+}
+
+async fn get_deleted(
     State(app): State<Arc<App>>,
     Path((tenant, id)): Path<(String, String)>,
 ) -> Response {
-    respond(StatusCode::OK, app.emulator.deleted_user(&tenant, &id))
+    respond(StatusCode::OK, app.emulator.deleted_item(&tenant, &id))
 }
 
-async fn purge_user(
+async fn purge(
     State(app): State<Arc<App>>,
     Path((tenant, id)): Path<(String, String)>,
 ) -> Response {
-    respond_deleted(app.emulator.purge_user(&tenant, &id))
+    respond_deleted(app.emulator.purge(&tenant, &id, real_time()))
 }
 
-async fn restore_user(
+async fn restore(
     State(app): State<Arc<App>>,
     Path((tenant, id)): Path<(String, String)>,
     request: HttpRequest,
 ) -> Response {
     with_json(&app, &request, StatusCode::OK, |json| {
-        app.emulator.restore_user(&tenant, &id, json)
+        app.emulator.restore(&tenant, &id, json, real_time())
     })
 }
 
@@ -292,7 +302,7 @@ async fn add_member(
     request: HttpRequest,
 ) -> Response {
     with_json(&app, &request, StatusCode::CREATED, |json| {
-        app.emulator.add_member(&tenant, &group, json)
+        app.emulator.add_member(&tenant, &group, json, real_time())
     })
 }
 
@@ -300,7 +310,10 @@ async fn delete_member(
     State(app): State<Arc<App>>,
     Path((tenant, group, member)): Path<(String, String, String)>,
 ) -> Response {
-    respond_deleted(app.emulator.delete_member(&tenant, &group, &member))
+    respond_deleted(
+        app.emulator
+            .delete_member(&tenant, &group, &member, real_time()),
+    )
 }
 
 async fn unknown_path() -> Response {

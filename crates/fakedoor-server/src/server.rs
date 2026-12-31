@@ -172,7 +172,7 @@ impl Server {
                 });
             }
             emulator
-                .load_seed(seed, &draw_entropy()?)
+                .load_seed(seed, &draw_entropy()?, real_time())
                 .map_err(StartError::Seed)?;
         }
         let outbound = OutboundClient::new(config.outbound_ca_file.as_deref())?;

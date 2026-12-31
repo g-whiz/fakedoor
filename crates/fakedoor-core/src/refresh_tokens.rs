@@ -59,8 +59,9 @@ impl RefreshTokens {
             .retain(|token| !users.contains(&token.grant.sign_in.user));
     }
 
-    pub(crate) fn forget_client(&mut self, client: ClientId) {
-        self.0.retain(|token| token.grant.client != client);
+    pub(crate) fn forget_clients(&mut self, clients: &BTreeSet<ClientId>) {
+        self.0
+            .retain(|token| !clients.contains(&token.grant.client));
     }
 }
 

@@ -1,5 +1,7 @@
 //! The agent identities of a tenant.
 
+use std::collections::BTreeSet;
+
 use super::Tenant;
 use crate::agent::{AgentIdentity, AgentIdentitySpec};
 use crate::control::{ControlError, List};
@@ -65,12 +67,12 @@ impl Tenant {
         Ok(())
     }
 
-    /// Removes the agent identities whose blueprint is the application
-    /// `blueprint`.
-    pub(super) fn remove_agents_of(&mut self, blueprint: ClientId) {
+    /// Removes the agent identities whose blueprint is one of the
+    /// applications `blueprints`.
+    pub(super) fn remove_agents_of(&mut self, blueprints: &BTreeSet<ClientId>) {
         let object_ids = &mut self.object_ids;
         self.agent_identities.retain(|_, agent| {
-            let keep = agent.blueprint_app_id != blueprint;
+            let keep = !blueprints.contains(&agent.blueprint_app_id);
             if !keep {
                 object_ids.remove(&agent.id);
             }

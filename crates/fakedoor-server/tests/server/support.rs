@@ -351,6 +351,34 @@ impl TestServer {
     }
 }
 
+/// What [`with_marked_times`] puts in place of a time.
+pub(crate) const SOME_TIME: &str = "some time";
+
+/// Replaces the times at which the emulator created something by
+/// [`SOME_TIME`], after a check that they are times.
+pub(crate) fn with_marked_times(mut value: Value) -> Value {
+    mark_times(&mut value);
+    value
+}
+
+fn mark_times(value: &mut Value) {
+    match value {
+        Value::Array(values) => values.iter_mut().for_each(mark_times),
+        Value::Object(fields) => {
+            for (name, value) in fields {
+                if matches!(name.as_str(), "createdDateTime" | "startDateTime") {
+                    let time = value.as_str().expect("the time is text");
+                    assert!(time.starts_with("20") && time.ends_with('Z'), "{time}");
+                    *value = Value::from(SOME_TIME);
+                } else {
+                    mark_times(value);
+                }
+            }
+        }
+        Value::Null | Value::Bool(_) | Value::Number(_) | Value::String(_) => {}
+    }
+}
+
 /// The object ID that ends with `last`.
 pub(crate) fn object(last: u32) -> String {
     format!("c0000000-0000-4000-8000-{last:012}")

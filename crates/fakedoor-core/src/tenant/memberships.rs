@@ -83,9 +83,9 @@ impl Tenant {
         let mut found = BTreeSet::new();
         let mut pending = vec![user];
         while let Some(member) = pending.pop() {
-            for group in self.groups_of.get(&member).into_iter().flatten() {
-                if found.insert(*group) {
-                    pending.push(*group);
+            for group in self.direct_groups(member) {
+                if found.insert(group) {
+                    pending.push(group);
                 }
                 if found.len() > MOST_GROUPS {
                     return found;
@@ -101,13 +101,9 @@ impl Tenant {
         let Some(principal) = self.service_principals.get(&application.app_id) else {
             return BTreeSet::new();
         };
-        self.groups_of
-            .get(&user)
-            .into_iter()
-            .flatten()
-            .filter(|group| self.has_any_role(**group, application, principal.id))
+        self.direct_groups(user)
+            .filter(|group| self.has_any_role(*group, application, principal.id))
             .take(MOST_GROUPS + 1)
-            .copied()
             .collect()
     }
 }

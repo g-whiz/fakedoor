@@ -19,14 +19,29 @@ impl Tenant {
             value: self
                 .permission_grants
                 .values()
+                .filter(|grant| self.is_grant_visible(grant))
                 .map(PermissionGrant::view)
                 .collect(),
         }
     }
 
+    /// Whether every party of a grant exists and is not deleted.
+    fn is_grant_visible(&self, grant: &PermissionGrant) -> bool {
+        let Parties {
+            client,
+            resource,
+            user,
+        } = grant.parties;
+        [Some(client), Some(resource), user]
+            .into_iter()
+            .flatten()
+            .all(|party| self.object_type(party).is_some())
+    }
+
     pub(crate) fn permission_grant(&self, id: ObjectId) -> Result<&PermissionGrant, ControlError> {
         self.permission_grants
             .get(&id)
+            .filter(|grant| self.is_grant_visible(grant))
             .ok_or_else(|| ControlError::not_found("permission grant"))
     }
 
@@ -55,7 +70,7 @@ impl Tenant {
             resource: ObjectId(spec.resource_id),
             user,
         };
-        if !self.principal_ids.contains_key(&parties.client) {
+        if self.principal_by_id(parties.client).is_err() {
             return Err(no_principal("clientId"));
         }
         let resource = self.resource_of_principal(parties.resource)?;
@@ -102,11 +117,9 @@ impl Tenant {
     }
 
     pub(crate) fn delete_permission_grant(&mut self, id: ObjectId) -> Result<(), ControlError> {
-        let grant = self
-            .permission_grants
-            .remove(&id)
-            .ok_or_else(|| ControlError::not_found("permission grant"))?;
-        self.granted.remove(&grant.parties);
+        let parties = self.permission_grant(id)?.parties;
+        self.permission_grants.remove(&id);
+        self.granted.remove(&parties);
         self.object_ids.remove(&id);
         Ok(())
     }
@@ -115,9 +128,7 @@ impl Tenant {
         &self,
         updated: &Application,
     ) -> Result<(), ControlError> {
-        let Some(principal) = self.service_principals.get(&updated.app_id) else {
-            return Ok(());
-        };
+        let principals = self.principal_ids_of(updated.app_id);
         let values: HashSet<_> = updated
             .permission_scopes
             .iter()
@@ -126,13 +137,13 @@ impl Tenant {
         let lost = self
             .permission_grants
             .values()
-            .filter(|grant| grant.parties.resource == principal.id)
+            .filter(|grant| principals.contains(&grant.parties.resource))
             .flat_map(|grant| &grant.scopes)
             .any(|scope| !values.contains(scope.as_str()));
         if lost {
             return Err(ControlError::conflict(
                 "api.oauth2PermissionScopes",
-                "a scope that is still granted would be lost",
+                "a scope that is still granted would be lost, and a deleted object can hold the grant",
             ));
         }
         Ok(())

@@ -142,7 +142,9 @@ impl Emulator {
     ///
     /// # Errors
     ///
-    /// Returns an error if the tenant or the job was deleted since the start.
+    /// Returns an error if the tenant or the job was deleted since the start, and
+    /// if the application or its service principal is deleted. In the second case
+    /// the job keeps the findings and a report, and the run is over.
     pub fn store_provisioning(&self, run: &mut ProvisioningRun) -> Result<(), ControlError> {
         self.with_tenant(&run.tenant().to_string(), |tenant| {
             tenant.store_findings(run)
@@ -153,7 +155,9 @@ impl Emulator {
     ///
     /// # Errors
     ///
-    /// Returns an error if the tenant or the job was deleted since the start.
+    /// Returns an error if the tenant or the job was deleted since the start, and
+    /// if the application or its service principal is deleted. In the second case
+    /// the job keeps the report.
     pub fn finish_provisioning(&self, run: ProvisioningRun) -> Result<ControlBody, ControlError> {
         let report = run.report();
         let stored = report.clone();
@@ -176,6 +180,7 @@ mod tests {
     use crate::emulator::{Emulator, Limits};
     use crate::entropy::Entropy;
     use crate::provisioning::{NoRequestOutstanding, ProvisioningRun, Step, TargetOutcome};
+    use crate::time::UnixTime;
 
     pub(super) const TENANT: &str = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
     pub(super) const CLIENT: &str = "11111111-2222-3333-4444-555555555555";
@@ -184,7 +189,7 @@ mod tests {
         let entropy = Entropy::from([7; 32]);
         let emulator = Emulator::new(BaseUrl::localhost(8443), Limits::default(), &entropy);
         emulator
-            .create_tenant(tenant.to_string().as_bytes(), &entropy)
+            .create_tenant(tenant.to_string().as_bytes(), &entropy, UnixTime::EPOCH)
             .expect("the tenant is valid");
         emulator
             .put_provisioning(TENANT, CLIENT, job.to_string().as_bytes())

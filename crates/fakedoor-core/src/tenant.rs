@@ -1,11 +1,16 @@
 //! The state of one tenant and the changes that the control API makes to it.
 
 mod agents;
+pub(crate) mod change_log;
 mod consent;
+mod deletion;
+pub(crate) mod directory;
 mod history;
 pub(crate) mod memberships;
+mod owners;
 mod people;
 mod provisioning;
+mod roles;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
 
@@ -18,18 +23,19 @@ use serde_json::Value;
 use crate::agent::{AgentIdentity, AgentIdentitySpec};
 use crate::base_url::is_dns_name;
 use crate::codes::Codes;
-use crate::control::{ControlError, ControlErrorCode, List, Object, Property};
+use crate::control::{ControlError, ControlErrorCode, List, Object, Property, json_value};
+use crate::directory_role::{RoleAssignment, RoleAssignmentSpec};
 use crate::emulator::Limits;
 use crate::entropy::{Entropy, Generator};
 use crate::error::Aadsts;
 use crate::fault::{AppliedFault, Fault, FaultSpec, Faults, Traits};
-use crate::group::{Group, GroupSpec};
+use crate::group::{Group, GroupSpec, GroupView};
 use crate::id::{ClientId, Guid, ObjectId, RoleId, TenantId};
 use crate::keys::ActiveKey;
 use crate::log::RequestLog;
 use crate::model::{
     AppRoleAssignment, AppRoleAssignmentSpec, Application, ApplicationSpec, ApplicationView,
-    MemberType, Secrets, ServicePrincipal, ServicePrincipalSpec,
+    MemberType, Secrets, ServicePrincipal, ServicePrincipalSpec, ServicePrincipalView,
 };
 use crate::permission::{
     MICROSOFT_GRAPH, Parties, PermissionGrant, PermissionGrantSpec, PermissionGrantView,
@@ -39,9 +45,13 @@ use crate::refresh_tokens::RefreshTokens;
 use crate::reply::Request;
 use crate::session::SignIns;
 use crate::time::UnixTime;
-use crate::user::{User, UserSpec, UserView};
+use crate::user::{User, UserSpec, UserView, apply_text};
 
+use self::deletion::changed_properties;
+use self::directory::ObjectType;
 use self::history::History;
+use self::owners::Owners;
+use self::people::SentOwners;
 pub(crate) use self::provisioning::{OnDemandSpec, RunRequest};
 
 /// The index of domains is shared by all tenants, so one tenant can hold only
@@ -60,6 +70,7 @@ const MOST_RETURNED_CLAIMS: usize = 100;
 #[serde(deny_unknown_fields, rename_all = "camelCase", default)]
 pub(crate) struct TenantSpec {
     id: Option<Guid>,
+    display_name: Property<String>,
     domains: Vec<String>,
     v1_issuer: Option<String>,
     obo_copy_sid: Property<bool>,
@@ -73,6 +84,7 @@ pub(crate) struct TenantSpec {
     #[serde(rename = "oauth2PermissionGrants")]
     permission_grants: Vec<Object<PermissionGrantSpec>>,
     agent_identities: Vec<Object<AgentIdentitySpec>>,
+    role_assignments: Vec<Object<RoleAssignmentSpec>>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -84,6 +96,7 @@ pub(crate) struct SeedSpec {
 #[derive(Debug, Default, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase", default)]
 pub(crate) struct TenantPatch {
+    display_name: Property<String>,
     domains: Property<Vec<String>>,
     v1_issuer: Property<String>,
     obo_copy_sid: Property<bool>,
@@ -96,11 +109,16 @@ pub(crate) struct ClockAdvance {
     seconds: u64,
 }
 
+/// The name of a tenant without a name and without a domain.
+const DEFAULT_DISPLAY_NAME: &str = "fakedoor";
+
 /// The default of [`Settings::obo_copy_sid`].
 const COPIES_SID: bool = true;
 
 /// The properties of a tenant that a change can replace.
 pub(crate) struct Settings {
+    /// The name that the configuration sets, if it does.
+    display_name: Option<String>,
     pub(crate) domains: Vec<String>,
     pub(crate) v1_issuer: Option<String>,
     /// Whether On-Behalf-Of gives a token the `sid` of the assertion.
@@ -147,6 +165,7 @@ impl Settings {
             return Err(ControlError::invalid("v1Issuer", "expected a URI, or null"));
         }
         Ok(Self {
+            display_name: None,
             domains: domains
                 .into_iter()
                 .map(|domain| domain.to_ascii_lowercase())
@@ -155,6 +174,19 @@ impl Settings {
             obo_copy_sid: COPIES_SID,
             obo_cap_expiry: false,
         })
+    }
+
+    fn with_display_name(mut self, name: Property<String>) -> Self {
+        apply_text(name, &mut self.display_name);
+        self
+    }
+
+    fn display_name(&self) -> &str {
+        let domain = self.domains.first().map(String::as_str);
+        self.display_name
+            .as_deref()
+            .or(domain)
+            .unwrap_or(DEFAULT_DISPLAY_NAME)
     }
 
     fn with_obo(mut self, copy_sid: Property<bool>, cap_expiry: Property<bool>) -> Self {
@@ -189,16 +221,29 @@ pub(crate) struct Tenant {
     user_names: BTreeMap<String, ObjectId>,
     deleted_users: BTreeMap<ObjectId, User>,
     groups: BTreeMap<ObjectId, Group>,
-    /// The groups of which each user or group is a direct member.
+    deleted_groups: BTreeMap<ObjectId, Group>,
+    /// The groups of which each user or group is a direct member, also the
+    /// deleted ones.
     groups_of: HashMap<ObjectId, BTreeSet<ObjectId>>,
     membership_count: usize,
+    owners: Owners,
     applications: BTreeMap<ClientId, Application>,
+    /// The deleted applications, whose identifiers stay taken.
+    deleted_applications: BTreeMap<ClientId, Application>,
+    /// The client ID of the application with each object ID, also of the
+    /// deleted ones.
+    application_ids: HashMap<ObjectId, ClientId>,
     graph: Application,
     service_principals: BTreeMap<ClientId, ServicePrincipal>,
+    /// The deleted service principals, of which an application can have
+    /// several.
+    deleted_principals: BTreeMap<ObjectId, ServicePrincipal>,
     assignments: BTreeMap<ObjectId, AppRoleAssignment>,
-    /// The client ID of the application with each Application ID URI.
+    /// The client ID of the application with each Application ID URI, also of
+    /// the deleted ones.
     identifier_uris: HashMap<String, ClientId>,
-    /// The client ID of the service principal with each object ID.
+    /// The client ID of the service principal with each object ID. It leaves
+    /// deleted ones out.
     principal_ids: HashMap<ObjectId, ClientId>,
     /// The principal, resource, and role of each assignment.
     assigned: HashSet<(ObjectId, ObjectId, RoleId)>,
@@ -206,6 +251,7 @@ pub(crate) struct Tenant {
     /// The object ID of the grant between each set of parties.
     granted: HashMap<Parties, ObjectId>,
     agent_identities: BTreeMap<ClientId, AgentIdentity>,
+    role_assignments: BTreeMap<ObjectId, RoleAssignment>,
     object_ids: HashSet<ObjectId>,
     object_limit: usize,
     pub(crate) faults: Faults,
@@ -227,14 +273,16 @@ impl Tenant {
         spec: TenantSpec,
         entropy: &Entropy,
         limits: Limits,
+        real: UnixTime,
     ) -> Result<Self, ControlError> {
         let settings = Settings::new(spec.domains, spec.v1_issuer)?
+            .with_display_name(spec.display_name)
             .with_obo(spec.obo_copy_sid, spec.obo_cap_expiry);
-        let mut generator = spec
-            .seed
-            .map_or_else(|| Generator::from_entropy(entropy), Generator::from_seed);
+        let mut fresh = Generator::from_entropy(entropy);
+        let history = History::new(fresh.guid());
+        let mut generator = spec.seed.map_or(fresh, Generator::from_seed);
         let id = TenantId(spec.id.unwrap_or_else(|| generator.guid()));
-        let graph = Application::graph(MICROSOFT_GRAPH, ObjectId(generator.guid()));
+        let graph = Application::graph(MICROSOFT_GRAPH, ObjectId(generator.guid()), real);
         let subject_secret = generator.text::<32>();
         let identifier_uris = graph
             .identifier_uris
@@ -251,11 +299,16 @@ impl Tenant {
             user_names: BTreeMap::new(),
             deleted_users: BTreeMap::new(),
             groups: BTreeMap::new(),
+            deleted_groups: BTreeMap::new(),
             groups_of: HashMap::new(),
             membership_count: 0,
+            owners: Owners::default(),
             applications: BTreeMap::new(),
+            deleted_applications: BTreeMap::new(),
+            application_ids: HashMap::new(),
             graph,
             service_principals: BTreeMap::new(),
+            deleted_principals: BTreeMap::new(),
             assignments: BTreeMap::new(),
             identifier_uris,
             principal_ids: HashMap::new(),
@@ -263,6 +316,7 @@ impl Tenant {
             permission_grants: BTreeMap::new(),
             granted: HashMap::new(),
             agent_identities: BTreeMap::new(),
+            role_assignments: BTreeMap::new(),
             object_ids: HashSet::new(),
             object_limit: limits.objects_per_tenant(),
             faults: Faults::new(limits.injected_delay()),
@@ -272,30 +326,22 @@ impl Tenant {
             refresh_tokens: RefreshTokens::new(limits.sign_ins_per_tenant()),
             subject_secret,
             log: RequestLog::new(limits.log_entries_per_tenant()),
-            history: History::default(),
+            history,
             jobs: BTreeMap::new(),
         };
         let names_graph = |Object(spec): &Object<ServicePrincipalSpec>| {
             spec.app_id.map(ClientId) == Some(MICROSOFT_GRAPH)
         };
         if !spec.service_principals.iter().any(names_graph) {
-            tenant.create_service_principal(&ServicePrincipalSpec::for_app(MICROSOFT_GRAPH))?;
+            let graph = ServicePrincipalSpec::for_app(MICROSOFT_GRAPH);
+            tenant.create_service_principal(graph, real)?;
         }
-        tenant.create_users(spec.users)?;
-        tenant.create_groups(spec.groups)?;
-        for (index, Object(application)) in spec.applications.into_iter().enumerate() {
-            tenant
-                .create_application(application)
-                .map_err(|error| error.within(&format!("applications[{index}]")))?;
-        }
-        for (index, Object(principal)) in spec.service_principals.iter().enumerate() {
-            tenant
-                .create_service_principal(principal)
-                .map_err(|error| error.within(&format!("servicePrincipals[{index}]")))?;
-        }
+        tenant.create_users(spec.users, real)?;
+        let owners = tenant.create_groups(spec.groups, real)?;
+        tenant.create_registrations(spec.applications, spec.service_principals, owners, real)?;
         for (index, Object(assignment)) in spec.app_role_assignments.iter().enumerate() {
             tenant
-                .create_assignment(assignment)
+                .create_assignment(assignment, real)
                 .map_err(|error| error.within(&format!("appRoleAssignments[{index}]")))?;
         }
         for (index, Object(grant)) in spec.permission_grants.iter().enumerate() {
@@ -308,7 +354,47 @@ impl Tenant {
                 .create_agent_identity(agent)
                 .map_err(|error| error.within(&format!("agentIdentities[{index}]")))?;
         }
+        for (index, Object(assignment)) in spec.role_assignments.iter().enumerate() {
+            tenant
+                .create_role_assignment(assignment)
+                .map_err(|error| error.within(&format!("roleAssignments[{index}]")))?;
+        }
         Ok(tenant)
+    }
+
+    /// Creates the applications and the service principals of a new tenant, and
+    /// then sets the owners of every object, who can come later in the lists.
+    /// `owners` holds those of the groups.
+    fn create_registrations(
+        &mut self,
+        applications: Vec<Object<ApplicationSpec>>,
+        principals: Vec<Object<ServicePrincipalSpec>>,
+        mut owners: Vec<SentOwners>,
+        now: UnixTime,
+    ) -> Result<(), ControlError> {
+        for (index, Object(mut application)) in applications.into_iter().enumerate() {
+            let field = format!("applications[{index}]");
+            let sent = application.take_owners();
+            let id = self
+                .create_application(application, now)
+                .map_err(|error| error.within(&field))?;
+            owners.push((field, (ObjectType::Application, id), sent));
+        }
+        for (index, Object(mut principal)) in principals.into_iter().enumerate() {
+            let field = format!("servicePrincipals[{index}]");
+            let sent = principal.take_owners();
+            let id = self
+                .create_service_principal(principal, now)
+                .map_err(|error| error.within(&field))?;
+            owners.push((field, (ObjectType::ServicePrincipal, id), sent));
+        }
+        for (field, object, sent) in owners {
+            let owners = self
+                .changed_owners(object.1, sent, 0)
+                .map_err(|error| error.within(&field))?;
+            self.set_owners(object, owners, now);
+        }
+        Ok(())
     }
 
     /// The properties that the tenant would have after the changes in `patch`.
@@ -320,9 +406,12 @@ impl Tenant {
         let current = Settings {
             obo_copy_sid: self.settings.obo_copy_sid,
             obo_cap_expiry: self.settings.obo_cap_expiry,
+            display_name: self.settings.display_name.clone(),
             ..Settings::new(domains, v1_issuer)?
         };
-        Ok(current.with_obo(patch.obo_copy_sid, patch.obo_cap_expiry))
+        Ok(current
+            .with_display_name(patch.display_name)
+            .with_obo(patch.obo_copy_sid, patch.obo_cap_expiry))
     }
 
     /// The issuer of version 1.0 tokens.
@@ -353,7 +442,7 @@ impl Tenant {
         self.offset_seconds = offset;
         let expired = self.history.expired(offset);
         if !expired.is_empty() {
-            self.purge_users(&expired);
+            self.purge(&expired, self.now(real));
         }
         Ok(())
     }
@@ -459,20 +548,28 @@ impl Tenant {
     }
 
     fn has_client_id(&self, id: ClientId) -> bool {
-        self.registration(id).is_some() || self.agent_identities.contains_key(&id)
+        self.registration(id).is_some()
+            || self.deleted_applications.contains_key(&id)
+            || self.agent_identities.contains_key(&id)
     }
 
     /// The API whose service principal the field `resourceId` names.
     fn resource_of_principal(&self, id: ObjectId) -> Result<&Application, ControlError> {
-        self.principal_ids
-            .get(&id)
-            .and_then(|app_id| self.registration(*app_id))
+        self.principal_by_id(id)
+            .ok()
+            .and_then(|principal| self.registration(principal.app_id))
             .ok_or_else(|| no_principal("resourceId"))
     }
 
     fn reserve_object_id(&mut self, id: ObjectId) -> Result<(), ControlError> {
         self.check_room(1)?;
-        if !self.object_ids.insert(id) {
+        self.refuse_taken_id(id)?;
+        self.object_ids.insert(id);
+        Ok(())
+    }
+
+    fn refuse_taken_id(&self, id: ObjectId) -> Result<(), ControlError> {
+        if self.object_ids.contains(&id) {
             return Err(ControlError::conflict("id", "another object has this ID"));
         }
         Ok(())
@@ -630,13 +727,24 @@ impl Tenant {
             .any(|application| application.redirect_uris.platform(address).is_some())
     }
 
+    pub(super) fn application_view<'a>(
+        &self,
+        application: &'a Application,
+        secrets: &Secrets,
+    ) -> ApplicationView<'a> {
+        application.view(secrets, self.owners(application.id))
+    }
+
+    fn application_views(&self, secrets: &Secrets) -> Vec<ApplicationView<'_>> {
+        self.applications
+            .values()
+            .map(|application| self.application_view(application, secrets))
+            .collect()
+    }
+
     pub(crate) fn applications(&self) -> List<ApplicationView<'_>> {
         List {
-            value: self
-                .applications
-                .values()
-                .map(|application| application.view(&Secrets::Hidden))
-                .collect(),
+            value: self.application_views(&Secrets::Hidden),
         }
     }
 
@@ -646,24 +754,36 @@ impl Tenant {
             .ok_or_else(|| ControlError::not_found("application"))
     }
 
+    /// The application with the object ID `id`, unless it is deleted.
+    pub(crate) fn application_by_id(&self, id: ObjectId) -> Result<&Application, ControlError> {
+        self.application_ids
+            .get(&id)
+            .and_then(|app_id| self.applications.get(app_id))
+            .ok_or_else(|| ControlError::not_found("application"))
+    }
+
     pub(crate) fn create_application(
         &mut self,
         mut spec: ApplicationSpec,
-    ) -> Result<&Application, ControlError> {
-        let auto_approve_user = self.auto_approve_user(spec.take_auto_approve_user())?;
+        now: UnixTime,
+    ) -> Result<ObjectId, ControlError> {
+        let auto_approve_user = self.auto_approve_user(spec.take_auto_approve_user(), None)?;
+        let owners = spec.take_owners();
         let app_id = self.client_id(spec.app_id);
         let id = self.object_id(spec.id);
-        let mut application = Application::from_spec(app_id, id, spec, &mut self.generator)?;
+        let mut application = Application::from_spec(app_id, id, spec, &mut self.generator, now)?;
         auto_approve_user.apply_to_option(&mut application.auto_approve_user);
-        self.refuse_taken_client_id(application.app_id)?;
+        self.refuse_taken_client_id(app_id)?;
         self.refuse_taken_identifier_uris(&application)?;
-        self.reserve_object_id(application.id)?;
+        let owners = self.changed_owners(id, owners, 0)?;
+        self.reserve_object_id(id)?;
         self.index_identifier_uris(&application);
-        Ok(self
-            .applications
-            .entry(application.app_id)
-            .insert_entry(application)
-            .into_mut())
+        self.application_ids.insert(id, app_id);
+        self.applications.insert(app_id, application);
+        let object = (ObjectType::Application, id);
+        self.history.record_creation(object, now);
+        self.set_owners(object, owners, now);
+        Ok(id)
     }
 
     /// Refuses the client ID of an application or of an agent identity.
@@ -679,28 +799,33 @@ impl Tenant {
 
     pub(crate) fn update_application(
         &mut self,
-        app_id: ClientId,
+        id: ObjectId,
         mut spec: ApplicationSpec,
-    ) -> Result<&Application, ControlError> {
-        let auto_approve_user = self.auto_approve_user(spec.take_auto_approve_user())?;
-        let current = self
-            .applications
-            .get(&app_id)
-            .ok_or_else(|| ControlError::not_found("application"))?;
-        let mut updated = current.updated(spec, &mut self.generator)?;
+        now: UnixTime,
+    ) -> Result<(), ControlError> {
+        let current = self.application_by_id(id)?.clone();
+        let sent = spec.take_auto_approve_user();
+        let auto_approve_user = self.auto_approve_user(sent, current.auto_approve_user)?;
+        let owners = spec.take_owners();
+        let mut updated = current.updated(spec, &mut self.generator, now)?;
         auto_approve_user.apply_to_option(&mut updated.auto_approve_user);
+        let form = |application: &Application| {
+            json_value(&application.view(&Secrets::New(Vec::new()), Vec::new()))
+        };
+        let changed = changed_properties(&form(&current), &form(&updated));
         self.refuse_taken_identifier_uris(&updated)?;
         self.refuse_loss_of_assigned_role(&updated)?;
         self.refuse_loss_of_granted_scope(&updated)?;
-        if let Some(replaced) = self.applications.remove(&app_id) {
+        let owners = self.changed_owners(id, owners, 0)?;
+        if let Some(replaced) = self.applications.remove(&updated.app_id) {
             self.unindex_identifier_uris(&replaced);
         }
         self.index_identifier_uris(&updated);
-        Ok(self
-            .applications
-            .entry(app_id)
-            .insert_entry(updated)
-            .into_mut())
+        self.applications.insert(updated.app_id, updated);
+        let object = (ObjectType::Application, id);
+        self.history.record_update(object, &changed, now);
+        self.set_owners(object, owners, now);
+        Ok(())
     }
 
     fn refuse_taken_identifier_uris(&self, application: &Application) -> Result<(), ControlError> {
@@ -729,13 +854,11 @@ impl Tenant {
     }
 
     fn refuse_loss_of_assigned_role(&self, updated: &Application) -> Result<(), ControlError> {
-        let Some(principal) = self.service_principals.get(&updated.app_id) else {
-            return Ok(());
-        };
+        let principals = self.principal_ids_of(updated.app_id);
         let lost = self
             .assignments
             .values()
-            .filter(|assignment| assignment.resource_id == principal.id)
+            .filter(|assignment| principals.contains(&assignment.resource_id))
             .filter(|assignment| assignment.app_role_id != RoleId::DEFAULT)
             .any(|assignment| {
                 self.member_type(assignment.principal_id)
@@ -744,32 +867,47 @@ impl Tenant {
         if lost {
             return Err(ControlError::conflict(
                 "appRoles",
-                "an app role that is still assigned would be lost",
+                "an app role that is still assigned would be lost, and a deleted object can hold the assignment",
             ));
         }
         Ok(())
     }
 
-    /// Removes the application with its service principal, the role assignments
-    /// from and to it, and its agent identities.
-    pub(crate) fn delete_application(&mut self, app_id: ClientId) -> Result<(), ControlError> {
+    /// The object IDs of the service principals of an application, also of the
+    /// deleted ones, whose assignments and grants can come back.
+    pub(super) fn principal_ids_of(&self, app_id: ClientId) -> BTreeSet<ObjectId> {
+        self.principals_of(app_id)
+            .map(|principal| principal.id)
+            .collect()
+    }
+
+    /// Removes the application, deleted or not, with its service principals, the
+    /// role assignments from and to them, and its agent identities.
+    pub(crate) fn delete_application(
+        &mut self,
+        app_id: ClientId,
+        now: UnixTime,
+    ) -> Result<(), ControlError> {
         let application = self
             .applications
-            .remove(&app_id)
+            .get(&app_id)
+            .or_else(|| self.deleted_applications.get(&app_id))
             .ok_or_else(|| ControlError::not_found("application"))?;
-        self.object_ids.remove(&application.id);
-        self.jobs.remove(&app_id);
-        self.unindex_identifier_uris(&application);
-        self.remove_service_principal(app_id);
-        self.remove_agents_of(app_id);
-        self.codes.forget_client(app_id);
-        self.refresh_tokens.forget_client(app_id);
+        self.purge(&BTreeSet::from([application.id]), now);
         Ok(())
     }
 
-    pub(crate) fn service_principals(&self) -> List<&ServicePrincipal> {
+    pub(super) fn principal_view(&self, principal: &ServicePrincipal) -> ServicePrincipalView {
+        principal.view(self.owners(principal.id))
+    }
+
+    pub(crate) fn service_principals(&self) -> List<ServicePrincipalView> {
         List {
-            value: self.service_principals.values().collect(),
+            value: self
+                .service_principals
+                .values()
+                .map(|principal| self.principal_view(principal))
+                .collect(),
         }
     }
 
@@ -782,10 +920,19 @@ impl Tenant {
             .ok_or_else(|| ControlError::not_found("service principal"))
     }
 
+    /// The service principal with the object ID `id`, unless it is deleted.
+    pub(crate) fn principal_by_id(&self, id: ObjectId) -> Result<&ServicePrincipal, ControlError> {
+        self.principal_ids
+            .get(&id)
+            .and_then(|app_id| self.service_principals.get(app_id))
+            .ok_or_else(|| ControlError::not_found("service principal"))
+    }
+
     pub(crate) fn create_service_principal(
         &mut self,
-        spec: &ServicePrincipalSpec,
-    ) -> Result<&ServicePrincipal, ControlError> {
+        mut spec: ServicePrincipalSpec,
+        now: UnixTime,
+    ) -> Result<ObjectId, ControlError> {
         let app_id = spec
             .app_id
             .map(ClientId)
@@ -802,51 +949,57 @@ impl Tenant {
                 "the application has a service principal",
             ));
         }
+        let owners = spec.take_owners();
         let id = self.object_id(spec.id);
-        let principal = ServicePrincipal::from_spec(app_id, id, spec);
-        self.reserve_object_id(principal.id)?;
-        self.principal_ids.insert(principal.id, app_id);
-        Ok(self
-            .service_principals
-            .entry(app_id)
-            .insert_entry(principal)
-            .into_mut())
+        let principal = ServicePrincipal::from_spec(app_id, id, spec, now)?;
+        let owners = self.changed_owners(id, owners, 0)?;
+        self.reserve_object_id(id)?;
+        self.principal_ids.insert(id, app_id);
+        self.service_principals.insert(app_id, principal);
+        let object = (ObjectType::ServicePrincipal, id);
+        self.history.record_creation(object, now);
+        self.set_owners(object, owners, now);
+        Ok(id)
     }
 
     pub(crate) fn update_service_principal(
         &mut self,
-        app_id: ClientId,
-        spec: &ServicePrincipalSpec,
-    ) -> Result<&ServicePrincipal, ControlError> {
-        let principal = self
-            .service_principals
-            .get_mut(&app_id)
-            .ok_or_else(|| ControlError::not_found("service principal"))?;
-        principal.apply(spec)?;
-        Ok(principal)
-    }
-
-    /// Removes the service principal with the role assignments from and to it.
-    pub(crate) fn delete_service_principal(
-        &mut self,
-        app_id: ClientId,
+        id: ObjectId,
+        mut spec: ServicePrincipalSpec,
+        now: UnixTime,
     ) -> Result<(), ControlError> {
-        self.service_principal(app_id)?;
-        self.remove_service_principal(app_id);
+        let owners = spec.take_owners();
+        let current = self.principal_by_id(id)?;
+        let updated = current.updated(spec)?;
+        let changed = changed_properties(&current.view(Vec::new()), &updated.view(Vec::new()));
+        let owners = self.changed_owners(id, owners, 0)?;
+        self.service_principals.insert(updated.app_id, updated);
+        let object = (ObjectType::ServicePrincipal, id);
+        self.history.record_update(object, &changed, now);
+        self.set_owners(object, owners, now);
         Ok(())
     }
 
-    fn remove_service_principal(&mut self, app_id: ClientId) {
-        let Some(principal) = self.service_principals.remove(&app_id) else {
-            return;
+    /// Removes the service principal with the role assignments from and to it,
+    /// or the deleted ones if the application has no other.
+    pub(crate) fn delete_service_principal(
+        &mut self,
+        app_id: ClientId,
+        now: UnixTime,
+    ) -> Result<(), ControlError> {
+        let ids = match self.service_principals.get(&app_id) {
+            Some(principal) => BTreeSet::from([principal.id]),
+            None => self.principal_ids_of(app_id),
         };
-        self.object_ids.remove(&principal.id);
-        self.principal_ids.remove(&principal.id);
-        self.remove_references(&BTreeSet::from([principal.id]));
+        if ids.is_empty() {
+            return Err(ControlError::not_found("service principal"));
+        }
+        self.purge(&ids, now);
+        Ok(())
     }
 
     /// Removes the role assignments and the permission grants of or to the
-    /// objects `ids`.
+    /// objects `ids`, and their directory roles.
     fn remove_references(&mut self, ids: &BTreeSet<ObjectId>) {
         let object_ids = &mut self.object_ids;
         let assigned = &mut self.assigned;
@@ -875,47 +1028,65 @@ impl Tenant {
             }
             keep
         });
+        self.role_assignments.retain(|own_id, assignment| {
+            let keep = !ids.contains(&assignment.principal_id);
+            if !keep {
+                object_ids.remove(own_id);
+            }
+            keep
+        });
     }
 
-    /// The kind of app role that the principal `id` can have, if it exists.
+    /// The kind of app role that the principal `id` can have, if it exists. It
+    /// can be deleted.
     fn member_type(&self, id: ObjectId) -> Option<MemberType> {
-        if self.principal_ids.contains_key(&id) {
-            Some(MemberType::Application)
-        } else if self.users.contains_key(&id)
-            || self.deleted_users.contains_key(&id)
-            || self.groups.contains_key(&id)
-        {
-            Some(MemberType::User)
-        } else {
-            None
+        match self.object_type(id).or_else(|| self.deleted_type(id))? {
+            ObjectType::User | ObjectType::Group => Some(MemberType::User),
+            ObjectType::ServicePrincipal => Some(MemberType::Application),
+            ObjectType::Application => None,
         }
+    }
+
+    /// Whether both sides of an assignment exist and are not deleted.
+    fn is_visible(&self, assignment: &AppRoleAssignment) -> bool {
+        [assignment.principal_id, assignment.resource_id]
+            .into_iter()
+            .all(|id| self.object_type(id).is_some())
     }
 
     pub(crate) fn assignments(&self) -> List<&AppRoleAssignment> {
         List {
-            value: self.assignments.values().collect(),
+            value: self
+                .assignments
+                .values()
+                .filter(|assignment| self.is_visible(assignment))
+                .collect(),
         }
     }
 
     pub(crate) fn assignment(&self, id: ObjectId) -> Result<&AppRoleAssignment, ControlError> {
         self.assignments
             .get(&id)
+            .filter(|assignment| self.is_visible(assignment))
             .ok_or_else(|| ControlError::not_found("app role assignment"))
     }
 
     pub(crate) fn create_assignment(
         &mut self,
         spec: &AppRoleAssignmentSpec,
+        now: UnixTime,
     ) -> Result<&AppRoleAssignment, ControlError> {
+        spec.check_time()?;
         let assignment = AppRoleAssignment {
             id: self.object_id(spec.id),
             principal_id: ObjectId(spec.principal_id),
             resource_id: ObjectId(spec.resource_id),
             app_role_id: RoleId(spec.app_role_id),
+            created: now,
         };
         let member = self
             .member_type(assignment.principal_id)
-            .filter(|_| !self.deleted_users.contains_key(&assignment.principal_id))
+            .filter(|_| self.object_type(assignment.principal_id).is_some())
             .ok_or_else(|| {
                 ControlError::invalid(
                     "principalId",
@@ -945,11 +1116,9 @@ impl Tenant {
     }
 
     pub(crate) fn delete_assignment(&mut self, id: ObjectId) -> Result<(), ControlError> {
-        let assignment = self
-            .assignments
-            .remove(&id)
-            .ok_or_else(|| ControlError::not_found("app role assignment"))?;
-        self.assigned.remove(&assignment.key());
+        let key = self.assignment(id)?.key();
+        self.assignments.remove(&id);
+        self.assigned.remove(&key);
         self.object_ids.remove(&id);
         Ok(())
     }
@@ -957,6 +1126,7 @@ impl Tenant {
     pub(crate) fn view(&self, base: &str) -> TenantView {
         TenantView {
             id: self.id,
+            display_name: self.settings.display_name().to_owned(),
             authority: format!("{base}/{}", self.id),
             domains: self.settings.domains.clone(),
             v1_issuer: self.settings.v1_issuer.clone(),
@@ -971,16 +1141,13 @@ impl Tenant {
         CreatedTenantView {
             tenant: self.view(base),
             users: self.users().value,
-            groups: self.groups.values().collect(),
-            applications: self
-                .applications
-                .values()
-                .map(|application| application.view(&Secrets::New(Vec::new())))
-                .collect(),
-            service_principals: self.service_principals.values().collect(),
+            groups: self.groups().value,
+            applications: self.application_views(&Secrets::New(Vec::new())),
+            service_principals: self.service_principals().value,
             app_role_assignments: self.assignments.values().collect(),
             permission_grants: self.permission_grants().value,
             agent_identities: self.agent_identities().value,
+            role_assignments: self.role_assignments().value,
         }
     }
 }
@@ -996,6 +1163,7 @@ pub(crate) struct ClockView {
 #[serde(rename_all = "camelCase")]
 pub(crate) struct TenantView {
     id: TenantId,
+    display_name: String,
     authority: String,
     domains: Vec<String>,
     v1_issuer: Option<String>,
@@ -1009,13 +1177,14 @@ pub(crate) struct CreatedTenantView<'a> {
     #[serde(flatten)]
     tenant: TenantView,
     users: Vec<UserView<'a>>,
-    groups: Vec<&'a Group>,
+    groups: Vec<GroupView<'a>>,
     applications: Vec<ApplicationView<'a>>,
-    service_principals: Vec<&'a ServicePrincipal>,
+    service_principals: Vec<ServicePrincipalView>,
     app_role_assignments: Vec<&'a AppRoleAssignment>,
     #[serde(rename = "oauth2PermissionGrants")]
     permission_grants: Vec<PermissionGrantView>,
     agent_identities: Vec<&'a AgentIdentity>,
+    role_assignments: Vec<&'a RoleAssignment>,
 }
 
 #[cfg(test)]
@@ -1025,12 +1194,18 @@ mod tests {
     use super::{Tenant, TenantSpec};
     use crate::emulator::Limits;
     use crate::entropy::Entropy;
+    use crate::time::UnixTime;
 
     #[test]
     fn only_the_oldest_claims_of_faults_are_forgotten_and_a_repetition_takes_no_place() {
         let entropy = Entropy::from([7; 32]);
-        let mut tenant = Tenant::from_spec(TenantSpec::default(), &entropy, Limits::default())
-            .expect("an empty tenant is valid");
+        let mut tenant = Tenant::from_spec(
+            TenantSpec::default(),
+            &entropy,
+            Limits::default(),
+            UnixTime::EPOCH,
+        )
+        .expect("an empty tenant is valid");
         for number in 0..=100 {
             tenant.remember_claims(json!(number));
         }

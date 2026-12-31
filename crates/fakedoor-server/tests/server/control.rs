@@ -4,7 +4,9 @@ use fakedoor_server::{Config, Limits};
 use hyper::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use crate::support::{API, CLIENT, Client, SECRET, TENANT, TestServer, seed};
+use crate::support::{
+    API, CLIENT, Client, SECRET, SOME_TIME, TENANT, TestServer, seed, with_marked_times,
+};
 use crate::token::grant;
 
 async fn get(client: &Client, path: &str) -> Value {
@@ -37,8 +39,12 @@ async fn created_tenant_has_its_authority_and_generated_values() {
     )
     .await;
     let key_id = &application["passwordCredentials"][0]["keyId"];
-    let without_secret = json!([{"keyId": key_id, "endDateTime": null}]);
-    assert_eq!(read["passwordCredentials"], without_secret);
+    let without_secret = json!([{"keyId": key_id, "displayName": null,
+        "hint": &secret[..3], "startDateTime": SOME_TIME, "endDateTime": null}]);
+    assert_eq!(
+        with_marked_times(read["passwordCredentials"].clone()),
+        without_secret
+    );
     let list = get(&server.client, &format!("/tenants/{id}/applications")).await;
     assert_eq!(list["value"][0], read);
 }
@@ -68,16 +74,21 @@ async fn change_with_the_credentials_of_a_response_keeps_their_secrets() {
         let token = server.client.token(TENANT, &body).await;
         assert_eq!(token.status, StatusCode::OK, "{}", token.text);
     }
-    let replaced = json!({"passwordCredentials": [{"keyId": kept["keyId"], "secretText": "new"}]});
+    let mut read = kept.clone();
+    read["secretText"] = json!("new");
+    let replaced = json!({"passwordCredentials": [read]});
     let changed = server.client.control(Method::PATCH, &path, &replaced).await;
     let shown = &changed.json()["passwordCredentials"][0];
     assert_eq!(shown["keyId"], kept["keyId"]);
     assert_eq!(shown["secretText"], "new");
-    let twice = json!({"passwordCredentials": [kept, kept]});
+    let twice =
+        json!({"passwordCredentials": [{"keyId": kept["keyId"]}, {"keyId": kept["keyId"]}]});
+    let outdated = json!({"passwordCredentials": [kept]});
     let unknown = json!({"passwordCredentials": [{"keyId": TENANT}]});
     let cases = [
         (twice, 409, "passwordCredentials[1].keyId: "),
         (unknown, 400, "passwordCredentials[0].keyId: "),
+        (outdated, 400, "passwordCredentials[0].hint: "),
     ];
     assert_refused(&server.client, Method::PATCH, &path, &cases).await;
 }
@@ -97,7 +108,10 @@ async fn tenant_with_a_fixed_seed_repeats_its_values() {
         .await;
     assert_eq!(deleted.status, StatusCode::NO_CONTENT);
     let second = server.client.control(Method::POST, "/tenants", &body).await;
-    assert_eq!(first.text, second.text);
+    assert_eq!(
+        with_marked_times(first.json()),
+        with_marked_times(second.json())
+    );
 }
 
 #[tokio::test]

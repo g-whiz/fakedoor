@@ -319,7 +319,7 @@ The fields have this order. It was captured for the password, device code, and c
 
 - A code is malformed when it lacks the length or the characters of a code that the emulator issues (A: LV17 shows the error and not the rule).
 - The emulator keeps a limited number of codes and of refresh tokens. The one that was issued first is forgotten at the limit and is then unknown, so it gives 70000 (Section 13 of `docs/design/architecture.md`).
-- Deleting an application forgets its codes and refresh tokens (A).
+- A deleted application counts as unknown at every endpoint. Its codes and refresh tokens work again after a restore, unless they have expired, and the permanent delete forgets them (A).
 - Only a successful redemption uses up a code, and reuse revokes no issued token (A: no source).
 - Known deviation: Entra ID answers 700005 to a code of another tenant (D ERR). Tenants share no state here, so the emulator does not know such a code and answers 70000.
 - Every use returns a new refresh token, and the old one keeps working (D RT). The new one has its own 90 days (A: only single-page applications carry the old expiry over, D RT). Revoking the sessions of a user ends every refresh token issued before that moment (D RT). It also ends the browser sessions of the user, and a code that is not yet redeemed gives 50173 too (A).

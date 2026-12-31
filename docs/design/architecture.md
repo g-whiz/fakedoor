@@ -91,15 +91,17 @@ Each object belongs to one tenant, and its identifier is unique only within that
 
 | Object | Identified by | Holds or refers to |
 | --- | --- | --- |
-| Tenant | `id`, a GUID | Domains, offset, random generator, secret for `sub`, `v1Issuer`, and two OBO switches: `oboCopySid`, on by default, and `oboCapExpiry`, off by default, which ends a token before its assertion |
+| Tenant | `id`, a GUID | `displayName`, domains, offset, random generator, secret for `sub`, `v1Issuer`, and two OBO switches: `oboCopySid`, on by default, and `oboCapExpiry`, off by default, which ends a token before its assertion |
 | Domain | DNS name in lowercase, unique in the emulator, and no GUID, reserved segment, or path of Microsoft Graph | The tenant |
 | User | `id`, `userPrincipalName` | The properties in the next table, `amr`, and the time of the last session revocation |
-| Group | `id` | `displayName`, `securityEnabled`, `mailEnabled`, users and nested groups as members |
-| Application | `appId`, the client ID | `id`, and the properties in the next table |
-| Service principal | `appId` | `id`, `appRoleAssignmentRequired` |
-| App role assignment | `id` | `principalId`, `resourceId`, `appRoleId` |
+| Group | `id` | `displayName`, `description`, `mailNickname`, `securityEnabled`, `mailEnabled`, `owners`, users and nested groups as members |
+| Application | `appId`, the client ID | `id`, `owners`, and the properties in the next table |
+| Service principal | `appId` | `id`, `accountEnabled`, `appRoleAssignmentRequired`, `owners` |
+| App role assignment | `id` | `principalId`, `resourceId`, `appRoleId`, `createdDateTime` |
+| Assignment of a directory role | `id` | `principalId`, `roleDefinitionId` |
 | Grant | `id` | `clientId`, `resourceId`, `consentType`, `principalId`, `scope` |
 | Agent identity | `appId` | `id`, and `blueprintAppId` for its parent application |
+| Change log | Sequence number in the tenant | The changes of users, groups, applications, and service principals, as Section 12.1 of `docs/design/graph.md` defines them |
 | Session | Secret value of a cookie | Session ID (`sid`), user, time and address of the sign-in, the `amr` of the user at that time |
 | Authorization code | Opaque value | User, client, redirect URI, scopes, challenge and method of Proof Key for Code Exchange (PKCE), `nonce`, a copy of the session, whether it is used |
 | Refresh token | Opaque value | User, client, original scopes, time of issue, session |
@@ -109,17 +111,19 @@ Each object belongs to one tenant, and its identifier is unique only within that
 | Group of properties | Properties |
 | --- | --- |
 | User, identity | `id`, `userPrincipalName`, `mailNickname`, `accountEnabled` (`true` by default), `userType`, `employeeId` |
-| User, profile | `displayName`, `givenName`, `surname`, `mail`, `jobTitle`, `department`, `manager`, `preferredLanguage` |
-| User, contact | `streetAddress`, `city`, `state`, `postalCode`, `country`, `businessPhones`, `mobilePhone` |
+| User, profile | `displayName`, `givenName`, `surname`, `mail`, `jobTitle`, `department`, `companyName`, `officeLocation`, `manager`, `preferredLanguage` |
+| User, contact | `streetAddress`, `city`, `state`, `postalCode`, `country`, `usageLocation`, `businessPhones`, `mobilePhone`, `otherMails` |
 | Application, identity | `displayName`, `identifierUris`, `signInAudience` |
 | Application, redirect URIs | `web.redirectUris`, `publicClient.redirectUris`, `spa.redirectUris` |
-| Application, credentials | `passwordCredentials` with `secretText`, and `keyCredentials`, each with an optional `endDateTime`. It has whole seconds, so a fraction is left out. A secret without one never expires. |
+| Application, credentials | `passwordCredentials` with `secretText`, and `keyCredentials`, each with `displayName`, `startDateTime`, and an optional `endDateTime`. The times have whole seconds, so a fraction is left out. A secret without `endDateTime` never expires. |
 | Application, as an API | `api.requestedAccessTokenVersion`, `api.oauth2PermissionScopes`, `api.preAuthorizedApplications`, `appRoles` |
 | Application, claims | `groupMembershipClaims`, `optionalClaims.accessToken`, and `optionalClaims.idToken`, such as `idtyp` with `include_user_token` |
 | Application, as a client | `requiredResourceAccess`, the permissions that `.default` asks consent for |
 | Application, emulator only | `accessTokenLifetimeSeconds` (600 to 86,399, or absent for a random lifetime) and `autoApproveUser` |
 
-- `mailNickname` defaults to the local part of `userPrincipalName`, and `manager` holds the `id` of a user. An empty text counts as absent.
+- A user, a group, an application, and a service principal also have `createdDateTime` and `deletedDateTime`, by the emulated clock. The emulator sets both. A create accepts a valid `createdDateTime` without using it, and only `null` for `deletedDateTime`. An update accepts only the value that a response shows. A `hint` shows the start of a secret, and a request without `secretText` can repeat it only with the right value.
+- `owners` lists the `id` of each user and each service principal that owns the object. A create sets it, and an update replaces it. Section 10.2 of `docs/design/graph.md` has the rules for the other properties that Microsoft Graph needs.
+- `mailNickname` of a user defaults to the local part of `userPrincipalName`, and `manager` holds the `id` of a user. An empty text counts as absent.
 - `userPrincipalName` is unique in the tenant without regard to case. Its domain can be one that the tenant does not list.
 - The path of a group shows and changes its members one by one. Only the body that creates a group can also list them, as IDs in `members`.
 - An app role assignment names a user, a group, or a service principal in `principalId`. An assignment to a group counts for its direct members only (Documented, [ASSIGN]). An application without app roles accepts an assignment of the role `00000000-0000-0000-0000-000000000000` (Documented, [ASSIGN]).
@@ -127,15 +131,15 @@ Each object belongs to one tenant, and its identifier is unique only within that
 - `autoApproveUser` takes the `id` or the `userPrincipalName` of a user and returns the `id`.
 - A scope has `type` `User` and is enabled, because consent of an administrator is not emulated. The consent page shows its display name and its description.
 - `requiredResourceAccess` holds entries of `type` `Scope`. For Microsoft Graph, only the permissions in Section 6.5 of `docs/design/protocol.md` exist. Section 8.3 of `docs/design/graph.md` adds every permission of Microsoft Graph with a known GUID, and entries of `type` `Role`.
-- A change that would remove an assigned app role or a granted scope is an error, and so is a second grant between the same parties.
+- A change that would remove an assigned app role or a granted scope is an error, also if a deleted object holds the assignment or the grant, and so is a second grant between the same parties.
 - Phase one accepts only `Member` for `userType`, `AzureADMyOrg` for `signInAudience`, and `true` for `securityEnabled`, because guests, multi-tenant applications, and distribution lists are in phase two.
-- An entry of `keyCredentials` takes a certificate in `key`, as PEM text or as DER in base64. Other lines around the PEM text have no effect, but a second certificate or a private key is an error. The certificate needs an RSA key of 2,048 to 8,192 bits with the type `rsaEncryption`, because Section 6.3 of `docs/design/protocol.md` lists only RSA algorithms. The emulator derives the SHA-1 and SHA-256 thumbprints from it. A response shows them as `x5t` and `x5t#S256` in base64url, and never `key`. An application can have several certificates. An entry with the `x5t#S256` of a certificate and without `key` keeps that certificate, and an unknown one alone is an error. A thumbprint beside `key` has to match the certificate, so an entry that replaces a certificate leaves out the old ones.
-- An entry of `passwordCredentials` has a `keyId`, which every response shows. An entry with the `keyId` of a secret and without `secretText` keeps that secret, so a test can change an application and send it back. An entry with neither gets a new secret, and one with an unknown `keyId` alone is an error.
-- A response never holds a certificate, and holds a secret only if its request created that secret. The credentials of an application that was read therefore cannot create another application. A test that creates one from such a response replaces `passwordCredentials` and `keyCredentials`, or leaves them out.
+- An entry of `keyCredentials` takes a certificate in `key`, as PEM text or as DER in base64. Other lines around the PEM text have no effect, but a second certificate or a private key is an error. The certificate needs an RSA key of 2,048 to 8,192 bits with the type `rsaEncryption`, because Section 6.3 of `docs/design/protocol.md` lists only RSA algorithms. The emulator derives the SHA-1 and SHA-256 thumbprints from it. A response shows them as `x5t` and `x5t#S256` in base64url, and never `key`. An application can have several certificates, but the same one twice is an error. An entry with the `x5t#S256` of a certificate and without `key` keeps that certificate, and an unknown one alone is an error. A thumbprint beside `key` has to match the certificate, so an entry that replaces a certificate leaves out the old ones.
+- An entry of `passwordCredentials` has a `keyId`, which every response shows. An entry with the `keyId` of a secret and without `secretText` keeps that secret, so a test can change an application and send it back. The secret also keeps its `startDateTime`, which cannot change. An entry with neither gets a new secret, and one with an unknown `keyId` alone is an error.
+- A response never holds a certificate, and holds a secret only if its request created that secret. The credentials of an application that was read therefore cannot create another application as they are. A test that creates one from such a response adds `secretText` and `key` to them, or leaves them out.
 - An app role without `allowedMemberTypes` can be assigned to users and applications (a design choice). Without `api.requestedAccessTokenVersion`, a response shows the 1 that applies.
-- The `endDateTime` of a secret is compared with the emulated clock. The one of a certificate is compared with real time, like everything else that Section 6.1 says about an assertion.
+- The `startDateTime` of a secret and of a certificate comes from the emulated clock. The `endDateTime` of a secret is compared with it too. The `endDateTime` of a certificate is compared with real time, like everything else that Section 6.1 says about an assertion.
 - Every new tenant holds a service principal for Microsoft Graph, because UserInfo needs a Graph token. A grant names it by its object ID, so an entry in `servicePrincipals` with the `appId` of Microsoft Graph can choose that `id`.
-- An agent identity is a static object. In phase one, only token minting produces its tokens, because the flow that acquires them is in phase two. Its client ID differs from that of every application, and its blueprint is an application of the same tenant. It ends with its blueprint, and it can have neither an app role assignment nor a grant.
+- An agent identity is a static object. In phase one, only token minting produces its tokens, because the flow that acquires them is in phase two. Its client ID differs from that of every application, and its blueprint is an application of the same tenant. It gets no token while its blueprint is deleted softly, and it ends with the permanent delete of the blueprint. It can have neither an app role assignment nor a grant.
 - An access token is not stored.
 
 ### 5.2. Evidence for the Model
@@ -288,14 +292,15 @@ Paths are relative to `/_fakedoor/v1`, and `{t}` stands for `/tenants/{tid}`.
 | Health | `/health` | GET |
 | Tenants and settings | `/tenants`, `{t}` | POST, GET, PATCH, DELETE |
 | Users | `{t}/users`, `{t}/users/{id}` | POST, GET, PATCH, and DELETE for a soft delete |
-| Deleted users | `{t}/directory/deletedItems/{id}` | GET, and DELETE for a permanent delete |
-| Restore a user | `{t}/directory/deletedItems/{id}/restore` | POST, with an empty body or `{}` |
+| Deleted objects | `{t}/directory/deletedItems`, `{t}/directory/deletedItems/{id}` | GET, and DELETE for the permanent delete of one |
+| Restore an object | `{t}/directory/deletedItems/{id}/restore` | POST, with an empty body or `{}` |
 | Session revocation | `{t}/users/{id}/revokeSignInSessions` | POST, with an empty body or `{}`. It returns `{"value": true}` (assumed: the shape of an action of Microsoft Graph, without a source). |
-| Groups | `{t}/groups`, `{t}/groups/{id}` | POST, GET, PATCH, and DELETE, which is permanent |
+| Groups | `{t}/groups`, `{t}/groups/{id}` | POST, GET, PATCH, and DELETE, which is permanent, as for the next two objects |
 | Members | `{t}/groups/{id}/members`, `{t}/groups/{id}/members/{memberId}` | POST and GET, and DELETE for one member |
 | Applications | `{t}/applications`, `{t}/applications/{appId}` | POST, GET, PATCH, DELETE |
 | Service principals | `{t}/servicePrincipals`, `{t}/servicePrincipals/{appId}` | POST, GET, PATCH, DELETE |
-| Role assignments, grants | `{t}/appRoleAssignments`, `{t}/oauth2PermissionGrants`, each also with `/{id}` | POST and GET, and DELETE for one item |
+| App role assignments, grants | `{t}/appRoleAssignments`, `{t}/oauth2PermissionGrants`, each also with `/{id}` | POST and GET, and DELETE for one item |
+| Assignments of directory roles | `{t}/roleAssignments`, `{t}/roleAssignments/{id}` | POST, GET, DELETE |
 | Agent identities | `{t}/agentIdentities`, `{t}/agentIdentities/{appId}` | POST, GET, DELETE |
 | Clock | `{t}/clock`, `{t}/clock/advance` | GET, POST |
 | Signing keys | `{t}/signingKeys`, `{t}/signingKeys/rotate` | GET, POST |
@@ -303,9 +308,15 @@ Paths are relative to `/_fakedoor/v1`, and `{t}` stands for `/tenants/{tid}`.
 | Faults, request log | `{t}/faults`, `{t}/requests` | GET and DELETE, and POST for faults |
 | Provisioning | `{t}/applications/{appId}/provisioning` | Defined in `docs/design/provisioning.md` |
 
-A soft-deleted user cannot sign in, and appears in no list. The memberships, assignments, and grants of the user come back with a restore and end with the permanent delete (Assumed, because no source in this design describes them).
+A soft-deleted user cannot sign in, and appears in no list. The memberships, ownerships, assignments, and grants of the user come back with a restore and end with the permanent delete (Assumed, because no source in this design describes them).
 
-Another user can take the `userPrincipalName` meanwhile, and a restore then fails (Assumed, for the same reason). A deleted user is deleted permanently once the emulated clock has moved 30 days past the deletion. `docs/design/provisioning.md` names the source of the 30 days, and defines what each deletion sends to a target. Section 10.7 of `docs/design/graph.md` adds a soft delete of groups, applications, and service principals through Microsoft Graph, while their `DELETE` here stays permanent.
+Another user can take the `userPrincipalName` meanwhile, and a restore then fails (Assumed, for the same reason). A deleted object is deleted permanently once the emulated clock has moved 30 days past the deletion. `docs/design/provisioning.md` names the source of the 30 days, and defines what each deletion sends to a target.
+
+Section 10.7 of `docs/design/graph.md` defines the soft delete of groups, applications, and service principals through Microsoft Graph. Their `DELETE` here stays permanent.
+
+The deleted items hold the objects of all four types, each with its type in `@odata.type`. The path names each of them by its `id`, also an application. A service principal can be restored only while its application exists and has no other one.
+
+A role in `{t}/roleAssignments` is one of those in Section 8.4 of `docs/design/graph.md`, named by its `roleDefinitionId`, and `principalId` is a user. The emulator only stores the assignment, and no token shows it.
 
 Token minting signs whatever claims the test asks for, including an expired token or a wrong audience. It can also sign with a withdrawn key, which the tenant does not publish. The body names the client, the API, and the user with the same fields as a fault. `agentUserId` exists only here.
 
@@ -446,7 +457,7 @@ The process log also has a line when the operating system begins to refuse new c
 
 ## 13. Limits
 
-These defaults are proposed and have not been measured. The rows for request bodies, connections, tenants, directory objects, codes, sessions, refresh tokens, request log entries, and the injected delay are configurable at startup. The memory of all request bodies follows from the largest one.
+These defaults are proposed and have not been measured. A deleted object counts as a directory object until its permanent delete, and so does each assignment and each grant. The rows for request bodies, connections, tenants, directory objects, codes, sessions, refresh tokens, request log entries, and the injected delay are configurable at startup. The memory of all request bodies follows from the largest one.
 
 | Limit | Default | When it is reached |
 | --- | --- | --- |
@@ -463,7 +474,9 @@ These defaults are proposed and have not been measured. The rows for request bod
 | Wait for a client that does not read an answer | 60 s | The connection closes |
 | Wait for the body of a request | 30 s | HTTP 408 up to 1 s later, or the usual answer if the endpoint does not use the body. Then the connection closes. |
 | Open requests at the shutdown | 5 s | The connection closes |
-| Members of all groups in a tenant | 100,000 | The control API returns an error |
+| Members of all groups, and owners of all objects, in a tenant together | 100,000 | The control API returns an error |
+| Assignments of directory roles in a tenant | 1,000 | The control API returns an error |
+| Entries in the change log of a tenant | 100,000 | The oldest entry is dropped |
 | `userPrincipalName` | 1,024 bytes, so that `login_hint` reaches every user | The control API returns an error, or the start fails |
 | Slashes in the value of a scope | 15, because a request does not show where the resource ends. The value cannot end with `/.default` either, which names all scopes of an API (a design choice), or start with a dot (Documented, [SCOPE]). | The control API returns an error, or the start fails |
 | Domains of a tenant | 1,000 | The control API returns an error |

@@ -5,6 +5,7 @@ use std::fmt;
 
 use std::time::Duration;
 
+use serde::{Serialize, Serializer};
 use time::OffsetDateTime;
 use time::format_description::well_known::Rfc3339;
 
@@ -102,6 +103,13 @@ impl UnixTime {
             moment.minute(),
             moment.second(),
         )
+    }
+}
+
+impl Serialize for UnixTime {
+    /// Writes the form of the control API, such as `2026-12-24T20:22:05Z`.
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        serializer.serialize_str(&self.to_rfc3339())
     }
 }
 

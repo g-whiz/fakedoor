@@ -10,6 +10,7 @@ use crate::client_auth::ClientAuthentication;
 use crate::control::{ControlError, Object, Property};
 use crate::entropy::Generator;
 use crate::id::{ClientId, Guid, ObjectId, RoleId, ScopeId};
+use crate::lifetime::{Lifetime, SentTimes, check_creation, parse_time};
 use crate::permission::{
     PermissionScope, PermissionScopeSpec, PreAuthorizedApplication, RequiredResourceAccess,
     RequiredResourceAccessSpec, validate_scopes,
@@ -20,6 +21,12 @@ use crate::time::UnixTime;
 
 /// The Application ID URI of Microsoft Graph.
 pub(crate) const GRAPH_URI: &str = "https://graph.microsoft.com";
+
+/// The number of characters of a secret that its hint shows.
+const HINT_LENGTH: usize = 3;
+
+/// The number of characters after which the name of a certificate is cut.
+const LONGEST_CERTIFICATE_NAME: usize = 90;
 
 const TOKEN_LIFETIME_SECONDS: std::ops::RangeInclusive<u32> = 600..=86_399;
 
@@ -59,6 +66,9 @@ pub(crate) struct ApplicationSpec {
     optional_claims: Property<Object<OptionalClaimsSpec>>,
     access_token_lifetime_seconds: Property<u32>,
     auto_approve_user: Property<String>,
+    owners: Property<Vec<Guid>>,
+    created_date_time: Property<String>,
+    deleted_date_time: Property<String>,
 }
 
 /// The accounts that can sign in. Only accounts of the own tenant exist.
@@ -74,6 +84,9 @@ enum SignInAudience {
 struct PasswordCredentialSpec {
     key_id: Option<Guid>,
     secret_text: Option<Secret>,
+    display_name: Option<String>,
+    hint: Option<Secret>,
+    start_date_time: Option<String>,
     end_date_time: Option<String>,
 }
 
@@ -86,6 +99,8 @@ struct KeyCredentialSpec {
     x5t: Option<String>,
     #[serde(rename = "x5t#S256")]
     x5t_s256: Option<String>,
+    display_name: Option<String>,
+    start_date_time: Option<String>,
     end_date_time: Option<String>,
 }
 
@@ -191,12 +206,16 @@ pub(crate) enum GroupMembershipClaims {
 struct PasswordCredential {
     key_id: Guid,
     secret: Secret,
+    display_name: Option<String>,
+    start: UnixTime,
     end: Option<UnixTime>,
 }
 
 #[derive(Clone, Debug)]
 struct KeyCredential {
     certificate: ClientCertificate,
+    display_name: Option<String>,
+    start: UnixTime,
     end: Option<UnixTime>,
 }
 
@@ -243,21 +262,24 @@ pub(crate) struct Application {
     pub(crate) token_lifetime_seconds: Option<u32>,
     /// The user whom the authorize endpoint signs in without a page.
     pub(crate) auto_approve_user: Option<ObjectId>,
+    pub(crate) lifetime: Lifetime,
 }
 
 impl Application {
     pub(crate) fn from_spec(
         app_id: ClientId,
         id: ObjectId,
-        spec: ApplicationSpec,
+        mut spec: ApplicationSpec,
         generator: &mut Generator,
+        now: UnixTime,
     ) -> Result<Self, ControlError> {
-        let mut application = Self::empty(app_id, id);
-        application.apply(spec, generator)?;
+        spec.take_times().check_new()?;
+        let mut application = Self::empty(app_id, id, now);
+        application.apply(spec, generator, now)?;
         Ok(application)
     }
 
-    fn empty(app_id: ClientId, id: ObjectId) -> Self {
+    fn empty(app_id: ClientId, id: ObjectId, created: UnixTime) -> Self {
         Self {
             app_id,
             id,
@@ -278,29 +300,32 @@ impl Application {
             optional_id_token_claims: Vec::new(),
             token_lifetime_seconds: None,
             auto_approve_user: None,
+            lifetime: Lifetime::new(created),
         }
     }
 
     /// Microsoft Graph, which exists outside the tenant.
-    pub(crate) fn graph(app_id: ClientId, id: ObjectId) -> Self {
+    pub(crate) fn graph(app_id: ClientId, id: ObjectId, created: UnixTime) -> Self {
         Self {
             display_name: "Microsoft Graph".to_owned(),
             identifier_uris: vec![GRAPH_URI.to_owned()],
             permission_scopes: PermissionScope::of_graph(),
-            ..Self::empty(app_id, id)
+            ..Self::empty(app_id, id, created)
         }
     }
 
     /// Returns a copy with the changes in `spec`, and leaves `self` as it is.
     pub(crate) fn updated(
         &self,
-        spec: ApplicationSpec,
+        mut spec: ApplicationSpec,
         generator: &mut Generator,
+        now: UnixTime,
     ) -> Result<Self, ControlError> {
         refuse_change("appId", spec.app_id, self.app_id.0)?;
         refuse_change("id", spec.id, self.id.0)?;
+        self.lifetime.refuse_change(&spec.take_times())?;
         let mut application = self.clone();
-        application.apply(spec, generator)?;
+        application.apply(spec, generator, now)?;
         Ok(application)
     }
 
@@ -308,6 +333,7 @@ impl Application {
         &mut self,
         spec: ApplicationSpec,
         generator: &mut Generator,
+        now: UnixTime,
     ) -> Result<(), ControlError> {
         spec.display_name.apply_to(&mut self.display_name);
         spec.identifier_uris.apply_to(&mut self.identifier_uris);
@@ -320,7 +346,7 @@ impl Application {
                 let current = std::mem::take(&mut self.password_credentials);
                 self.password_credentials =
                     each("passwordCredentials", credentials, |Object(credential)| {
-                        PasswordCredential::from_spec(credential, &current, generator)
+                        PasswordCredential::from_spec(credential, &current, generator, now)
                     })?;
                 validate_password_credentials(&self.password_credentials)?;
             }
@@ -332,8 +358,9 @@ impl Application {
                 let current = std::mem::take(&mut self.key_credentials);
                 self.key_credentials =
                     each("keyCredentials", credentials, |Object(credential)| {
-                        KeyCredential::from_spec(&credential, &current)
+                        KeyCredential::from_spec(credential, &current, now)
                     })?;
+                validate_key_credentials(&self.key_credentials)?;
             }
         }
         self.redirect_uris.apply(Platform::Web, spec.web)?;
@@ -582,7 +609,7 @@ impl Application {
             .any(|claim| claim.name == name)
     }
 
-    pub(crate) fn view(&self, secrets: &Secrets) -> ApplicationView<'_> {
+    pub(crate) fn view(&self, secrets: &Secrets, owners: Vec<ObjectId>) -> ApplicationView<'_> {
         ApplicationView {
             app_id: self.app_id,
             id: self.id,
@@ -597,7 +624,10 @@ impl Application {
                     secret_text: secrets
                         .show(credential.key_id)
                         .then(|| credential.secret.reveal()),
-                    end_date_time: credential.end.map(UnixTime::to_rfc3339),
+                    display_name: credential.display_name.as_deref(),
+                    hint: credential.hint(),
+                    start_date_time: credential.start,
+                    end_date_time: credential.end,
                 })
                 .collect(),
             key_credentials: self
@@ -608,7 +638,9 @@ impl Application {
                     KeyCredentialView {
                         x5t,
                         x5t_s256,
-                        end_date_time: credential.end.map(UnixTime::to_rfc3339),
+                        display_name: credential.display_name.as_deref(),
+                        start_date_time: credential.start,
+                        end_date_time: credential.end,
                     }
                 })
                 .collect(),
@@ -630,6 +662,8 @@ impl Application {
             },
             access_token_lifetime_seconds: self.token_lifetime_seconds,
             auto_approve_user: self.auto_approve_user,
+            owners,
+            lifetime: self.lifetime,
         }
     }
 }
@@ -652,45 +686,91 @@ impl ApplicationSpec {
     pub(crate) fn take_auto_approve_user(&mut self) -> Property<String> {
         std::mem::take(&mut self.auto_approve_user)
     }
+
+    /// Takes the owners out, because only the tenant can find them.
+    pub(crate) fn take_owners(&mut self) -> Property<Vec<Guid>> {
+        std::mem::take(&mut self.owners)
+    }
+
+    fn take_times(&mut self) -> SentTimes {
+        SentTimes {
+            created: std::mem::take(&mut self.created_date_time),
+            deleted: std::mem::take(&mut self.deleted_date_time),
+        }
+    }
 }
 
 impl PasswordCredential {
     /// A credential with a new secret, or with the secret of the credential in
-    /// `current` that `spec` names by its ID alone.
+    /// `current` that `spec` names by its ID alone. A `hint` beside a new secret
+    /// is ignored, because a client that read the earlier one sends it back.
     fn from_spec(
         spec: PasswordCredentialSpec,
         current: &[Self],
         generator: &mut Generator,
+        now: UnixTime,
     ) -> Result<Self, ControlError> {
-        let secret = match (spec.secret_text, spec.key_id) {
+        let known = spec
+            .key_id
+            .and_then(|id| current.iter().find(|credential| credential.key_id == id));
+        let sends_secret = spec.secret_text.is_some();
+        let keeps_secret = !sends_secret && spec.key_id.is_some();
+        let secret = match (spec.secret_text, known) {
             (Some(secret), _) if secret.is_empty() => {
                 return Err(ControlError::invalid("secretText", "expected text"));
             }
             (Some(secret), _) => secret,
-            (None, Some(id)) => current
-                .iter()
-                .find(|credential| credential.key_id == id)
-                .map(|credential| credential.secret.clone())
-                .ok_or_else(|| {
-                    ControlError::invalid(
-                        "keyId",
-                        "the application has no secret with this ID, and secretText is absent",
-                    )
-                })?,
+            (None, Some(known)) => known.secret.clone(),
+            (None, None) if keeps_secret => {
+                return Err(ControlError::invalid(
+                    "keyId",
+                    "the application has no secret with this ID, and secretText is absent",
+                ));
+            }
             (None, None) => Secret::new(generator.text::<30>()),
         };
-        Ok(Self {
+        let kept = known
+            .filter(|_| keeps_secret)
+            .map(|credential| credential.start);
+        let credential = Self {
             key_id: spec.key_id.unwrap_or_else(|| generator.guid()),
             secret,
-            end: parse_end(spec.end_date_time.as_deref())?,
-        })
+            display_name: spec.display_name.filter(|name| !name.is_empty()),
+            start: start(spec.start_date_time.as_deref(), kept, now)?,
+            end: parse_optional_time("endDateTime", spec.end_date_time.as_deref())?,
+        };
+        if !sends_secret
+            && spec
+                .hint
+                .is_some_and(|hint| credential.hint() != Some(hint.reveal()))
+        {
+            return Err(ControlError::invalid(
+                "hint",
+                "expected the hint of the secret, or none",
+            ));
+        }
+        Ok(credential)
+    }
+
+    /// The start of the secret, by which a person recognizes it. A secret that
+    /// is no longer than its hint has none, because the hint would reveal it.
+    fn hint(&self) -> Option<&str> {
+        let secret = self.secret.reveal();
+        secret
+            .char_indices()
+            .nth(HINT_LENGTH)
+            .and_then(|(end, _)| secret.get(..end))
     }
 }
 
 impl KeyCredential {
     /// A credential with a new certificate, or with the certificate in `current`
     /// that `spec` names by its SHA-256 thumbprint alone.
-    fn from_spec(spec: &KeyCredentialSpec, current: &[Self]) -> Result<Self, ControlError> {
+    fn from_spec(
+        spec: KeyCredentialSpec,
+        current: &[Self],
+        now: UnixTime,
+    ) -> Result<Self, ControlError> {
         let certificate = match (&spec.key, &spec.x5t_s256) {
             (Some(key), _) => ClientCertificate::parse(key.reveal())
                 .map_err(|reason| ControlError::invalid("key", reason))?,
@@ -698,10 +778,9 @@ impl KeyCredential {
                 .and_then(|sent| {
                     current
                         .iter()
-                        .map(|credential| &credential.certificate)
-                        .find(|certificate| certificate.has(sent))
+                        .find(|credential| credential.certificate.has(sent))
                 })
-                .cloned()
+                .map(|credential| credential.certificate.clone())
                 .ok_or_else(|| {
                     ControlError::invalid(
                         "x5t#S256",
@@ -727,19 +806,58 @@ impl KeyCredential {
                 ));
             }
         }
+        let kept = current
+            .iter()
+            .find(|credential| credential.certificate.thumbprints() == certificate.thumbprints())
+            .map(|credential| credential.start);
+        let start = start(spec.start_date_time.as_deref(), kept, now)?;
         Ok(Self {
             certificate,
-            end: parse_end(spec.end_date_time.as_deref())?,
+            display_name: spec
+                .display_name
+                .filter(|name| !name.is_empty())
+                .map(|name| name.chars().take(LONGEST_CERTIFICATE_NAME).collect()),
+            start,
+            end: parse_optional_time("endDateTime", spec.end_date_time.as_deref())?,
         })
     }
 }
 
-fn parse_end(text: Option<&str>) -> Result<Option<UnixTime>, ControlError> {
-    text.map(|text| {
-        UnixTime::parse_rfc3339(text)
-            .map_err(|reason| ControlError::invalid("endDateTime", reason.to_string()))
-    })
-    .transpose()
+fn parse_optional_time(field: &str, text: Option<&str>) -> Result<Option<UnixTime>, ControlError> {
+    text.map(|text| parse_time(field, text)).transpose()
+}
+
+/// The start of a credential, for which a request sent `text`. `kept` is the
+/// start of a credential that the request keeps, which cannot change.
+///
+/// A new credential cannot start later than `now`, so that every credential of
+/// an application is valid from the beginning. A kept start is not compared with
+/// `now`, because the clock of the computer can have been set back.
+fn start(
+    text: Option<&str>,
+    kept: Option<UnixTime>,
+    now: UnixTime,
+) -> Result<UnixTime, ControlError> {
+    const FIELD: &str = "startDateTime";
+    let Some(sent) = parse_optional_time(FIELD, text)? else {
+        return Ok(kept.unwrap_or(now));
+    };
+    if let Some(kept) = kept {
+        if sent == kept {
+            return Ok(kept);
+        }
+        return Err(ControlError::invalid(
+            FIELD,
+            "the start of a credential that stays cannot change",
+        ));
+    }
+    if sent > now {
+        return Err(ControlError::invalid(
+            FIELD,
+            "expected a time that has passed, because later starts are not emulated",
+        ));
+    }
+    Ok(sent)
 }
 
 fn validate_password_credentials(credentials: &[PasswordCredential]) -> Result<(), ControlError> {
@@ -749,6 +867,19 @@ fn validate_password_credentials(credentials: &[PasswordCredential]) -> Result<(
             return Err(ControlError::conflict(
                 format!("passwordCredentials[{index}].keyId"),
                 "another secret of the application has it",
+            ));
+        }
+    }
+    Ok(())
+}
+
+fn validate_key_credentials(credentials: &[KeyCredential]) -> Result<(), ControlError> {
+    let mut thumbprints = HashSet::new();
+    for (index, credential) in credentials.iter().enumerate() {
+        if !thumbprints.insert(credential.certificate.thumbprints()) {
+            return Err(ControlError::conflict(
+                format!("keyCredentials[{index}]"),
+                "another entry has the same certificate",
             ));
         }
     }
@@ -874,7 +1005,7 @@ pub(crate) struct ApplicationView<'a> {
     identifier_uris: &'a [String],
     sign_in_audience: SignInAudience,
     password_credentials: Vec<PasswordCredentialView<'a>>,
-    key_credentials: Vec<KeyCredentialView>,
+    key_credentials: Vec<KeyCredentialView<'a>>,
     #[serde(flatten)]
     redirect_uris: &'a RedirectUris,
     required_resource_access: &'a [RequiredResourceAccess],
@@ -884,6 +1015,9 @@ pub(crate) struct ApplicationView<'a> {
     optional_claims: OptionalClaimsView<'a>,
     access_token_lifetime_seconds: Option<u32>,
     auto_approve_user: Option<ObjectId>,
+    owners: Vec<ObjectId>,
+    #[serde(flatten)]
+    lifetime: Lifetime,
 }
 
 #[derive(Serialize)]
@@ -892,16 +1026,21 @@ struct PasswordCredentialView<'a> {
     key_id: Guid,
     #[serde(skip_serializing_if = "Option::is_none")]
     secret_text: Option<&'a str>,
-    end_date_time: Option<String>,
+    display_name: Option<&'a str>,
+    hint: Option<&'a str>,
+    start_date_time: UnixTime,
+    end_date_time: Option<UnixTime>,
 }
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct KeyCredentialView {
+struct KeyCredentialView<'a> {
     x5t: String,
     #[serde(rename = "x5t#S256")]
     x5t_s256: String,
-    end_date_time: Option<String>,
+    display_name: Option<&'a str>,
+    start_date_time: UnixTime,
+    end_date_time: Option<UnixTime>,
 }
 
 #[derive(Serialize)]
@@ -925,17 +1064,33 @@ struct OptionalClaimsView<'a> {
 pub(crate) struct ServicePrincipalSpec {
     pub(crate) app_id: Option<Guid>,
     pub(crate) id: Option<Guid>,
+    account_enabled: Property<bool>,
     app_role_assignment_required: Property<bool>,
+    owners: Property<Vec<Guid>>,
+    created_date_time: Property<String>,
+    deleted_date_time: Property<String>,
 }
 
 /// The presence of an application in the tenant, which role assignments and
 /// tokens refer to.
-#[derive(Clone, Copy, Debug, Serialize)]
-#[serde(rename_all = "camelCase")]
+#[derive(Clone, Debug)]
 pub(crate) struct ServicePrincipal {
     pub(crate) app_id: ClientId,
     pub(crate) id: ObjectId,
     pub(crate) app_role_assignment_required: bool,
+    pub(crate) lifetime: Lifetime,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ServicePrincipalView {
+    app_id: ClientId,
+    id: ObjectId,
+    account_enabled: bool,
+    app_role_assignment_required: bool,
+    owners: Vec<ObjectId>,
+    #[serde(flatten)]
+    lifetime: Lifetime,
 }
 
 impl ServicePrincipalSpec {
@@ -945,35 +1100,88 @@ impl ServicePrincipalSpec {
             ..Self::default()
         }
     }
+
+    /// Takes the owners out, because only the tenant can find them.
+    pub(crate) fn take_owners(&mut self) -> Property<Vec<Guid>> {
+        std::mem::take(&mut self.owners)
+    }
+
+    fn take_times(&mut self) -> SentTimes {
+        SentTimes {
+            created: std::mem::take(&mut self.created_date_time),
+            deleted: std::mem::take(&mut self.deleted_date_time),
+        }
+    }
 }
 
 impl ServicePrincipal {
-    pub(crate) fn from_spec(app_id: ClientId, id: ObjectId, spec: &ServicePrincipalSpec) -> Self {
-        let mut required = false;
-        spec.app_role_assignment_required.apply_to(&mut required);
-        Self {
+    pub(crate) fn from_spec(
+        app_id: ClientId,
+        id: ObjectId,
+        mut spec: ServicePrincipalSpec,
+        now: UnixTime,
+    ) -> Result<Self, ControlError> {
+        spec.take_times().check_new()?;
+        let mut principal = Self {
             app_id,
             id,
-            app_role_assignment_required: required,
-        }
+            app_role_assignment_required: false,
+            lifetime: Lifetime::new(now),
+        };
+        principal.apply(&spec)?;
+        Ok(principal)
     }
 
-    pub(crate) fn apply(&mut self, spec: &ServicePrincipalSpec) -> Result<(), ControlError> {
+    /// Returns a copy with the changes in `spec`, and leaves `self` as it is.
+    pub(crate) fn updated(&self, mut spec: ServicePrincipalSpec) -> Result<Self, ControlError> {
         refuse_change("appId", spec.app_id, self.app_id.0)?;
         refuse_change("id", spec.id, self.id.0)?;
+        self.lifetime.refuse_change(&spec.take_times())?;
+        let mut principal = self.clone();
+        principal.apply(&spec)?;
+        Ok(principal)
+    }
+
+    fn apply(&mut self, spec: &ServicePrincipalSpec) -> Result<(), ControlError> {
+        if matches!(spec.account_enabled, Property::Set(false)) {
+            return Err(ControlError::invalid(
+                "accountEnabled",
+                "expected true, because disabled service principals are not emulated",
+            ));
+        }
         spec.app_role_assignment_required
             .apply_to(&mut self.app_role_assignment_required);
         Ok(())
+    }
+
+    pub(crate) fn view(&self, owners: Vec<ObjectId>) -> ServicePrincipalView {
+        ServicePrincipalView {
+            app_id: self.app_id,
+            id: self.id,
+            account_enabled: true,
+            app_role_assignment_required: self.app_role_assignment_required,
+            owners,
+            lifetime: self.lifetime,
+        }
     }
 }
 
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields, rename_all = "camelCase")]
 pub(crate) struct AppRoleAssignmentSpec {
+    #[serde(default)]
+    created_date_time: Property<String>,
     pub(crate) id: Option<Guid>,
     pub(crate) principal_id: Guid,
     pub(crate) resource_id: Guid,
     pub(crate) app_role_id: Guid,
+}
+
+impl AppRoleAssignmentSpec {
+    /// Fails for a creation time that is no time. Another one has no effect.
+    pub(crate) fn check_time(&self) -> Result<(), ControlError> {
+        check_creation(&self.created_date_time)
+    }
 }
 
 /// An app role of a resource that is assigned to a principal.
@@ -984,6 +1192,8 @@ pub(crate) struct AppRoleAssignment {
     pub(crate) principal_id: ObjectId,
     pub(crate) resource_id: ObjectId,
     pub(crate) app_role_id: RoleId,
+    #[serde(rename = "createdDateTime")]
+    pub(crate) created: UnixTime,
 }
 
 impl AppRoleAssignment {

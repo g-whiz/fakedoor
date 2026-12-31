@@ -107,7 +107,7 @@ In `seed.json`, each user, group, application, service principal, and app role a
 
 - A credential starts at the creation time of its application.
 - An object that the emulator adds itself, such as the service principal for Microsoft Graph, gets the earliest creation time in the bundle, so that no assignment to it is older.
-- Another seed file, and a create through the control API, reject the field, because they have no reference date. The emulator sets the time there. Section 10.2 of `docs/design/graph.md` covers updates.
+- Another seed file, and a create through the control API, have no reference date. They reject this form, and ignore a valid time, because the emulator sets the time there. Section 10.2 of `docs/design/graph.md` covers updates.
 
 By default, the emulator uses the reference date in the manifest. The content then grows older with each day, because Section 6.1 of `docs/design/architecture.md` ties the emulated clock to the real time. With `--bundle-date start`, the emulator uses the last Monday on or before the start, which a test of the current calendar week needs.
 

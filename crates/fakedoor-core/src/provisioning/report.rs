@@ -23,6 +23,7 @@ const SHORT_PATH_CHARACTERS: usize = 256;
 #[serde(rename_all = "snake_case")]
 pub(super) enum Code {
     AmbiguousMatch,
+    ApplicationDeleted,
     Conflict,
     ConnectionError,
     HttpError,

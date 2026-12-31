@@ -89,9 +89,9 @@ impl Codes {
             .retain(|code| !users.contains(&code.authorization.grant.sign_in.user));
     }
 
-    pub(crate) fn forget_client(&mut self, client: ClientId) {
+    pub(crate) fn forget_clients(&mut self, clients: &BTreeSet<ClientId>) {
         self.0
-            .retain(|code| code.authorization.grant.client != client);
+            .retain(|code| !clients.contains(&code.authorization.grant.client));
     }
 }
 

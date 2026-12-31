@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Approved |
-| Date | 2026-12-25 |
+| Date | 2026-12-30 |
 | Applies to | `fakedoor-core` and `fakedoor-server` |
 
 ## Abstract
@@ -240,9 +240,15 @@ A deleted or restored user returns `notSupportedOnDemand` (D S5). The refusal of
 | Deletion of a released user | None | Kept, also after a permanent delete | D S3, A for the link |
 | Disabled before the first run | Lookup, POST with `active` false | Stored | A, no source |
 
-A soft delete changes `userPrincipalName` to the `objectId` without hyphens followed by the old value. R3:14 proves that the name changes, but the form is A. The control API keeps showing the old value.
+A group that is deleted softly counts as deleted: it gets a DELETE, and the groups that hold it lose the member (A). If a cycle has sent the DELETE, the next one after a restore creates the group again.
 
-The 30 days until permanent deletion (D S3) pass only when a test moves the emulated clock or deletes the user permanently.
+The job of a deleted application stays, but it cannot be read, changed, or run until a restore (A). The permanent delete ends it.
+
+The same holds while only the service principal of the application is deleted, until its restore or a new service principal (A). A first job cannot be created in that state either, because nobody could read it (A). Its assignments are hidden then, and a cycle would deprovision every assigned user because of a delete that can be undone. After the permanent delete of the service principal the job runs again, and nobody is assigned.
+
+A soft delete of a user changes `userPrincipalName` to the `objectId` without hyphens followed by the old value. R3:14 proves that the name changes, but the form is A. The control API keeps showing the old value.
+
+The 30 days until permanent deletion (D S3) pass only when a test moves the emulated clock or deletes the object permanently.
 
 A linked user who left the scope or was deleted, and whom the target no longer has, is reported as `skipped` and is not created again (A).
 
@@ -339,7 +345,7 @@ All transitions are assumed. For each group with a link, the emulator keeps what
 | New token that the target id of the member reveals | `absent` |
 | Release, soft delete, restore, restart, or a change of settings | Unchanged |
 
-In each cycle the emulator adds every linked member of the directory group who is not `present`, and removes everyone else who is not `absent`. A member who is deleted softly stays a member.
+In each cycle the emulator adds every linked member of the directory group who is not `present`, and removes everyone else who is not `absent`. A user who is deleted softly stays a member, and a group does not.
 
 A group that starts without a link treats every member as `absent`, and so members whom only the target has stay there. This happens after a reset of the links, and after a new token that the target id of the group reveals.
 
@@ -375,6 +381,7 @@ If the target always answers 429 for one member, or never answers, the members a
 | `invalid_response` | The answer is not valid HTTP, such as that of a target that expects `https` |
 | `response_too_large` | The body is over the limit in Section 13 of `docs/design/architecture.md` |
 | `request_too_long` | A value makes the URL longer than the HTTP client can send |
+| `application_deleted` | The application or its only service principal was deleted during the run, so the run stopped before this request |
 
 The first matching row applies, after the read 404 of Section 9. In the probe, a row that fails an object stops the run instead (A). A body over the limit matches only the last row, whatever its status.
 
@@ -406,7 +413,7 @@ The core plans each request and interprets each response, and the server only do
 1. The server locks the tenant. The core creates a `ProvisioningRun` from a snapshot of the directory and the job, with a probe GUID from the random generator of the tenant. The server then releases the lock.
 2. `next_step()` returns `Step::Send(PlannedRequest)` with method, address, headers, and body, or `Step::Done`. The `Debug` output of a `PlannedRequest` redacts the token.
 3. The server sends the request and calls `consume(outcome)`. The outcome is a status, `Retry-After`, and body, or a kind of transport failure. A call with no request outstanding returns an error.
-4. Before each request, the server locks the tenant briefly to store changed links and to check that the job still exists. A deleted job, application, or tenant ends the run with HTTP 404, and no further request is sent.
+4. Before each request, the server locks the tenant briefly to store changed links and to check that the job still exists. A deleted job, application, or tenant ends the run with HTTP 404, and no further request is sent. If a restore can bring the job back, it keeps the links and a report with the `stopReason` `application_deleted`.
 5. At `Done` the server stores the report, and the watermark of a cycle that did not stop, and answers the control request.
 
 One request is outstanding at a time, and no lock is held while the server waits. A second run on the job returns 409 `runInProgress`, and so does a `PUT`, a `DELETE`, or a restart.

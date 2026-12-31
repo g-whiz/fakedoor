@@ -60,6 +60,9 @@ impl Tenant {
         spec: JobSpec,
     ) -> Result<ControlBody, ControlError> {
         self.application(app_id)?;
+        if self.is_resting(app_id) {
+            return Err(ControlError::not_found("service principal"));
+        }
         let current = self.jobs.get(&app_id);
         if let Some(job) = current {
             job.refuse_while_running()?;
@@ -76,12 +79,25 @@ impl Tenant {
         Ok(job.view())
     }
 
+    /// Whether the job of `app_id` waits for a restore, because the application
+    /// or its only service principal is deleted. Without the service principal
+    /// nobody is assigned, and a cycle would disable every user at the target.
+    fn is_resting(&self, app_id: ClientId) -> bool {
+        self.deleted_applications.contains_key(&app_id)
+            || (!self.service_principals.contains_key(&app_id)
+                && self.principals_of(app_id).next().is_some())
+    }
+
     pub(crate) fn job(&self, app_id: ClientId) -> Result<&Job, ControlError> {
-        self.jobs.get(&app_id).ok_or_else(no_job)
+        self.jobs
+            .get(&app_id)
+            .filter(|_| !self.is_resting(app_id))
+            .ok_or_else(no_job)
     }
 
     /// The job of `app_id`, unless a run is in progress.
     fn idle_job(&mut self, app_id: ClientId) -> Result<&mut Job, ControlError> {
+        self.job(app_id)?;
         let job = self.jobs.get_mut(&app_id).ok_or_else(no_job)?;
         job.refuse_while_running()?;
         Ok(job)
@@ -124,6 +140,7 @@ impl Tenant {
     }
 
     /// The job that `run` belongs to, if nobody deleted it since the start.
+    /// The job can wait for a restore.
     fn job_of(&mut self, run: &ProvisioningRun) -> Result<&mut Job, ControlError> {
         self.jobs
             .get_mut(&run.application())
@@ -131,8 +148,16 @@ impl Tenant {
             .ok_or_else(no_job)
     }
 
+    /// Stores the findings of `run`. If the job waits for a restore, the run ends
+    /// with its report, and the error keeps its next request from being sent.
     pub(crate) fn store_findings(&mut self, run: &mut ProvisioningRun) -> Result<(), ControlError> {
-        run.teach(self.job_of(run)?);
+        let is_resting = self.is_resting(run.application());
+        let job = self.job_of(run)?;
+        if is_resting {
+            run.stop(job);
+            return Err(no_job());
+        }
+        run.teach(job);
         Ok(())
     }
 
@@ -141,9 +166,10 @@ impl Tenant {
         run: ProvisioningRun,
         report: ControlBody,
     ) -> Result<(), ControlError> {
+        let app_id = run.application();
         let job = self.job_of(&run)?;
         run.finish(job, report);
-        Ok(())
+        self.job(app_id).map(drop)
     }
 }
 
@@ -481,15 +507,19 @@ impl<'a> Snapshot<'a> {
         self.group_item(group, goal)
     }
 
-    fn member(&self, id: ObjectId) -> Member {
+    /// A member of a group, or `None` for a deleted group, which is gone at the
+    /// target.
+    fn member(&self, id: ObjectId) -> Option<Member> {
         let kind = if self.tenant.groups.contains_key(&id) {
             MemberKind::Group
         } else if self.tenant.users.contains_key(&id) {
             MemberKind::User
-        } else {
+        } else if self.tenant.deleted_users.contains_key(&id) {
             MemberKind::DeletedUser
+        } else {
+            return None;
         };
-        Member { id, kind }
+        Some(Member { id, kind })
     }
 
     /// The members of every group in scope, in the order in which the groups
@@ -508,7 +538,11 @@ impl<'a> Snapshot<'a> {
         groups
             .into_iter()
             .map(|group| {
-                let mut members: Vec<_> = group.members.iter().map(|id| self.member(*id)).collect();
+                let mut members: Vec<_> = group
+                    .members
+                    .iter()
+                    .filter_map(|id| self.member(*id))
+                    .collect();
                 members.sort_by_cached_key(|member| self.created(member.id));
                 Membership {
                     group: group.id,
@@ -534,7 +568,8 @@ impl<'a> Snapshot<'a> {
             ));
         }
         for (index, member) in members.iter().enumerate() {
-            if !group.members.contains(&ObjectId(*member)) {
+            let id = ObjectId(*member);
+            if !group.members.contains(&id) || self.member(id).is_none() {
                 return Err(ControlError::invalid(
                     format!("memberIds[{index}]"),
                     "the group has no member with this object ID",
@@ -548,7 +583,10 @@ impl<'a> Snapshot<'a> {
         members.dedup();
         Ok(sends_members.then(|| Membership {
             group: group.id,
-            members: members.into_iter().map(|id| self.member(id)).collect(),
+            members: members
+                .into_iter()
+                .filter_map(|id| self.member(id))
+                .collect(),
             is_complete: false,
             is_listed: true,
         }))

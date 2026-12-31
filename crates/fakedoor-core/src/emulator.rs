@@ -183,11 +183,11 @@ impl Directory {
 /// # Examples
 ///
 /// ```
-/// use fakedoor_core::{BaseUrl, Emulator, Entropy, Limits};
+/// use fakedoor_core::{BaseUrl, Emulator, Entropy, Limits, UnixTime};
 ///
 /// let entropy = Entropy::from([7; 32]);
 /// let emulator = Emulator::new(BaseUrl::localhost(8443), Limits::default(), &entropy);
-/// let created = emulator.create_tenant(br#"{"domains": ["alpha.test"]}"#, &entropy)?;
+/// let created = emulator.create_tenant(br#"{"domains": ["alpha.test"]}"#, &entropy, UnixTime::EPOCH)?;
 /// assert!(created.into_string().contains("https://localhost:8443/"));
 /// # Ok::<(), fakedoor_core::ControlError>(())
 /// ```
@@ -210,8 +210,9 @@ impl fmt::Debug for Emulator {
 }
 
 /// Locks `mutex`. The state stays usable after a panic, because every change
-/// is checked before it is stored. The members of a new group and the grants of
-/// a consent are stored one by one, and any part of them is valid. A tenant has
+/// is checked before it is stored. The members of a new group, the owners of an
+/// object, and the grants of a consent are stored one by one, and any part of
+/// them is valid. A tenant has
 /// no faults while it compares them with a request, so a panic there loses
 /// them.
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -437,24 +438,30 @@ impl Emulator {
     /// Creates the tenants of a seed file, `{"tenants": [...]}`.
     ///
     /// Each entry has the format of the body for [`Emulator::create_tenant`].
-    /// The random values of each tenant derive from `entropy`.
+    /// The random values of each tenant derive from `entropy`. `now` is the real
+    /// time, at which every object is created.
     ///
     /// # Errors
     ///
     /// Returns the first fault, with the name of its field. The tenants before
     /// it exist then.
-    pub fn load_seed(&self, json: &[u8], entropy: &Entropy) -> Result<(), ControlError> {
+    pub fn load_seed(
+        &self,
+        json: &[u8],
+        entropy: &Entropy,
+        now: UnixTime,
+    ) -> Result<(), ControlError> {
         let seed: SeedSpec = parse(json)?;
         let mut generator = Generator::from_entropy(entropy);
         for (index, Object(spec)) in seed.tenants.into_iter().enumerate() {
-            self.insert_tenant(spec, &generator.entropy())
+            self.insert_tenant(spec, &generator.entropy(), now)
                 .map_err(|error| error.within(&format!("tenants[{index}]")))?;
         }
         Ok(())
     }
 
     /// Creates a tenant from JSON and returns it with everything in it,
-    /// including generated secrets.
+    /// including generated secrets. `now` is real time.
     ///
     /// # Errors
     ///
@@ -464,16 +471,18 @@ impl Emulator {
         &self,
         json: &[u8],
         entropy: &Entropy,
+        now: UnixTime,
     ) -> Result<ControlBody, ControlError> {
-        self.insert_tenant(parse(json)?, entropy)
+        self.insert_tenant(parse(json)?, entropy, now)
     }
 
     fn insert_tenant(
         &self,
         spec: TenantSpec,
         entropy: &Entropy,
+        now: UnixTime,
     ) -> Result<ControlBody, ControlError> {
-        let tenant = Tenant::from_spec(spec, entropy, self.limits)?;
+        let tenant = Tenant::from_spec(spec, entropy, self.limits, now)?;
         let body = ControlBody::new(&tenant.created_view(&self.base_url.to_string()));
         let id = tenant.id;
         let domains = tenant.settings.domains.clone();
@@ -530,7 +539,7 @@ impl Emulator {
         self.with_tenant(tenant, |tenant| Ok(ControlBody::new(&tenant.view(&base))))
     }
 
-    /// Changes the domains or the issuer of a tenant.
+    /// Changes the name, the domains, or another setting of a tenant.
     ///
     /// # Errors
     ///
@@ -607,7 +616,8 @@ impl Emulator {
     /// Moves the emulated clock of a tenant forward by the `seconds` in
     /// `json`.
     ///
-    /// A user whose deletion is then 30 days old is deleted permanently.
+    /// A deleted object whose deletion is then 30 days old is deleted
+    /// permanently.
     ///
     /// # Errors
     ///
@@ -731,7 +741,7 @@ mod tests {
             .unwrap_or_else(PoisonError::into_inner);
         let json = br#"{"applications": [{"appRoles": [{"value": "a"}, {"value": "a"}]}]}"#;
         let error = emulator
-            .create_tenant(json, &Entropy::from([8; 32]))
+            .create_tenant(json, &Entropy::from([8; 32]), UnixTime::EPOCH)
             .expect_err("two roles have the same value");
         assert_eq!(error.code(), ControlErrorCode::Conflict);
     }
@@ -741,14 +751,14 @@ mod tests {
         let emulator = emulator();
         let json = format!(r#"{{"id": "{TENANT}"}}"#);
         emulator
-            .create_tenant(json.as_bytes(), &Entropy::from([8; 32]))
+            .create_tenant(json.as_bytes(), &Entropy::from([8; 32]), UnixTime::EPOCH)
             .expect("the tenant is created");
         let shared = emulator.shared_tenant(TENANT).expect("the tenant exists");
         let _tenant = lock(&shared);
         let applications = Collection::Applications;
         for refused in [
-            emulator.create(TENANT, applications, b"{"),
-            emulator.update(TENANT, applications, TENANT, b"{"),
+            emulator.create(TENANT, applications, b"{", UnixTime::EPOCH),
+            emulator.update(TENANT, applications, TENANT, b"{", UnixTime::EPOCH),
             emulator.advance_clock(TENANT, b"{", UnixTime::EPOCH),
             emulator.update_tenant(TENANT, b"{"),
         ] {
@@ -762,7 +772,7 @@ mod tests {
         let emulator = emulator();
         let json = format!(r#"{{"id": "{TENANT}"}}"#);
         emulator
-            .create_tenant(json.as_bytes(), &Entropy::from([8; 32]))
+            .create_tenant(json.as_bytes(), &Entropy::from([8; 32]), UnixTime::EPOCH)
             .expect("the tenant is created");
         let fault = format!(r#"{{"id": "{TENANT}", "outcome": {{"status": 500}}}}"#);
         let create = |json: &str| emulator.create_fault(TENANT, json.as_bytes());

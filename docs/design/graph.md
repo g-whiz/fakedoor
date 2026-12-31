@@ -670,18 +670,35 @@ Reading comes first for everything, because most applications only read. Writing
 
 ### 10.2. Properties
 
-The model gets these properties in the first version. The control API and the seed accept them under the same names, except for the times and `hint`, which are read-only. The emulator sets them, but the seed of a bundle gives `createdDateTime` relative to its reference date (`docs/design/sample-data.md`, Section 4.4).
+The model gets these properties in the first version. The control API and the seed accept them under the same names, except for `createdDateTime`, `deletedDateTime`, and `hint`, which are read-only. The emulator sets them, but the seed of a bundle gives `createdDateTime` relative to its reference date (`docs/design/sample-data.md`, Section 4.4).
 
-An update through the control API accepts a read-only property if its value is unchanged, as for `id` today, and refuses a changed one. A test can therefore read an object, change it, and send it back. `owners` is a list of object IDs, and a create or an update there can set it for a group, an application, or a service principal.
+An update through the control API accepts a read-only property if its value is unchanged, as for `id` today, and refuses a changed one. A test can therefore read an object, change it, and send it back.
+
+A create accepts an object that was read, so that a test can copy it to another tenant or into a seed file. Every object that it names has to exist in the new tenant, so a test creates managers first and sends `owners` in a later update where two objects need each other. A seed file resolves the order itself. The ID of a deleted manager or of a deleted `autoApproveUser` has to be left out. It takes a valid `createdDateTime` and ignores it, and takes `null` for `deletedDateTime`. It refuses any other `deletedDateTime`, because the copy would not be deleted. The `createdDateTime` of an app role assignment follows the same rule. The copy of a credential needs its `secretText` or its `key`, which no read shows, and its start cannot be later than the clock of the new tenant.
+
+`owners` is a list of object IDs, and a create or an update there can set it for a group, an application, or a service principal.
 
 | Object | New properties |
 | --- | --- |
 | User | `companyName`, `createdDateTime`, `deletedDateTime`, `officeLocation`, `otherMails`, `usageLocation` |
 | Group | `createdDateTime`, `deletedDateTime`, `description`, `mailNickname`, `owners` |
-| Application | `createdDateTime`, `deletedDateTime`, `owners`, and for each credential `displayName`, `hint`, and `startDateTime` |
+| Application | `createdDateTime`, `deletedDateTime`, `owners`, and for each credential `displayName` and `startDateTime`, and for each secret also `hint` |
 | Service principal | `accountEnabled`, `createdDateTime`, `deletedDateTime`, `owners`. Its other properties come from the application. |
 | App role assignment | `createdDateTime`. The display names and `principalType` come from the objects. |
 | Tenant | `displayName`, by default the first domain, or `fakedoor` without one |
+
+The control API and the seed check the new properties:
+
+- `companyName` has at most 64 characters. `otherMails` has at most 250 entries with 1 to 250 characters each, and no accents (D RUSER), so the emulator accepts ASCII only (A).
+- `usageLocation` is a country code of two letters (D RUSER). The emulator accepts capital letters and does not look the code up (A). The reference calls the property not nullable (D RUSER), but the emulator accepts `null`, which clears it, as for every other optional property (A).
+- `mailNickname` of a group has at most 64 ASCII characters, and none of ``@()\[]";:<>,`` or a space (D RGROUP). The same value can occur twice, because only Microsoft 365 groups need a unique one (D RGROUP).
+- `hint` shows the first three characters of a secret (D RPWCRED). A certificate has none (D RKEYCRED). A secret of up to three characters has the hint `null`, because the hint would reveal it (A).
+- The `displayName` of a certificate is cut after 90 characters (D RKEYCRED).
+- A request can send `hint` only with the right value, but beside a `secretText` it has no effect (A). A client that replaces a secret can thus send back the rest of what it read.
+- `startDateTime` of a secret and of a certificate is by default the time of the request by the emulated clock (A). A later time is refused, because no source in this design says how a token request fails before the start. The check of a client assertion therefore reads no `startDateTime`.
+- A credential that stays keeps its start, and a request can repeat only that value (A). It stays if the request names its `keyId` without `secretText`, or if the request holds the same certificate or its thumbprint.
+- `accountEnabled` accepts only `true`. The value `false` is refused until the endpoints give the errors of Section 8.1.
+- An owner is a user or a service principal that exists. An unknown one, one that occurs twice, and a group are errors (A).
 
 Without `$select`, a response has the default set:
 
@@ -770,7 +787,7 @@ Known deviation: the `id` of a grant or an app role assignment is a GUID. The ex
 
 A `DELETE` through Graph is soft:
 
-- Users, groups, applications, and service principals go to the deleted items for 30 days (D RDEL), measured with the emulated clock. This includes security groups, which show `securityEnabled` as `false` while they are deleted (D RDEL, RESTGRP).
+- Users, groups, applications, and service principals go to the deleted items (D RDEL) for 30 days (D RRESTORE, RESTGRP), measured with the emulated clock. This includes security groups (D RDEL, RESTGRP), which show `securityEnabled` as `false` while they are deleted (D RDEL). For them the service has this as a preview in public clouds only (D RESTGRP), and the emulator always does it.
 - `GET /directory/deletedItems/microsoft.graph.{type}` lists one type. The type is required (D RDEL), and a request without it returns 400 with a text of the emulator (A).
 - `POST /directory/deletedItems/{id}/restore` gives 200 with the object, and a `DELETE` gives 204 (D RRESTORE, D RPURGE). An app-only token cannot delete a group permanently (D RPURGE), and gets 403 (A).
 - The body of `restore` can hold `newUserPrincipalName`, which a restored user then has (D RRESTORE). The emulator checks it as in a create (A). `autoReconcileProxyConflict` with `true` returns `NotEmulated`.
@@ -780,17 +797,19 @@ While an object is deleted (A, except where the table says otherwise):
 
 | Part | State |
 | --- | --- |
-| Members, owners, assignments, grants | Hidden. They come back with a restore, as `docs/design/architecture.md` says for users. |
+| Members, owners, assignments, grants | Hidden. They come back with a restore, as `docs/design/architecture.md` says for users. An update of `owners` does not end a hidden one, because the client cannot know it. |
+| Manager who is deleted | Graph shows no manager for the users who report to them. The control API still shows the ID, so that a test sees what a restore brings back. |
+| App role that is assigned, scope that is granted | Cannot be removed from the application, also if a deleted object holds the assignment or the grant |
 | Object ID, `appId`, `identifierUris` | Reserved, so a create that uses one fails as a duplicate |
 | `userPrincipalName` | Free. A restore fails with the error for a duplicate property value if another user has taken it, unless the request sets `newUserPrincipalName`. |
 | Service principal of an application that still exists | A new one can be created. A restore of the old one then gives the 409 of Section 9.5. |
 | Sign-in and tokens | The endpoints of `docs/design/protocol.md` treat a deleted application as one that does not exist, and a token shows no deleted group. Agent identities of a deleted blueprint get no token. |
 | Codes and refresh tokens of a deleted application | Kept, but refused. They work again after a restore, unless they have expired. |
-| Provisioning | The job of a deleted application is kept and does not run. A deleted group counts as deleted at the target. |
+| Provisioning | The job of a deleted application is kept and does not run, and so is that of an application whose only service principal is deleted. A deleted group counts as deleted at the target. |
 
-The permanent delete, by a client or after 30 days, ends all of these and frees the identifiers.
+The permanent delete, by a client or after 30 days, ends all of these and frees the identifiers. That of an application also ends its deleted service principals, which would otherwise belong to the next application with the same `appId` (A).
 
-`DELETE` through the control API stays permanent for a group, an application, and a service principal, as today, also for one that Graph has deleted softly. A user stays in the deleted items there too. The deleted items of the control API hold all four types.
+`DELETE` through the control API stays permanent for a group, an application, and a service principal, as today, also for one that Graph has deleted softly. Its path names a service principal by `appId`, so it ends the one that exists, and without one all that are deleted. A user stays in the deleted items there too. The deleted items of the control API hold all four types.
 
 ### 10.8. Group Overage
 
@@ -829,7 +848,11 @@ A token of a user in more than 200 groups has a link in place of `groups`, which
 
 Provisioning today stamps the changes of users and groups, and finds changes of members by comparison. Delta needs more, so the core gets one change log for each tenant.
 
-An entry has a sequence number, the emulated time, the object with its type, and one of these changes: created, updated, deleted, restored, deleted permanently, member added, member removed, owner added, or owner removed. An update also names the changed properties, among them `manager`, and a member or owner entry names the member or owner. Changes through the control API and through Graph are recorded alike.
+An entry has a sequence number, the emulated time, the object with its type, and one of these changes: created, updated, deleted, restored, deleted permanently, member added, member removed, owner added, or owner removed. An update also names the changed properties, among them `manager`, and a member or owner entry names the member or owner. Changes through the control API and through Graph are recorded alike. An update that gives no property a new value has no entry.
+
+A permanent delete ends the memberships and the ownerships of the object without an entry for each. The loss of a manager or of `autoApproveUser` that follows from it is an update of the other object, also if that one is deleted.
+
+The log has an identifier, which is new for each creation of a tenant, also with the same ID and the same seed. A delta token can carry it, so that a token from an earlier tenant is recognized. A number above the last change is no valid start.
 
 The log holds no property values, so it stores no old data. Provisioning can keep its own watermark on the same sequence.
 
@@ -1065,7 +1088,7 @@ All sources were read on 2026-12-29, and many of them again on 2026-12-30. A dat
 - Below `https://learn.microsoft.com/en-us/graph/`: ADVQ `aad-advanced-queries` (2026-03-07), AUTHERR `resolve-auth-errors` (2025-08-06), BATCH `json-batching` (2025-02-26), DELTA `delta-query-overview` (2026-05-14), DELTAG `delta-query-groups` (2026-05-14), DELTAU `delta-query-users` (2026-05-14), ERRORS `errors` (2025-08-06), FILTERQ `filter-query-parameter` (2026-03-07), KNOWN `known-issues` (2026-04-11), OVERVIEW `overview` (2026-04-16), PAGING `paging` (2025-08-06), PERMO `permissions-overview` (2026-09-04), PERMREF `permissions-reference`, QPARAM `query-parameters` (2026-03-07), SEARCH `search-query-parameter` (2026-03-07), THROTTLE `throttling` (2025-08-06).
 - Below `https://learn.microsoft.com/en-us/graph/api/`, each with `?view=graph-rest-1.0`, users and groups: FINDTIMES `user-findmeetingtimes` (2026-06-19), GMEM `group-list-members` (2026-03-07), GMEMADD `group-post-members` (2026-06-19), GMEMDEL `group-delete-members` (2025-07-23), GOWNDEL `group-delete-owners` (2025-07-23), GPOST `group-post-groups` (2026-06-26), GUPDATE `group-update` (2026-08-01), GUPSERT `group-upsert` (2026-06-26), UDEL `user-delete`, UGET `user-get` (2025-07-23), ULIST `user-list` (2026-05-14), UPOST `user-post-users` (2026-07-04), UTMO `user-list-transitivememberof` (2025-07-23).
 - In the same place, other objects: ADDPW `application-addpassword` (2025-09-04), APPGET `application-get` (2026-04-17), BYIDS `directoryobject-getbyids` (2026-04-07), CHMSG `channel-post-messages` (2026-05-16), CMG `directoryobject-checkmembergroups` (2026-06-12), CMO `directoryobject-checkmemberobjects` (2025-07-23), DOGET `directoryobject-get` (2026-04-07), GMG `directoryobject-getmembergroups` (2026-04-07), SPLIST `serviceprincipal-list` (2026-03-14), SPOWN `serviceprincipal-list-owners` (2025-09-04).
-- Source of the reference pages, below `https://raw.githubusercontent.com/microsoftgraph/microsoft-graph-docs-contrib/main/api-reference/v1.0/`: RADDKEY `api/application-addkey.md`, RAPPPOST `api/application-post-applications.md`, RASSIGN `api/serviceprincipal-post-approleassignedto.md` and `api/serviceprincipal-post-approleassignments.md`, RASSIGNL `api/serviceprincipal-list-approleassignedto.md`, RASSIGNR `resources/approleassignment.md`, RBACAPP `includes/rbac-for-apis/rbac-application-apis-write.md`, RBACDEL `includes/rbac-for-apis/rbac-directory-deleted-items-apis.md`, RDEL `api/directory-deleteditems-list.md`, RGDELTA `api/group-delta.md`, RGOWNPOST `api/group-post-owners.md`, RGRANT `api/oauth2permissiongrant-post.md`, RGRANTR `resources/oauth2permissiongrant.md`, RGROUP `resources/group.md` (2026-05-26), RGROUPL `api/group-list.md`, RKEYCRED `resources/keycredential.md`, RMANAGER `api/user-post-manager.md` and `api/user-delete-manager.md`, RORG `api/organization-list.md` and `api/organization-get.md`, RPURGE `api/directory-deleteditems-delete.md`, RRESTORE `api/directory-deleteditems-restore.md`, RREVOKE `api/user-revokesigninsessions.md`, RSPGET `api/serviceprincipal-get.md`, RSPPOST `api/serviceprincipal-post-serviceprincipals.md`, RUDELTA `api/user-delta.md`, RUPDATE `api/user-update.md`, `api/group-update.md`, `api/application-update.md`, `api/serviceprincipal-update.md`, and `api/oauth2permissiongrant-update.md`.
+- Source of the reference pages, below `https://raw.githubusercontent.com/microsoftgraph/microsoft-graph-docs-contrib/main/api-reference/v1.0/`: RADDKEY `api/application-addkey.md`, RAPPPOST `api/application-post-applications.md`, RASSIGN `api/serviceprincipal-post-approleassignedto.md` and `api/serviceprincipal-post-approleassignments.md`, RASSIGNL `api/serviceprincipal-list-approleassignedto.md`, RASSIGNR `resources/approleassignment.md`, RBACAPP `includes/rbac-for-apis/rbac-application-apis-write.md`, RBACDEL `includes/rbac-for-apis/rbac-directory-deleted-items-apis.md`, RDEL `api/directory-deleteditems-list.md`, RGDELTA `api/group-delta.md`, RGOWNPOST `api/group-post-owners.md`, RGRANT `api/oauth2permissiongrant-post.md`, RGRANTR `resources/oauth2permissiongrant.md`, RGROUP `resources/group.md` (2026-05-26), RGROUPL `api/group-list.md`, RKEYCRED `resources/keycredential.md`, RMANAGER `api/user-post-manager.md` and `api/user-delete-manager.md`, RORG `api/organization-list.md` and `api/organization-get.md`, RPURGE `api/directory-deleteditems-delete.md`, RPWCRED `resources/passwordcredential.md`, RRESTORE `api/directory-deleteditems-restore.md`, RREVOKE `api/user-revokesigninsessions.md`, RSPGET `api/serviceprincipal-get.md`, RSPPOST `api/serviceprincipal-post-serviceprincipals.md`, RUDELTA `api/user-delta.md`, RUPDATE `api/user-update.md`, `api/group-update.md`, `api/application-update.md`, `api/serviceprincipal-update.md`, and `api/oauth2permissiongrant-update.md`, RUSER `resources/user.md`.
 - Source of the Entra pages, below `https://github.com/MicrosoftDocs/entra-docs/blob/main/docs/`: APPOBJ `identity-platform/app-objects-and-service-principals.md`, DISABLE `identity/enterprise-apps/disable-user-sign-in-portal.md`, ERRCODES `identity-platform/reference-error-codes.md`, RESTAPP `identity/enterprise-apps/restore-application.md`, RESTGRP `identity/users/groups-restore-deleted.md`, RESTREG `identity-platform/howto-restore-app.md`, ROLES `identity/role-based-access-control/permissions-reference.md` with one included file for each role.
 - Elsewhere below `https://learn.microsoft.com/en-us/`: ARM `azure/azure-resource-manager/management/overview` (2026-11-20), ATREF `entra/identity-platform/access-token-claims-reference` (2026-12-18), CONNECTORS `microsoftteams/platform/webhooks-and-connectors/how-to/connectors-using` (2026-12-14), DEACTIVATE `entra/identity/enterprise-apps/deactivate-app-registration` (2026-10-15), DENIED `troubleshoot/entra/entra-id/app-integration/troubleshoot-authorization-requestdenied-graph-api` (2026-01-15), PRIVROLE `entra/identity/role-based-access-control/privileged-roles-permissions` (2026-09-03), TASKROLE `entra/identity/role-based-access-control/delegate-by-task` (2026-09-03), TERMS `legal/microsoft-apis/terms-of-use` (October 2025), USERPERM `entra/fundamentals/users-default-permissions` (2026-12-18), ZTGROUPS `security/zero-trust/develop/configure-tokens-group-claims-app-roles` (2026-02-19).
 - Blogs of Microsoft: BLOGC <https://devblogs.microsoft.com/identity/designing-for-eventual-consistency-for-microsoft-entra/> (2026-03-24), BLOGD <https://devblogs.microsoft.com/microsoft365dev/duration-of-change-tracking-tokens-for-identity-and-education-resources/> (2020-07-03), BLOGQ <https://devblogs.microsoft.com/microsoft365dev/build-advanced-queries-with-count-filter-search-and-orderby/> (2020-05-19).

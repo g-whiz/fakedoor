@@ -14,7 +14,11 @@ use crate::control::{ControlBody, ControlError};
 use crate::emulator::{Collection, Emulator};
 use crate::entropy::Generator;
 use crate::form::Form;
+use crate::id::Guid;
 use crate::provisioning::{ProvisioningRun, Step};
+use crate::time::UnixTime;
+
+const NOW: UnixTime = UnixTime::EPOCH;
 
 const PRINCIPAL: &str = "d0000000-0000-4000-8000-000000000001";
 const ENTERPRISE: &str = "urn:ietf:params:scim:schemas:extension:enterprise:2.0:User";
@@ -95,9 +99,9 @@ impl Simulation {
     /// Makes one change, which the directory can also refuse. A restored user
     /// gets a new name, because another resource can keep the old one taken. One
     /// kind of change gives the name of a user who leaves the scope, or left it
-    /// before, to a new one.
+    /// before, to a new one. Another deletes a group softly, or restores it.
     fn change(&mut self) {
-        let (kind, name, slot) = (self.pick(26), self.pick(3), self.pick(2));
+        let (kind, name, slot) = (self.pick(28), self.pick(3), self.pick(2));
         let fresh = self.generator.guid();
         let (last, back, other) = (self.users, self.pick(4), self.pick(4));
         let user = last.saturating_sub(back).max(1);
@@ -107,15 +111,17 @@ impl Simulation {
         let emulator = &self.emulator;
         let create = |collection, body: Value| {
             let body = body.to_string();
-            emulator.create(TENANT, collection, body.as_bytes()).is_ok()
+            emulator
+                .create(TENANT, collection, body.as_bytes(), NOW)
+                .is_ok()
         };
         let change = |collection, id: &str, body: Value| {
             let body = body.to_string();
-            let updated = emulator.update(TENANT, collection, id, body.as_bytes());
+            let updated = emulator.update(TENANT, collection, id, body.as_bytes(), NOW);
             updated.is_ok()
         };
         let update = |body| change(Collection::Users, &id, body);
-        let delete = |collection, id: &str| emulator.delete(TENANT, collection, id).is_ok();
+        let delete = |collection, id: &str| emulator.delete(TENANT, collection, id, NOW).is_ok();
         let new_name = json!({"userPrincipalName": format!("{fresh}@alpha.test")});
         let member = json!({"id": id}).to_string();
         let is_done = match kind {
@@ -131,10 +137,10 @@ impl Simulation {
             6 => update(json!({"manager": null})),
             7 => delete(Collection::Users, &id) && self.deleted.insert(id),
             8 => {
-                let is_restored = emulator.restore_user(TENANT, &id, b"").is_ok();
+                let is_restored = emulator.restore(TENANT, &id, b"", NOW).is_ok();
                 is_restored && update(new_name) && self.deleted.remove(&id)
             }
-            9 => emulator.purge_user(TENANT, &id).is_ok() && self.deleted.remove(&id),
+            9 => emulator.purge(TENANT, &id, NOW).is_ok() && self.deleted.remove(&id),
             10 => create(Collection::AppRoleAssignments, assignment(user)),
             11 => delete(Collection::AppRoleAssignments, &object(user + 1000)),
             12 => {
@@ -151,13 +157,23 @@ impl Simulation {
                 }
             }
             13..=16 => emulator
-                .add_member(TENANT, &group, member.as_bytes())
+                .add_member(TENANT, &group, member.as_bytes(), NOW)
                 .is_ok(),
-            17..=21 => emulator.delete_member(TENANT, &group, &id).is_ok(),
+            17..=21 => emulator.delete_member(TENANT, &group, &id, NOW).is_ok(),
             22 | 23 => update(json!({"accountEnabled": other % 2 == 0})),
             24 => {
                 let name = json!({"displayName": fresh.to_string()});
                 change(Collection::Groups, &group, name)
+            }
+            26 | 27 => {
+                let group = Guid::parse(&group).expect("an ID");
+                let toggled = emulator.with_directory(TENANT, NOW, |directory| {
+                    match directory.deleted_type(group) {
+                        Some(_) => directory.restore(group, None),
+                        None => directory.delete(group),
+                    }
+                });
+                toggled.is_ok()
             }
             _ => {
                 self.groups[slot] += 2;
@@ -169,7 +185,7 @@ impl Simulation {
                     && create(Collection::AppRoleAssignments, assignment(new))
             }
         };
-        assert!(is_done || kind != 25, "the group is replaced");
+        assert!(is_done || kind < 25, "the change of a group is possible");
     }
 
     /// The answer of a healthy target.
@@ -264,11 +280,17 @@ impl Simulation {
         };
         let assigned = object(user + 1000);
         let assignments = Collection::AppRoleAssignments;
-        if self.emulator.delete(TENANT, assignments, &assigned).is_ok() {
+        if self
+            .emulator
+            .delete(TENANT, assignments, &assigned, NOW)
+            .is_ok()
+        {
             self.resources.retain(|_, one| owner(one) != manager);
             self.provision_on_demand(&manager, 0);
             let body = assignment(user).to_string();
-            let created = self.emulator.create(TENANT, assignments, body.as_bytes());
+            let created = self
+                .emulator
+                .create(TENANT, assignments, body.as_bytes(), NOW);
             created.expect("the assignment is new");
         }
     }
@@ -343,7 +365,7 @@ impl Simulation {
     }
 
     /// The users, the IDs of all principals in scope, and the members of each
-    /// group.
+    /// group that is not deleted.
     fn directory(
         &self,
     ) -> (
@@ -359,7 +381,10 @@ impl Simulation {
         let mut scope: BTreeSet<_> = assigned.map(str::to_owned).collect();
         let mut groups = BTreeMap::new();
         for group in self.groups.map(object) {
-            let members = list(self.emulator.members(TENANT, &group));
+            let Ok(members) = self.emulator.members(TENANT, &group) else {
+                continue;
+            };
+            let members = list(Ok(members));
             let members: BTreeSet<_> = members.iter().map(id_of).collect();
             scope.extend(members.iter().cloned());
             groups.insert(group, members);

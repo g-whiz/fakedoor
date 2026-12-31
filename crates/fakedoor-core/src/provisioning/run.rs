@@ -284,6 +284,19 @@ impl ProvisioningRun {
             .to_json(self.number, self.settings.target.dialect())
     }
 
+    /// Ends the run in its job before its next request, because the application
+    /// was deleted. The object of that request has failed.
+    pub(crate) fn stop(&mut self, job: &mut Job) {
+        let code = Code::ApplicationDeleted;
+        if let Some(object) = self.pending.take().and_then(|next| next.stage.object()) {
+            self.fail(object, failure(code, None));
+        }
+        self.teach(job);
+        self.report.stop(code);
+        let report = self.report();
+        job.finish(self.number, None, report);
+    }
+
     /// Ends the run in its job. A run that stopped early leaves the watermark
     /// as it was.
     pub(crate) fn finish(mut self, job: &mut Job, report: ControlBody) {

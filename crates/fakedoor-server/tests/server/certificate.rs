@@ -13,7 +13,9 @@ use rcgen::{CertificateParams, KeyPair, PKCS_RSA_SHA256, RsaKeySize};
 use serde_json::{Value, json};
 
 use crate::code::{assert_refused, current_time};
-use crate::support::{API, Answer, CLIENT, Client, SECRET, TENANT, TestServer, seed};
+use crate::support::{
+    API, Answer, CLIENT, Client, SECRET, SOME_TIME, TENANT, TestServer, seed, with_marked_times,
+};
 
 /// A certificate with an RSA key of 1,024 bits, which `rcgen` does not create.
 const SHORT_KEY: &str = "MIIB9jCCAV+gAwIBAgIUGLjHtKPqJ6zLNBxajCYkvQxBjDQwDQYJKoZIhvcNAQELBQAwDDEKMAgGA1UEAwwBYTAgFw0yNjEyMjUwMTU5NTJaGA8yMTI2MTIwMTAxNTk1MlowDDEKMAgGA1UEAwwBYTCBnzANBgkqhkiG9w0BAQEFAAOBjQAwgYkCgYEA2tywKDIzfDAMXErZmL5slv600yx2I5BfvV+/THMl9kmmIYwDxxPx/Jyq5NVWCtoMAbX54jm5b5Xjwtd7T3xFramn7CjFs3UHDuqGnUANet9YBThl1vzd7I3eiOK4IwH8i3CQmsdjTD9w35QIqwEl080rVQyWc+b3aeZ/W01EhVUCAwEAAaNTMFEwHQYDVR0OBBYEFMTbVZpj5Nxmp5N+kVS//FY47bZxMB8GA1UdIwQYMBaAFMTbVZpj5Nxmp5N+kVS//FY47bZxMA8GA1UdEwEB/wQFMAMBAf8wDQYJKoZIhvcNAQELBQADgYEAZZK4w9uKrkrELzt4mYTVURvdUwEuZFwP7IbsozXjyLMyETB5Ib1JnVAkXlu+PVSWj02SnTxiqPGii7jN03Y6Z6k69dvC27mnCh1G5hnFcGbxkYKlltmWX0kE3jmFzyfmXaVYowHbvGgb0zDwY+PAOeImfR7YIeBLxEhFXFaXE98=";
@@ -130,10 +132,10 @@ fn error_codes(answer: &Answer) -> Value {
 
 #[tokio::test]
 async fn each_certificate_authenticates_with_every_algorithm_and_form_of_thumbprint() {
-    let [first, second] = [Certificate::valid(), Certificate::valid()];
+    let [first, second, expired] = [(); 3].map(|()| Certificate::valid());
     let server = server_with(json!([
         {"key": format!("Bag Attributes\n    localKeyID: 01\n{}# end\n", first.pem), "endDateTime": null},
-        {"key": second.pem, "endDateTime": "2026-01-01T00:00:00Z"},
+        {"key": expired.pem, "endDateTime": "2026-01-01T00:00:00Z"},
         {"key": BASE64_STANDARD.encode(&second.der), "endDateTime": "9999-01-01T00:00:00Z"},
     ]))
     .await;
@@ -464,6 +466,135 @@ async fn emulated_clock_has_no_effect_on_an_assertion_or_its_certificate() {
 }
 
 #[tokio::test]
+async fn certificate_starts_by_the_emulated_clock_and_authenticates_at_once() {
+    let certificate = Certificate::valid();
+    let server = server_with(json!([])).await;
+    let advance = json!({"seconds": 2 * 24 * HOUR});
+    let advanced = server
+        .client
+        .change(Method::POST, "/clock/advance", &advance)
+        .await;
+    let advanced = advanced.json()["now"].clone();
+    let path = format!("/applications/{CLIENT}");
+    let earlier = json!("2020-01-01T00:00:00Z");
+    for sent in [None, Some(&advanced), Some(&earlier)] {
+        let mut credential = json!({"key": certificate.pem});
+        if let Some(sent) = sent {
+            credential["startDateTime"] = sent.clone();
+        }
+        let body = json!({"keyCredentials": [credential]});
+        let changed = server.client.change(Method::PATCH, &path, &body).await;
+        let start = changed.json()["keyCredentials"][0]["startDateTime"].clone();
+        match sent {
+            Some(sent) => assert_eq!(start, *sent),
+            None => assert!(start.as_str() >= advanced.as_str(), "{start}"),
+        }
+        let header = json!({"alg": "RS256", "x5t": certificate.x5t()});
+        let assertion = certificate.sign(&header, &claims(&server));
+        let answer = send(&server.client, &assertion).await;
+        assert_eq!(answer.status, StatusCode::OK, "{}", answer.text);
+        let none = json!({"keyCredentials": []});
+        server.client.change(Method::PATCH, &path, &none).await;
+    }
+}
+
+#[tokio::test]
+async fn credential_that_stays_keeps_its_start() {
+    let certificate = Certificate::valid();
+    let start = "2020-01-01T00:00:00Z";
+    let mut seed = seed();
+    let client = &mut seed["tenants"][0]["applications"][0];
+    client["passwordCredentials"] = json!([{"secretText": SECRET, "startDateTime": start}]);
+    client["keyCredentials"] = json!([{"key": certificate.pem, "startDateTime": start}]);
+    let server = TestServer::seeded(&seed).await;
+    let path = format!("/applications/{CLIENT}");
+    let read = server.client.read(&path).await;
+    let key_id = &read["passwordCredentials"][0]["keyId"];
+    let thumbprint = &read["keyCredentials"][0]["x5t#S256"];
+    assert_eq!(read["keyCredentials"][0]["startDateTime"], start);
+    let kept = json!({"passwordCredentials": [{"keyId": key_id}],
+        "keyCredentials": [{"x5t#S256": thumbprint}]});
+    let changed = server.client.change(Method::PATCH, &path, &kept).await;
+    assert_eq!(changed.json(), read);
+    let again = json!({"keyCredentials": [{"key": certificate.pem}]});
+    let changed = server.client.change(Method::PATCH, &path, &again).await;
+    assert_eq!(changed.json(), read);
+
+    let path = format!("/tenants/{TENANT}{path}");
+    let other = "2021-01-01T00:00:00Z";
+    for (list, credential) in [
+        (
+            "passwordCredentials",
+            json!({"keyId": key_id, "startDateTime": other}),
+        ),
+        (
+            "keyCredentials",
+            json!({"x5t#S256": thumbprint, "startDateTime": other}),
+        ),
+    ] {
+        let body = json!({list: [credential]});
+        let refused = server.client.control(Method::PATCH, &path, &body).await;
+        assert_eq!(refused.status, StatusCode::BAD_REQUEST, "{}", refused.text);
+        let field = format!("{list}[0].startDateTime: ");
+        assert!(refused.text.contains(&field), "{}", refused.text);
+    }
+}
+
+#[tokio::test]
+async fn new_secret_with_the_id_of_another_has_its_own_start() {
+    let mut seed = seed();
+    let secrets = &mut seed["tenants"][0]["applications"][0]["passwordCredentials"];
+    secrets[0]["startDateTime"] = json!("2020-01-01T00:00:00Z");
+    let server = TestServer::seeded(&seed).await;
+    let path = format!("/applications/{CLIENT}");
+    let read = server.client.read(&path).await;
+    let mut secret = json!({"keyId": read["passwordCredentials"][0]["keyId"],
+        "secretText": "example-second"});
+    let body = json!({"passwordCredentials": [secret]});
+    let changed = server.client.change(Method::PATCH, &path, &body).await;
+    let start = changed.json()["passwordCredentials"][0]["startDateTime"].clone();
+    assert!(start.as_str() > Some("2026"), "{start}");
+    secret["startDateTime"] = json!("2021-01-01T00:00:00Z");
+    let body = json!({"passwordCredentials": [secret]});
+    let changed = server.client.change(Method::PATCH, &path, &body).await;
+    let shown = &changed.json()["passwordCredentials"][0];
+    assert_eq!(shown["startDateTime"], secret["startDateTime"]);
+}
+
+#[tokio::test]
+async fn certificate_that_occurs_twice_is_refused() {
+    let certificate = Certificate::valid();
+    let server = server_with(json!([{"key": certificate.pem}])).await;
+    let path = format!("/applications/{CLIENT}");
+    let read = server.client.read(&path).await;
+    let thumbprint = &read["keyCredentials"][0]["x5t#S256"];
+    let body = json!({"keyCredentials": [{"x5t#S256": thumbprint},
+        {"key": certificate.pem, "startDateTime": read["keyCredentials"][0]["startDateTime"]}]});
+    let tenant_path = format!("/tenants/{TENANT}{path}");
+    let refused = server
+        .client
+        .control(Method::PATCH, &tenant_path, &body)
+        .await;
+    assert_eq!(refused.status, StatusCode::CONFLICT, "{}", refused.text);
+    assert!(
+        refused.text.contains("keyCredentials[1]: "),
+        "{}",
+        refused.text
+    );
+    assert_eq!(server.client.read(&path).await, read);
+}
+
+#[tokio::test]
+async fn name_of_a_certificate_is_cut_after_90_characters() {
+    let certificate = Certificate::valid();
+    let name = "\u{e9}".repeat(91);
+    let server = server_with(json!([{"key": certificate.pem, "displayName": name}])).await;
+    let read = server.client.read(&format!("/applications/{CLIENT}")).await;
+    let shown = &read["keyCredentials"][0]["displayName"];
+    assert_eq!(*shown, "\u{e9}".repeat(90));
+}
+
+#[tokio::test]
 async fn control_api_shows_thumbprints_and_replaces_certificates() {
     let [first, second] = [Certificate::valid(), Certificate::valid()];
     let server = server_with(json!([{"key": first.pem}])).await;
@@ -475,8 +606,10 @@ async fn control_api_shows_thumbprints_and_replaces_certificates() {
     let shown = server.client.get(&format!("/_fakedoor/v1{path}")).await;
     for answer in [changed, shown] {
         assert_eq!(
-            answer.json()["keyCredentials"],
+            with_marked_times(answer.json()["keyCredentials"].clone()),
             json!([{
+                "displayName": null,
+                "startDateTime": SOME_TIME,
                 "x5t": second.x5t(),
                 "x5t#S256": BASE64_URL_SAFE_NO_PAD.encode(second.sha256()),
                 "endDateTime": "2030-01-01T00:00:00Z",

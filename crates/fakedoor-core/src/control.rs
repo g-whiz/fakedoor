@@ -115,6 +115,13 @@ impl ControlError {
         self.code
     }
 
+    /// The field at fault, such as `owners[1]`, or `None` if the error concerns
+    /// no single field.
+    #[must_use]
+    pub fn field(&self) -> Option<&str> {
+        Some(self.field.as_str()).filter(|field| !field.is_empty())
+    }
+
     /// The JSON form, `{"error":{"code":"...","message":"..."}}`.
     #[must_use]
     pub fn to_json(&self) -> String {
@@ -147,6 +154,15 @@ pub fn error_json(code: &str, message: &str) -> String {
 )]
 pub(crate) fn json_text(value: &impl Serialize) -> String {
     serde_json::to_string(value).expect("the value serializes")
+}
+
+/// The JSON object with the properties of `value`.
+#[expect(
+    clippy::expect_used,
+    reason = "the types of this crate serialize without a map key that is no string"
+)]
+pub(crate) fn json_value(value: &impl Serialize) -> serde_json::Value {
+    serde_json::to_value(value).expect("the value serializes")
 }
 
 /// JSON that answers a request to the control API.

@@ -31,7 +31,7 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "S
 
 ## Project Status
 
-As of 2026-12-30, milestones M1 to M4 in `docs/design/roadmap.md` are built, and a pre-release of the container image is published. The owner has approved the design, including the parts for Microsoft Graph and sample data. Of these, only the query options and the permission tables of Microsoft Graph have code.
+As of 2026-12-30, milestones M1 to M4 in `docs/design/roadmap.md` are built, and a pre-release of the container image is published. The owner has approved the design, including the parts for Microsoft Graph and sample data. Of these, only the directory in the core, the query options, and the permission tables of Microsoft Graph have code.
 
 | Area | What exists |
 | --- | --- |
@@ -42,12 +42,12 @@ As of 2026-12-30, milestones M1 to M4 in `docs/design/roadmap.md` are built, and
 | Token endpoint | Client credentials, authorization codes, and refresh tokens with rotation and resource switching, for public clients and for clients with a secret, in the body or in HTTP Basic, or with a signed assertion. On-Behalf-Of for clients with a credential, with the tenant properties `oboCopySid` and `oboCapExpiry`. Access tokens of version 1.0 and 2.0, and ID tokens, both with the groups of the user or the overage claims. |
 | Logout | The end of the browser session, with a redirect to a registered address, or a page. Refresh tokens stay valid. |
 | UserInfo | The name and the email address of the user of an access token for Microsoft Graph |
-| Control API | Health, tenants, users with session revocation, groups, applications, service principals, app role assignments, permission grants, agent identities, the clock, the rotation of the signing keys, token minting, faults, and the request log |
+| Control API | Health, tenants, users with session revocation, groups, applications, service principals, the owners of the last three, deleted objects with restore, app role assignments, permission grants, assignments of directory roles as data only, agent identities, the clock, the rotation of the signing keys, token minting, faults, and the request log |
 | Provisioning | Jobs, test connections, cycles, and on-demand runs that send users and groups to a SCIM service, in both dialects, with `--outbound-ca-file` for its CA |
 | Microsoft Graph | The query options in `fakedoor-graph`: their parser, the evaluation of filters, searches, and orders against an object, page tokens, and their errors. The derived tables of types, permissions, and operations. No route uses them yet. |
+| Directory for Microsoft Graph | In `fakedoor-core`: the writes that Graph needs, the soft delete of groups, applications, and service principals, and the change log. The control API uses the writes of properties, of owners as a whole list, and of single members. Only tests use the change log, the writes of single owners and of several members at once, and the soft delete of anything but a user. |
 | Contract tests | MSAL Python and MSAL Go against the built binary and against the container image, with app-only tokens, with sign-ins on the login page and through auto-approve, with silent refreshes until a revocation, with rotations of the signing keys, with minted tokens, one of them at UserInfo, and with a chain of On-Behalf-Of exchanges, in mode A and mode B, without access to a public network |
 | Container image | A static binary without a shell, with a health check, licence texts, and a compose example for each mode. CI builds and tests it on x86-64 and on ARM64. A workflow publishes it as a pre-release, and only when a version tag with a pre-release part is pushed. |
-| Microsoft Graph | The derived tables of its types, permissions, and operations, and the types that read them. No other crate uses them yet, so `/v1.0` still returns the unmodelled response. |
 | Observations of a tenant | Commands that set up a test tenant, compare it with the emulator, write a report without private values, and remove what they created |
 | Everything else that the design lists | The unmodelled response at the protocol endpoints, and an unknown path or field in the control API and the seed file |
 

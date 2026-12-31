@@ -168,6 +168,12 @@ fn client(
     agent: Option<&AgentIdentity>,
 ) -> Result<(ObjectId, ClientAuthentication), ControlError> {
     if let Some(agent) = agent {
+        if tenant.application(agent.blueprint_app_id).is_err() {
+            return Err(ControlError::invalid(
+                "appId",
+                "the blueprint of the agent identity is deleted",
+            ));
+        }
         return Ok((agent.id, ClientAuthentication::Assertion));
     }
     let unknown = || {

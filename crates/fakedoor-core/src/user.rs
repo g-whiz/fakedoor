@@ -7,9 +7,11 @@ use serde::{Deserialize, Serialize};
 
 use crate::control::{ControlError, Property};
 use crate::id::{Guid, ObjectId};
+use crate::lifetime::{Lifetime, SentTimes};
 use crate::model::refuse_change;
 use crate::provisioning::Attribute;
 use crate::session::Revocations;
+use crate::time::UnixTime;
 
 /// How a user signs in unless the configuration says otherwise.
 const PASSWORD: &str = "pwd";
@@ -45,6 +47,12 @@ pub(crate) struct UserSpec {
     country: Property<String>,
     business_phones: Property<Vec<String>>,
     mobile_phone: Property<String>,
+    company_name: Property<String>,
+    office_location: Property<String>,
+    other_mails: Property<Vec<String>>,
+    usage_location: Property<String>,
+    created_date_time: Property<String>,
+    deleted_date_time: Property<String>,
     amr: Property<Vec<String>>,
 }
 
@@ -66,6 +74,9 @@ pub(crate) struct Profile {
     postal_code: Option<String>,
     country: Option<String>,
     mobile_phone: Option<String>,
+    company_name: Option<String>,
+    office_location: Option<String>,
+    usage_location: Option<String>,
 }
 
 /// A person who can sign in.
@@ -79,10 +90,12 @@ pub(crate) struct User {
     kind: UserType,
     pub(crate) manager: Option<ObjectId>,
     business_phones: Vec<String>,
+    other_mails: Vec<String>,
     /// The authentication methods that a token reports.
     pub(crate) amr: Vec<String>,
     pub(crate) profile: Profile,
     pub(crate) revocations: Revocations,
+    pub(crate) lifetime: Lifetime,
 }
 
 #[derive(Serialize)]
@@ -97,7 +110,10 @@ pub(crate) struct UserView<'a> {
     profile: &'a Profile,
     manager: Option<ObjectId>,
     business_phones: &'a [String],
+    other_mails: &'a [String],
     amr: &'a [String],
+    #[serde(flatten)]
+    lifetime: Lifetime,
 }
 
 impl UserSpec {
@@ -106,10 +122,29 @@ impl UserSpec {
     pub(crate) fn take_manager(&mut self) -> Property<Guid> {
         std::mem::take(&mut self.manager)
     }
+
+    /// A change of nothing but the user principal name.
+    pub(crate) fn renamed(principal_name: String) -> Self {
+        Self {
+            user_principal_name: Property::Set(principal_name),
+            ..Self::default()
+        }
+    }
+
+    fn take_times(&mut self) -> SentTimes {
+        SentTimes {
+            created: std::mem::take(&mut self.created_date_time),
+            deleted: std::mem::take(&mut self.deleted_date_time),
+        }
+    }
 }
 
 /// The longest user principal name in bytes, so that `login_hint` can carry any.
 pub(crate) const LONGEST_PRINCIPAL_NAME: usize = 1024;
+
+const MOST_OTHER_MAILS: usize = 250;
+const LONGEST_OTHER_MAIL: usize = 250;
+const LONGEST_COMPANY_NAME: usize = 64;
 
 /// The form in which two user principal names are compared.
 pub(crate) fn name_key(principal_name: &str) -> String {
@@ -117,7 +152,12 @@ pub(crate) fn name_key(principal_name: &str) -> String {
 }
 
 impl User {
-    pub(crate) fn from_spec(id: ObjectId, spec: UserSpec) -> Result<Self, ControlError> {
+    pub(crate) fn from_spec(
+        id: ObjectId,
+        mut spec: UserSpec,
+        now: UnixTime,
+    ) -> Result<Self, ControlError> {
+        spec.take_times().check_new()?;
         if !matches!(spec.user_principal_name, Property::Set(_)) {
             return Err(ControlError::invalid(
                 "",
@@ -132,17 +172,20 @@ impl User {
             kind: UserType::default(),
             manager: None,
             business_phones: Vec::new(),
+            other_mails: Vec::new(),
             amr: vec![PASSWORD.to_owned()],
             profile: Profile::default(),
             revocations: Revocations::default(),
+            lifetime: Lifetime::new(now),
         };
         user.apply(spec)?;
         Ok(user)
     }
 
     /// Returns a copy with the changes in `spec`, and leaves `self` as it is.
-    pub(crate) fn updated(&self, spec: UserSpec) -> Result<Self, ControlError> {
+    pub(crate) fn updated(&self, mut spec: UserSpec) -> Result<Self, ControlError> {
         refuse_change("id", spec.id, self.id.0)?;
+        self.lifetime.refuse_change(&spec.take_times())?;
         let mut user = self.clone();
         user.apply(spec)?;
         Ok(user)
@@ -173,6 +216,8 @@ impl User {
         spec.manager.apply_to_option(&mut manager);
         self.manager = manager.map(ObjectId);
         spec.business_phones.apply_to(&mut self.business_phones);
+        spec.other_mails.apply_to(&mut self.other_mails);
+        check_other_mails(&self.other_mails)?;
         match spec.amr {
             Property::Absent => {}
             Property::Null => self.amr = vec![PASSWORD.to_owned()],
@@ -202,8 +247,27 @@ impl User {
             (spec.postal_code, &mut profile.postal_code),
             (spec.country, &mut profile.country),
             (spec.mobile_phone, &mut profile.mobile_phone),
+            (spec.company_name, &mut profile.company_name),
+            (spec.office_location, &mut profile.office_location),
+            (spec.usage_location, &mut profile.usage_location),
         ] {
             apply_text(change, value);
+        }
+        if let Some(name) = &profile.company_name
+            && name.chars().count() > LONGEST_COMPANY_NAME
+        {
+            return Err(ControlError::invalid(
+                "companyName",
+                format!("expected at most {LONGEST_COMPANY_NAME} characters"),
+            ));
+        }
+        if let Some(country) = &profile.usage_location
+            && !(country.len() == 2 && country.bytes().all(|byte| byte.is_ascii_uppercase()))
+        {
+            return Err(ControlError::invalid(
+                "usageLocation",
+                "expected the two capital letters of a country, such as CA",
+            ));
         }
         Ok(())
     }
@@ -255,17 +319,40 @@ impl User {
             profile: &self.profile,
             manager: self.manager,
             business_phones: &self.business_phones,
+            other_mails: &self.other_mails,
             amr: &self.amr,
+            lifetime: self.lifetime,
         }
     }
 }
 
 /// Applies a change to a text, of which an empty one counts as absent.
-fn apply_text(change: Property<String>, value: &mut Option<String>) {
+pub(crate) fn apply_text(change: Property<String>, value: &mut Option<String>) {
     change.apply_to_option(value);
     if value.as_ref().is_some_and(String::is_empty) {
         *value = None;
     }
+}
+
+fn check_other_mails(addresses: &[String]) -> Result<(), ControlError> {
+    if addresses.len() > MOST_OTHER_MAILS {
+        return Err(ControlError::invalid(
+            "otherMails",
+            format!("expected at most {MOST_OTHER_MAILS} addresses"),
+        ));
+    }
+    let is_address = |address: &String| {
+        !address.is_empty() && address.len() <= LONGEST_OTHER_MAIL && address.is_ascii()
+    };
+    addresses
+        .iter()
+        .position(|address| !is_address(address))
+        .map_or(Ok(()), |index| {
+            Err(ControlError::invalid(
+                format!("otherMails[{index}]"),
+                format!("expected 1 to {LONGEST_OTHER_MAIL} ASCII characters"),
+            ))
+        })
 }
 
 fn is_principal_name(name: &str) -> bool {

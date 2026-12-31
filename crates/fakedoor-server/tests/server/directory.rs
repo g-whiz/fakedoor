@@ -1,7 +1,9 @@
 use hyper::{Method, StatusCode};
 use serde_json::{Value, json};
 
-use crate::support::{API, Answer, CLIENT, REDIRECT, TENANT, TestServer, object, seed};
+use crate::support::{
+    API, Answer, CLIENT, REDIRECT, SOME_TIME, TENANT, TestServer, object, seed, with_marked_times,
+};
 
 const GRAPH: &str = "00000003-0000-0000-c000-000000000000";
 
@@ -66,11 +68,18 @@ async fn every_property_of_a_user_can_be_set_and_read() {
         "manager": object(1), "preferredLanguage": "fr-CA", "streetAddress": "1 Example St",
         "city": "Toronto", "state": "ON", "postalCode": "A1A 1A1", "country": "Canada",
         "businessPhones": ["+1 555 0100"], "mobilePhone": "+1 555 0101", "amr": ["pwd", "mfa"],
+        "companyName": "Alpha", "officeLocation": "B-12", "usageLocation": "CA",
+        "otherMails": ["cleo@home.example"],
     });
     let created = control(&server, Method::POST, "/users", &user).await;
     assert_eq!(created.status, StatusCode::CREATED, "{}", created.text);
     let path = format!("/users/{}", object(9));
-    assert_eq!(read(&server, &path).await, user);
+    let mut shown = with_marked_times(read(&server, &path).await);
+    assert_eq!(shown["deletedDateTime"].take(), Value::Null);
+    let mut user = user;
+    user["deletedDateTime"] = Value::Null;
+    user["createdDateTime"] = json!(SOME_TIME);
+    assert_eq!(shown, user);
 
     let change = json!({"mailNickname": null, "accountEnabled": null, "amr": null, "mail": ""});
     let changed = control(&server, Method::PATCH, &path, &change).await.json();
@@ -102,7 +111,12 @@ async fn deleted_user_keeps_everything_until_the_permanent_deletion() {
     assert_eq!(answer.status, StatusCode::NO_CONTENT);
     let gone = control(&server, Method::GET, &user, &Value::Null).await;
     assert_eq!(gone.status, StatusCode::NOT_FOUND);
-    assert_eq!(read(&server, &deleted).await, before);
+    let shown = read(&server, &deleted).await;
+    assert_eq!(shown["@odata.type"], "#microsoft.graph.user");
+    assert_ne!(shown["deletedDateTime"], Value::Null);
+    for (name, value) in before.as_object().expect("a user") {
+        assert!(name == "deletedDateTime" || shown[name] == *value, "{name}");
+    }
     assert_eq!(
         read(&server, &members).await["value"][0]["id"],
         object(2),
