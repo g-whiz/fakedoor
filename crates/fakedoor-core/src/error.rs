@@ -37,6 +37,10 @@ struct InnerError {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) enum Aadsts {
     UnknownInstance,
+    ClientDisabled,
+    ResourceDisabled {
+        identifier: String,
+    },
     ResourceNotFound {
         name: String,
         tenant: TenantId,
@@ -289,6 +293,11 @@ impl Aadsts {
                 (catalogue::USER_TOKEN_OUTSIDE_ITS_TIME, values)
             }
             Self::UnknownInstance => (catalogue::UNKNOWN_INSTANCE, vec![]),
+            Self::ClientDisabled => (catalogue::CLIENT_DISABLED, vec![]),
+            Self::ResourceDisabled { identifier } => (
+                catalogue::RESOURCE_DISABLED,
+                vec![("requested", identifier.clone())],
+            ),
             Self::ResourceNotFound { name, tenant } => (
                 catalogue::RESOURCE_NOT_FOUND,
                 vec![("requested", name.clone()), ("tenant", tenant.to_string())],

@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Approved |
-| Date | 2026-12-30 |
+| Date | 2026-12-31 |
 | Applies to | The crate `fakedoor-graph`, and the parts of `fakedoor-core` and `fakedoor-server` that it needs |
 
 ## Abstract
@@ -12,7 +12,7 @@ This document specifies how the emulator answers Microsoft Graph v1.0. It ranks 
 
 ## 1. Introduction
 
-An application that reads its users and groups through Microsoft Graph cannot be tested against the emulator today, because `{base}/v1.0` returns the unmodelled response. An implementer builds the shared parts and the directory from this document.
+An application that reads its users and groups through Microsoft Graph needs a Graph that accepts the tokens of the emulator, because the real service refuses them. An implementer builds the shared parts and the directory from this document.
 
 The owner decided on 2026-12-29:
 
@@ -143,13 +143,21 @@ Items 3 to 8 each start with a design section that has its own evidence, as Sect
 
 `fakedoor-graph` depends on the core, and the server on both. The core depends on neither.
 
-Sign-in, consent, and grants need the list of Graph permissions. The core therefore defines the type of a permission, and the server passes the list from `fakedoor-graph` to the core when it constructs the emulator. A copy of the list in the core is rejected, because two copies could differ.
+Injected faults are the exception to what the core never knows, because it checks and applies them for every endpoint. For them, it holds the path `/$batch` and which status has a usual error. `fakedoor-graph` still writes the text of each error.
+
+Sign-in, consent, and grants need the list of Graph permissions. The core therefore defines the type of a permission, and the server passes the list from `fakedoor-graph` to the core when it constructs the emulator, together with the path templates that a fault can name. A copy of the list in the core is rejected, because two copies could differ.
 
 ### 5.2. State
 
 The control API, SCIM provisioning, and Graph change a directory object through the same functions of the core. Each invariant therefore holds in one place, such as a unique `userPrincipalName` or the rule that a granted scope cannot be removed. Every such function also writes the change log.
 
-A request holds the lock of the tenant while it checks the token and selects its objects, and releases it before it writes JSON.
+A request holds the lock of the tenant while it checks the token and while it copies pointers to the objects that it needs. An object never changes, because a write stores a new one, so the pointers show the directory at one time. The request filters, sorts, and writes them without the lock, so a slow query never holds up a sign-in.
+
+The server answers Graph on threads of their own, at most one for each processor, and further requests wait for a place (a design choice). The check of the token and of the limits of the server comes before the wait. After the delay of a fault, the emulator checks the token again and gives the whole request that time, also each item of a batch. Each item of a batch takes a place of its own, so a request waits for the items that run and not for whole batches.
+
+A request that has its place runs to its end, also if its client leaves, because it can have used up a fault. This holds while there is room for requests that go on without their client (Section 13 of `docs/design/architecture.md`). A request that still waits ends with its client and leaves no entry in the log.
+
+A request can finish on its tenant after the tenant is deleted, because the check of the token found it. The next item of a batch then gets the error for a token of an unknown tenant.
 
 The store of a later workload has these properties. Item 3 builds the first one, because items 1 and 2 have nothing to keep in it.
 
@@ -160,7 +168,7 @@ The store of a later workload has these properties. Item 3 builds the first one,
 
 ### 5.3. Requests
 
-The present request pipeline keeps a body only if it is a form, takes the tenant from the path, and passes no general header to the core. Graph needs its own request and reply types:
+The endpoints for tokens take a form and find the tenant in the path. Graph differs in both, so it has its own request and reply types:
 
 | Part | Contents |
 | --- | --- |
@@ -265,9 +273,12 @@ The published files do not hold these facts, so this document and the later ones
 - The scope and the audience stay `https://graph.microsoft.com` in both modes, because a client asks for them by this name.
 - In discovery, `msgraph_host` names the host of `{graph}`, with its port if it has one, and `userinfo_endpoint` starts with it. Section 4.1 of `docs/design/protocol.md` records the hosts of the real document.
 - The paths `/v1.0`, `/beta`, and `/v2` are reserved and cannot be the domain of a tenant. `/beta` and `/v2` return `NotEmulated`.
+- A path below `/v1.0` that the emulator cannot read also returns `NotEmulated`. It has an empty segment, a slash at its end, or an invalid percent-encoding, or it is the version alone (a design choice).
+- A segment below a type that the derived tables do not hold returns `NotEmulated` too, because the emulator cannot tell whether Graph has it.
+- Status 405 answers every method but GET, POST, PATCH, PUT, and DELETE. It also answers PATCH, PUT, and DELETE of a collection, POST to one object, any method but GET at `/$count`, and any method but POST at `/$batch` (A). A collection or an object can be a related one, such as `/users/{id}/memberOf` and `/users/{id}/manager`.
 - `/v1.0/{tid}/...` is accepted like `/v1.0/...`, because Grafana and the JWT plugin of Vault call Graph in this form (A: O? GRAFANA, VAULT show the request and not the answer). A tenant that differs from the one in the token returns `NotEmulated`.
 
-The setting that points a Graph library at mode A is checked when its contract test is written. Some libraries send a token only to hosts on a list (A: general knowledge, not checked), so a client may need that setting too.
+In mode A, a client of `msgraph-sdk` 1.68.0 for Python needs two settings, as `contract/python/test_graph.py` shows. `base_url` of the request adapter is `{base}/v1.0`. `allowed_hosts` of the authentication provider holds the host of `{base}` without its port, because the library sends an empty token to every other host. In mode B it needs neither.
 
 ## 8. Authorization
 
@@ -281,10 +292,12 @@ The checks run in this order, and the first failure answers. The order is A. Sec
 4. `iss` is the version 1.0 issuer of the tenant.
 5. The emulated time lies between `nbf` and `exp`.
 6. The client has a service principal in the tenant, enabled or disabled. An agent identity counts as one if its blueprint is not deleted.
-7. The user of a delegated token exists and is enabled. If not, the answer is that of an invalid token (A, as at UserInfo).
+7. The user of a delegated token exists and is enabled. It is the user in `oid`, or without that claim the one whose `sub` for Microsoft Graph the token has (A). If not, the answer is that of an invalid token (A, as at UserInfo).
 8. The path and the method name a modelled operation. If Graph has the operation and the emulator does not model it, the answer is `NotEmulated`. If Graph does not have it, the answer is the error for an unknown path or method. Neither depends on the permissions in the token.
 9. The permissions allow the operation (Section 8.2).
 10. The user may do it (Section 8.4), or the client owns the object (Section 8.5).
+
+The signature of a token can be valid while a claim that a step reads is missing or malformed. The answer then names the claim, because it is never the signature that such a test has to correct.
 
 Steps 1 to 7 give 401, so a request without a valid token gets 401 at every path, also below `/beta`. Steps 9 and 10 can depend on the query, the body, and the type of the target, so they run in this order (A):
 
@@ -326,7 +339,7 @@ One listed permission is enough, unless the operation needs two together, such a
 | `Application.ReadWrite.OwnedBy` | Section 8.5 | - |
 
 - A call for another object, or a write of another property, gives 403. A write of several properties needs permissions that cover all of them (A).
-- A valid filter that names a property that the token cannot see finds no object, whatever its value and the rest of the filter are. The answer is 200 with an empty list and a count of 0, and the log gets a note (D FILTERQ: such objects "are omitted from the response"). A search or an order on such a property gives 403, because no page describes it (A). Both rules keep the result from revealing the hidden value, and a structure that is hidden hides the properties inside it. They also hold for a list of related objects if the token cannot read every type that the list, or its cast, can hold.
+- A valid filter that names a property that the token cannot see finds no object, whatever its value and the rest of the filter are. The answer is 200 with an empty list and a count of 0, and the log gets a note (D FILTERQ: such objects "are omitted from the response"). A search or an order on such a property gives 403, because no page describes it (A). Both rules keep the result from revealing the hidden value, and a structure that is hidden hides the properties inside it. They also hold for a list of related objects if the token cannot read every type that the list, or its cast, can hold. Only the types that the emulator holds count.
 - The two `AgentIdUser` permissions reach only the users that belong to an agent, the second only those of agents whose blueprint is the calling application. `AgentIdentity.ReadWrite.All` reaches only agent identities, and `User.ReadWrite.CrossCloud` only users from another cloud, of which the emulator holds none (D PERMREF. That the blueprint is the calling application is A).
 - An app-only token cannot read `manager` or `ownedObjects` of a user, and only `User.RevokeSessions.All` lets it call `revokeSignInSessions` (D, on the page of each operation).
 - An app-only create of a group with `Group.Create` that names others as owners or members also needs `User.Read.All` for users, `Application.Read.All` for service principals, or `Directory.Read.All` for both (D GPOST).
@@ -334,6 +347,7 @@ One listed permission is enough, unless the operation needs two together, such a
 - An app-only token can read its own service principal and application without any permission (D RSPGET).
 - Known deviation: `Group.ReadBasic.All`, `GroupMember.ReadBasic.All`, `GroupMember.Read.All`, and `GroupMember.ReadWrite.All` show every property of a group. The real ones show basic properties and memberships only, which Microsoft does not list (D PERMREF). The derived table does not name these properties and counts none as covered, so the authorization has to make this exception itself.
 - Known deviation: Microsoft says that the lists can leave out permissions with higher privileges (D PERMO). The emulator can therefore refuse a token that the real service accepts. The refusal names the operation in the request log.
+- A permission for which the derived table names no property of an object allows no read of it, apart from the four above (A). A permission that leaves out `id` hides it as well (A).
 - Known deviation: `Group-NestingSupport.ReadWrite.All` also allows no read. The page of the group list names it as the least privileged choice (D RGROUPL), but the update page ties it to one property (D GUPDATE).
 - A related object of a type that the token cannot read keeps `@odata.type` and `id`, and its other properties are `null`. The status stays 200 (D PERMO). A type is readable if the token could read one such object by its ID (A).
 
@@ -474,7 +488,7 @@ These rules apply to `$search` (D SEARCH, where no other mark stands):
 - Any other property works like `startsWith`.
 - For the members of a group, only `displayName` and `description` can be searched (D GMEM), and for memberships only `displayName` (D UTMO).
 - With `$filter`, an object has to match both.
-- An ampersand that is encoded once, as `%26`, gives 400 (D KNOWN, a defect of v1.0). One that is encoded twice, and the header `Prefer: legacySearch`, return `NotEmulated`.
+- An ampersand that is encoded once, as `%26`, gives 400 (D KNOWN, a defect of v1.0). The header `Prefer: legacySearch` with any `$search` returns `NotEmulated`, because no source describes how the older search differs otherwise.
 
 ### 9.3. Filter Support by Property
 
@@ -521,7 +535,7 @@ An error has `code`, `message`, and `innerError` with `date`, `request-id`, and 
 | Not a JWT | 401 | The same | `IDX14100: JWT is not well formed, there are no dots (.).` | O? Q12, cut off after this text. The status is A. |
 | Wrong signature | 401 | The same | `Signature is invalid.` | O? Q13. The status is A. |
 | Wrong audience | 401 | The same | `Access token validation failure. Invalid audience.` | O? Q11 |
-| Wrong issuer, a tenant that does not exist, or a user who is disabled or deleted | 401 | The same | Text of the emulator | A |
+| Wrong issuer, a tenant that does not exist, a claim that is missing or malformed, or a user who is disabled or deleted | 401 | The same | Text of the emulator | A |
 | Expired, or not valid yet | 401 | The same | `Lifetime validation failed, the token is expired.` | O? G22. For a token before its `nbf` A. |
 | Client without a service principal | 401 | `Authorization_IdentityNotFound` | `The identity of the calling application could not be established.` | O? Q14 |
 | Missing permission, missing right of the user, or a search or an order on a property that the token cannot see | 403 | `Authorization_RequestDenied` | `Insufficient privileges to complete the operation.` | D DENIED. For the user, the search, and the order A. |
@@ -594,6 +608,7 @@ A message repeats a value only where the table shows one, and at most its first 
 - A token works only for its own list, type, and cast, with the same `$filter`, `$search`, and `$orderby` (A). Otherwise, the error is that of a token that the emulator did not issue.
 - Known deviation: a page token can add about 1,500 characters to a link, so the next link of a very long filter or search can exceed the limit for path and query.
 - A page can miss an object that is created during the paging, because no copy of the list is kept.
+- A link is always a valid address. The `url` of an item of a batch can have characters that an address cannot, such as a space, and the link has them percent-encoded (a design choice).
 - The link does not carry `ConsistencyLevel`, so the client sends the header again (D PAGING). Without it, the request is judged as if it were new (A).
 - No source gives the lifetime of a page token. It never expires by itself, and a fault produces the expiry error.
 
@@ -609,10 +624,23 @@ A message repeats a value only where the table shows one, and at most its first 
 | `client-request-id` | The GUID that the client sent, or else `request-id` | A: captures show both equal and different values |
 | `x-ms-ags-diagnostic` | The captured fields, with `fakedoor` as the data centre. Known deviation. | O? G22 |
 | `x-ms-resource-unit` | Always `1`. Known deviation, because the real value depends on the request. | O? AZGROUP |
-| `Strict-Transport-Security` | `max-age=31536000`, with the exception for `localhost` of `docs/design/protocol.md` | O? AZGROUP |
+| `Strict-Transport-Security` | `max-age=31536000`, with the exception for `localhost` in Section 3.2 of `docs/design/protocol.md` | O? AZGROUP |
 | `Location` after a create | `{graph}/v2/{tid}/directoryObjects/{id}/Microsoft.DirectoryServices.{type}` | O? AZGROUP for a group, A for the others |
 | `WWW-Authenticate` with 401 | `Bearer realm="", authorization_uri="{base}/common/oauth2/authorize", client_id="00000003-0000-0000-c000-000000000000"`. Known deviation: the real host is replaced, so that no client is sent to it. | O? G22 |
+| `Access-Control-Allow-Origin` | `*`, on every answer | O? G28, G29. For every answer A. |
+| `Access-Control-Expose-Headers` | `ETag, Location, Preference-Applied, Content-Range, request-id, client-request-id, ReadWriteConsistencyToken`. A page of another site therefore cannot read `Retry-After`. | O? G28 for the list, G30 for the lack of `Retry-After` |
 | Success without content | 204, with no content type and no `OData-Version` | O? AZGROUP |
+
+A preflight request is OPTIONS with `Origin` and `Access-Control-Request-Method`. It needs no token, because a browser sends none, and it gets the same answer at every Graph path (A). Any other OPTIONS gives 405.
+
+| Element of the answer to a preflight request | Value | Evidence |
+| --- | --- | --- |
+| Status | 200 without a body | O? G28 |
+| `Access-Control-Allow-Methods` | `DELETE, GET, MERGE, OPTIONS, POST, PUT, PATCH` | O? G28 |
+| `Access-Control-Allow-Headers` | The names that `Access-Control-Request-Headers` asks for | A: G28 shows `authorization, accept` and not the request |
+| `Access-Control-Max-Age` | `86400` | O? G28 |
+
+Microsoft documents a call from a page of another site for the files of OneDrive, with the header `Authorization` at `https://graph.microsoft.com` (D CORSOD). No page states it for the rest of Graph.
 
 The headers of the token service, such as `x-ms-ests-server`, are absent.
 
@@ -697,7 +725,6 @@ The control API and the seed check the new properties:
 - A request can send `hint` only with the right value, but beside a `secretText` it has no effect (A). A client that replaces a secret can thus send back the rest of what it read.
 - `startDateTime` of a secret and of a certificate is by default the time of the request by the emulated clock (A). A later time is refused, because no source in this design says how a token request fails before the start. The check of a client assertion therefore reads no `startDateTime`.
 - A credential that stays keeps its start, and a request can repeat only that value (A). It stays if the request names its `keyId` without `secretText`, or if the request holds the same certificate or its thumbprint.
-- `accountEnabled` accepts only `true`. The value `false` is refused until the endpoints give the errors of Section 8.1.
 - An owner is a user or a service principal that exists. An unknown one, one that occurs twice, and a group are errors (A).
 
 Without `$select`, a response has the default set:
@@ -836,11 +863,14 @@ A token of a user in more than 200 groups has a link in place of `groups`, which
 
 - Each item has an `id`, a `method`, a `url` relative to `/v1.0` with or without a leading slash, and optional `headers`, `body`, and `dependsOn` (D BATCH). A body needs a content type (D BATCH).
 - The items run one after the other in the order of the list. The answers have the same order, although the service promises none (D BATCH). A test must not rely on it.
-- An `id` is compared without case (D BATCH).
+- An `id` is compared without case (D BATCH). It has at most 256 bytes, because every answer repeats it, and a longer one is an error in the form of the batch (A).
+- Any other member of the batch or of an item gives `NotEmulated` for the whole batch and is named in the error (A). A misspelled `dependsOn` would otherwise run its item without a word. Only an empty `depends_on` is accepted, because `msgraph-core` 1.5.2 for Python writes it into every item (A).
 - Dependencies follow one of three patterns: no item has one, each item depends on the one before it, or all items that have one name the same single item (D KNOWN). The named item has to come first (A, from O? G24). If it fails, the dependent item gives 424 (D BATCH).
 - Each item has its own `ConsistencyLevel` (D ADVQ), and uses the token of the outer request (A). An item with an `Authorization` header returns `NotEmulated`.
-- An error in the form of the batch fails the whole request with 400 (D BATCH). An error in an item appears only in its answer.
+- An error in the form of the batch fails the whole request with 400 (D BATCH). An error in an item appears only in its answer. A batch without an item, an item with a body that names no content type, a member of the wrong type, and a `method` that is no method of HTTP count as errors in the form (A). For a wrong type, the text names the item by its index and the member.
+- A query option of the batch itself, and `/$count` in an item, return `NotEmulated`. The path and query of an item have the limit of 8 KiB too.
 - A batch inside a batch returns `NotEmulated` for that item.
+- `msgraph-core` 1.5.2 for Python reads the status and the headers of an item, but not a body that is a JSON object. The contract test therefore checks only the former.
 
 ## 12. Change Tracking
 
@@ -896,7 +926,7 @@ A test ends the lag by moving the clock.
 
 ### 13.1. Faults
 
-`endpoint` in the match of a fault gets the value `graph`. For it, two more criteria exist: `method`, and `path`, which is a path template such as `/users/{id}`. The control API rejects `resource` and `grantType` with this endpoint. Only a fault that names `graph` matches a request to Graph, so a fault without `endpoint` keeps matching what it matches today.
+`endpoint` in the match of a fault gets the value `graph`. For it, two more criteria exist: `method`, and `path`, which is a path template such as `/users/{id}`. The control API rejects `resource` and `grantType` with this endpoint. It also rejects a path that is no template of the derived tables, with `/$count` after a collection, because such a fault would never apply. Only a fault that names `graph` matches a request to Graph, so a fault without `endpoint` keeps matching what it matches today.
 
 | Outcome | Effect at Graph |
 | --- | --- |
@@ -906,7 +936,7 @@ A test ends the lag by moving the clock.
 | `delayMs`, `dropConnection` | As at the other endpoints |
 | `aadsts` | The control API rejects it, because Graph has no such codes |
 
-Each item of a batch counts as a request for `status`. A delay or a dropped connection matches only the batch itself, as the path `/$batch`.
+Each item of a batch counts as a request for `status`. The batch itself meets such a fault only if the fault names the path `/$batch`. A delay or a dropped connection matches only the batch itself, as the path `/$batch`. A request without a valid token, one that a limit of the server refuses, and a preflight request use up no fault. A wrong method or a path that is not emulated does use one up.
 
 A client library may repeat a request after 429 or 5xx by itself, so a test of the visible failure needs a `count` above its number of retries.
 
@@ -916,28 +946,37 @@ An entry for Graph has the common fields and these:
 
 | Field | Contents |
 | --- | --- |
-| `operation` | The method and the path template, such as `GET /users/{id}` |
-| `graphErrorCode` | The code of the error, and for a refusal by permission also the operation that lacked one |
+| `operation` | The method and the path template, such as `GET /users/{id}`. For a refusal by permission, it is the operation that lacked one. It is absent for a method that Graph never uses and for a path without a template. |
+| `graphErrorCode` | The code of the error |
 | `roles` | The application permissions in the token, up to 10. Delegated ones are in `scopes`. |
 | `notes` | The notes of Section 9.1 |
 | `batch` | The `request-id` of the batch, in the entry of an item |
 
-The names of the options in Section 9.1 are recorded, although they contain `$`. The log never holds a value of an option, a body, or a token. A request whose token names no existing tenant goes only to the process log.
+The names of the options in Section 9.1 are recorded, although they contain `$`. The log never holds a value of an option, a body, or a token. A request whose token names no existing tenant goes only to the process log, and so does a preflight request.
 
 ### 13.3. Limits
 
-These defaults have not been measured. The first and the third can be configured at startup.
+These defaults have not been measured. Only the limits for the body and for directory objects are startup options. A program that embeds the server can also set the limit for the answers.
 
 | Limit | Default | When it is reached |
 | --- | --- | --- |
 | JSON body of a Graph request | 1 MiB | HTTP 413 |
+| Answers above 64 KiB that are not sent yet, together | 256 MiB. A batch counts the texts of its items, each answer from the time when its item ends, and its whole body, for which it copies the answers. | HTTP 503, or the status 503 for the item of a batch. A batch that has no room for that error either gets 503 as a whole. |
 | Directory objects, and memberships | The limits of `docs/design/architecture.md`. Owners count as memberships, and deleted objects count as objects. | HTTP 400 |
 | Entries in the change log | 100,000 | The oldest is dropped, and older delta tokens expire |
 | Assignments of directory roles | 1,000 | The control API returns an error |
 | Terms in a filter, and different words in a search | 100 each. A search clause on a property that is not split into tokens counts as one word. | HTTP 400 |
 | Nested parentheses in a filter or a search | 20 | HTTP 400 |
 
-The other limits in Section 13 of `docs/design/architecture.md` apply too: 408 for a slow body, 414 for a path and query above 8 KiB, and 503 when all bodies above 64 KiB need too much memory. When the emulator refuses a Graph request because of a limit, the body has the code `EmulatorLimit`. Only the answers that the HTTP library sends by itself have none, which are the 431 for a header and the 414 from 65,535 bytes.
+A refusal because of a limit comes after the check of the token, so a request without a valid token gets 401. The other limits in Section 13 of `docs/design/architecture.md` apply too: 408 for a slow body, 414 for a path and query above 8 KiB, and 503 when all bodies above 64 KiB need too much memory. When the emulator refuses a Graph request because of a limit, the body has the code `EmulatorLimit`. Only the answers that the HTTP library sends by itself have none:
+
+- 431 for a header
+- 414 from 65,535 bytes
+- 400 for a request that is no valid HTTP, such as a path with a raw `"`, a raw `<`, or a byte outside ASCII, and a malformed or repeated `Content-Length`
+
+The answers that wait to be sent have a limit, because a client that reads nothing would otherwise make the emulator keep any number of them. An answer that finds no memory fails at once and does not wait, since the answers before it can take up to the time limit of a client that does not read. The error says whether other answers take the memory, or whether the answer is larger than the whole limit, so that no later try can succeed.
+
+The process takes more memory than the limit, because an answer also needs some while it is built. In one measurement, 64 clients that each read batches of 20 lists with 999 users brought it to about 540 MB. This is an example and not an upper limit.
 
 ### 13.4. Clock
 
@@ -1036,6 +1075,7 @@ This design replaces these parts of `docs/design/architecture.md` and `docs/desi
 | 9.2, 9.3 | Can `id` be filtered? What does an advanced query above 2,048 characters give? What does `not` give outside an advanced query? In what order is a list without `$orderby`? Does `$search` match the start of a token everywhere? |
 | 9.5 | The exact body of every row with A or O?. The most used are the duplicate `userPrincipalName`, the duplicate app role assignment, the unknown app role, `$top` out of range, and more than 20 items in a batch. |
 | 9.6 | What does a next link give without `ConsistencyLevel`? How long does a page token last, and what does a changed one give? |
+| 9.7 | Do all answers have the headers for a page of another site, also errors? Which headers does a preflight request allow, and does an unknown path answer it? |
 | 9.7 | What is the context of `/me`? How do `request-id` and `client-request-id` relate? |
 | 10.4 | Which passwords are weak? For which objects is `mailNickname` unique? What does a domain of another tenant give in `userPrincipalName`? |
 | 10.5, 10.6 | What are the page sizes of owners and memberships? Do `memberOf` and `getMemberObjects` contain directory roles? |
@@ -1056,7 +1096,7 @@ Section 17 of `docs/design/architecture.md` holds the threat model: everyone who
 | A client with a real token reaches the emulator by mistake. | The token fails its signature check. SECRET-1 and SECRET-2 apply to the header, the raw query, and the error text. | The token was sent over the network, so its owner should revoke it. |
 | A body holds a real password or an application secret. | A password is discarded, and no log holds a body. | An application secret that a test sets is kept in memory, as today. |
 | Copied data of real people is used as test data. | `docs/design/sample-data.md` covers invented data. | The emulator cannot recognize real data. |
-| A filter, a batch, or a large list uses much time under the lock of the tenant. | The limits of Section 13.3, and a filter language without regular expressions. | A search over 10,000 objects slows other requests of the same tenant. |
+| A filter, a batch, or a large list uses much time or memory. | The limits of Section 13.3, also on the answers that wait to be sent, a filter language without regular expressions, and the threads and the copies of Section 5.2. | Slow queries hold up other requests to Graph, of every tenant. |
 | A crafted page or delta token reaches the parser. | The authentication code is checked before the content is read. | None known |
 | A changed upstream file gives wrong permissions. | Pinned commits, checksums, and a committed table that a person reviews. | An error in Microsoft's file is copied. |
 
@@ -1090,12 +1130,12 @@ All sources were read on 2026-12-29, and many of them again on 2026-12-30. A dat
 - In the same place, other objects: ADDPW `application-addpassword` (2025-09-04), APPGET `application-get` (2026-04-17), BYIDS `directoryobject-getbyids` (2026-04-07), CHMSG `channel-post-messages` (2026-05-16), CMG `directoryobject-checkmembergroups` (2026-06-12), CMO `directoryobject-checkmemberobjects` (2025-07-23), DOGET `directoryobject-get` (2026-04-07), GMG `directoryobject-getmembergroups` (2026-04-07), SPLIST `serviceprincipal-list` (2026-03-14), SPOWN `serviceprincipal-list-owners` (2025-09-04).
 - Source of the reference pages, below `https://raw.githubusercontent.com/microsoftgraph/microsoft-graph-docs-contrib/main/api-reference/v1.0/`: RADDKEY `api/application-addkey.md`, RAPPPOST `api/application-post-applications.md`, RASSIGN `api/serviceprincipal-post-approleassignedto.md` and `api/serviceprincipal-post-approleassignments.md`, RASSIGNL `api/serviceprincipal-list-approleassignedto.md`, RASSIGNR `resources/approleassignment.md`, RBACAPP `includes/rbac-for-apis/rbac-application-apis-write.md`, RBACDEL `includes/rbac-for-apis/rbac-directory-deleted-items-apis.md`, RDEL `api/directory-deleteditems-list.md`, RGDELTA `api/group-delta.md`, RGOWNPOST `api/group-post-owners.md`, RGRANT `api/oauth2permissiongrant-post.md`, RGRANTR `resources/oauth2permissiongrant.md`, RGROUP `resources/group.md` (2026-05-26), RGROUPL `api/group-list.md`, RKEYCRED `resources/keycredential.md`, RMANAGER `api/user-post-manager.md` and `api/user-delete-manager.md`, RORG `api/organization-list.md` and `api/organization-get.md`, RPURGE `api/directory-deleteditems-delete.md`, RPWCRED `resources/passwordcredential.md`, RRESTORE `api/directory-deleteditems-restore.md`, RREVOKE `api/user-revokesigninsessions.md`, RSPGET `api/serviceprincipal-get.md`, RSPPOST `api/serviceprincipal-post-serviceprincipals.md`, RUDELTA `api/user-delta.md`, RUPDATE `api/user-update.md`, `api/group-update.md`, `api/application-update.md`, `api/serviceprincipal-update.md`, and `api/oauth2permissiongrant-update.md`, RUSER `resources/user.md`.
 - Source of the Entra pages, below `https://github.com/MicrosoftDocs/entra-docs/blob/main/docs/`: APPOBJ `identity-platform/app-objects-and-service-principals.md`, DISABLE `identity/enterprise-apps/disable-user-sign-in-portal.md`, ERRCODES `identity-platform/reference-error-codes.md`, RESTAPP `identity/enterprise-apps/restore-application.md`, RESTGRP `identity/users/groups-restore-deleted.md`, RESTREG `identity-platform/howto-restore-app.md`, ROLES `identity/role-based-access-control/permissions-reference.md` with one included file for each role.
-- Elsewhere below `https://learn.microsoft.com/en-us/`: ARM `azure/azure-resource-manager/management/overview` (2026-11-20), ATREF `entra/identity-platform/access-token-claims-reference` (2026-12-18), CONNECTORS `microsoftteams/platform/webhooks-and-connectors/how-to/connectors-using` (2026-12-14), DEACTIVATE `entra/identity/enterprise-apps/deactivate-app-registration` (2026-10-15), DENIED `troubleshoot/entra/entra-id/app-integration/troubleshoot-authorization-requestdenied-graph-api` (2026-01-15), PRIVROLE `entra/identity/role-based-access-control/privileged-roles-permissions` (2026-09-03), TASKROLE `entra/identity/role-based-access-control/delegate-by-task` (2026-09-03), TERMS `legal/microsoft-apis/terms-of-use` (October 2025), USERPERM `entra/fundamentals/users-default-permissions` (2026-12-18), ZTGROUPS `security/zero-trust/develop/configure-tokens-group-claims-app-roles` (2026-02-19).
+- Elsewhere below `https://learn.microsoft.com/en-us/`: ARM `azure/azure-resource-manager/management/overview` (2026-11-20), ATREF `entra/identity-platform/access-token-claims-reference` (2026-12-18), CONNECTORS `microsoftteams/platform/webhooks-and-connectors/how-to/connectors-using` (2026-12-14), CORSOD `onedrive/developer/rest-api/concepts/working-with-cors?view=odsp-graph-online` (2026-05-14), DEACTIVATE `entra/identity/enterprise-apps/deactivate-app-registration` (2026-10-15), DENIED `troubleshoot/entra/entra-id/app-integration/troubleshoot-authorization-requestdenied-graph-api` (2026-01-15), PRIVROLE `entra/identity/role-based-access-control/privileged-roles-permissions` (2026-09-03), TASKROLE `entra/identity/role-based-access-control/delegate-by-task` (2026-09-03), TERMS `legal/microsoft-apis/terms-of-use` (October 2025), USERPERM `entra/fundamentals/users-default-permissions` (2026-12-18), ZTGROUPS `security/zero-trust/develop/configure-tokens-group-claims-app-roles` (2026-02-19).
 - Blogs of Microsoft: BLOGC <https://devblogs.microsoft.com/identity/designing-for-eventual-consistency-for-microsoft-entra/> (2026-03-24), BLOGD <https://devblogs.microsoft.com/microsoft365dev/duration-of-change-tracking-tokens-for-identity-and-education-resources/> (2020-07-03), BLOGQ <https://devblogs.microsoft.com/microsoft365dev/build-advanced-queries-with-count-filter-search-and-orderby/> (2020-05-19).
 - GNU: The list of licences <https://www.gnu.org/licenses/license-list.en.html>, and the questions about the GPL <https://www.gnu.org/licenses/gpl-faq.html>, both undated.
 - Recordings of the Azure CLI, below `https://raw.githubusercontent.com/Azure/azure-cli/dev/src/azure-cli/azure/cli/command_modules/role/tests/latest/recordings/`: AZ404 `test_app_resolution.yaml` (2022-05-07), AZAPP `test_app_create_idempotent.yaml` (2024-11-04), AZCRED `test_app_credential.yaml`, AZGROUP `test_group_scenario.yaml` (2022-05-07), AZSP `test_service_principal_scenario.yaml` (2022-06-09).
 - Below `https://github.com/`: G1 `microsoftgraph/msgraph-sdk-powershell/issues/3212` (2025-03-06), G2 `microsoftgraph/msgraph-sdk-javascript/issues/1523` (2023-11-07), G3 `microsoftgraph/msgraph-sdk-powershell/issues/3230` (2025-03-21), G4 `microsoftgraph/msgraph-sdk-dotnet/issues/1992` (2023-06-28), G5 `hashicorp/terraform-provider-azuread/issues/736` (2022-02-14), G6 `hashicorp/terraform-provider-azuread/issues/763` (2022-03), G7 `hashicorp/terraform-provider-azuread/issues/681` (2021-11-26), G8 `Azure/reliable-web-app-pattern-java/issues/174`, G9 `pnp/pnpframework/pull/139` (2021-01-27), G10 `goauthentik/authentik/issues/26817` (2026-10-10), G11 `pulumi/pulumi-azuread/issues/2014`, G12 `Mjolner-ServiceNow/Rights-Management-App-Runbooks/pull/150` (2026-10-13), G13 `microsoftgraph/msgraph-metadata/issues/653`, G14 `hashicorp/terraform-provider-azuread/issues/453` (2021-06-07).
-- In the same place: G15 `microsoftgraph/msgraph-sdk-dotnet/issues/2483` (2024-05-13), G16 `brekkylab/backlot/issues/1927` (2026-12-15), G17 `brekkylab/backlot/pull/2020` (2026-12), G18 `microsoftgraph/msgraph-sdk-serviceissues/issues/41` (2020-05-06), G19 `microsoftgraph/msgraph-sdk-python/issues/176` (2023-04-24), G20 `brekkylab/backlot/issues/1931` (2026-12), G21 `microsoftgraph/msgraph-sdk-java/issues/1207` (2022-09-30), G22 `dotnet/dev-proxy/issues/696` (2024-05-09), G23 `microsoftgraph/msgraph-sdk-java/issues/559` (2020-11-13), G24 `microsoftgraph/msgraph-sdk-java/issues/2109` (2024-08-08), G25 `microsoftgraph/microsoftgraph-postman-collections/issues/9` (2019-04-25), G26 `pnp/Microsoft365-Analytics-Insights/issues/664` (2026), G27 `microsoftgraph/msgraph-sdk-powershell/issues/2550` (2024).
+- In the same place: G15 `microsoftgraph/msgraph-sdk-dotnet/issues/2483` (2024-05-13), G16 `brekkylab/backlot/issues/1927` (2026-12-15), G17 `brekkylab/backlot/pull/2020` (2026-12), G18 `microsoftgraph/msgraph-sdk-serviceissues/issues/41` (2020-05-06), G19 `microsoftgraph/msgraph-sdk-python/issues/176` (2023-04-24), G20 `brekkylab/backlot/issues/1931` (2026-12), G21 `microsoftgraph/msgraph-sdk-java/issues/1207` (2022-09-30), G22 `dotnet/dev-proxy/issues/696` (2024-05-09), G23 `microsoftgraph/msgraph-sdk-java/issues/559` (2020-11-13), G24 `microsoftgraph/msgraph-sdk-java/issues/2109` (2024-08-08), G25 `microsoftgraph/microsoftgraph-postman-collections/issues/9` (2019-04-25), G26 `pnp/Microsoft365-Analytics-Insights/issues/664` (2026), G27 `microsoftgraph/msgraph-sdk-powershell/issues/2550` (2024), G28 `microsoftgraph/microsoft-graph-explorer/issues/360` (2019-09-25), G29 `microsoftgraph/msgraph-sdk-javascript/issues/119` (2018-09-26), G30 `microsoftgraph/msgraph-sdk-design/issues/76` (2022-06-30).
 - Microsoft's Graph libraries, on their default branches below `https://github.com/`: SDKGO `microsoftgraph/msgraph-sdk-go`, `users/delta_request_builder.go`. SDKPY `microsoftgraph/msgraph-sdk-python`, `msgraph/generated/groups/item/members/graph_user/graph_user_request_builder.py` and `msgraph/generated/users/delta/delta_request_builder.py`.
 - Clients, in the same place: ARGO `argoproj/argo-cd`, `docs/operator-manual/user-management/microsoft.md`. DEX `dexidp/dex`, `connector/microsoft/microsoft.go`. GRAFANA `grafana/grafana`, `pkg/login/social/connectors/azuread_oauth.go`. GUARD `kubeguard/guard`, `auth/providers/azure/graph/graph.go`. OA2P `oauth2-proxy/oauth2-proxy`, `providers/ms_entra_id.go`. VAULT `hashicorp/vault-plugin-auth-jwt`, `provider_azure.go`.
 - Below `https://learn.microsoft.com/en-us/answers/`: Q1 `questions/1093193` (2022-11-17), Q2 `questions/5883620` (2026-05-07), Q3 `questions/5604360` (2025-10-31), Q4 `questions/1184441` (2023-02-26), Q5 `questions/280408` (2021-02-19), Q6 `questions/1320205` (2023-06-27) and `a/537575` (2021-09-01), Q7 `questions/574615` (2021-10-01), Q8 `questions/476275` (2021-07-14), Q9 `questions/1923640` (2024-08-23), Q10 `questions/1129204` (2022-12-15), Q11 `questions/5821449` (2026-03-14), Q12 `questions/1382499` (2023-09-27), Q13 `questions/5841715` (2026-03-28), Q14 `questions/762939` (2022-03-08), Q15 `questions/611291` (2021-11-01), Q16 `questions/988969` (2022-08-31), Q17 `a/1845905` (2024-10).

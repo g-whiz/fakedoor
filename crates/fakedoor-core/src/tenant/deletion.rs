@@ -1,6 +1,7 @@
 //! Soft deletes, restores, and permanent deletes of directory objects.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use serde::Serialize;
 use serde_json::Value;
@@ -8,11 +9,10 @@ use serde_json::Value;
 use super::Tenant;
 use super::directory::ObjectType;
 use crate::control::{ControlBody, ControlError, List, json_value};
-use crate::group::Group;
 use crate::id::{ClientId, ObjectId};
 use crate::model::{Application, Secrets, ServicePrincipal};
 use crate::time::UnixTime;
-use crate::user::{UserSpec, name_key};
+use crate::user::{User, UserSpec, name_key};
 
 /// A deleted object with its type.
 #[derive(Serialize)]
@@ -118,13 +118,13 @@ impl Tenant {
             ObjectType::User => {
                 if let Some(mut user) = self.users.remove(&id) {
                     self.user_names.remove(&name_key(&user.principal_name));
-                    user.lifetime.deleted = Some(now);
+                    Arc::make_mut(&mut user).lifetime.deleted = Some(now);
                     self.deleted_users.insert(id, user);
                 }
             }
             ObjectType::Group => {
                 if let Some(mut group) = self.groups.remove(&id) {
-                    group.lifetime.deleted = Some(now);
+                    Arc::make_mut(&mut group).lifetime.deleted = Some(now);
                     self.deleted_groups.insert(id, group);
                 }
             }
@@ -176,7 +176,7 @@ impl Tenant {
             ObjectType::User => return self.restore_user(id, principal_name, now),
             ObjectType::Group => {
                 if let Some(mut group) = self.deleted_groups.remove(&id) {
-                    group.lifetime.deleted = None;
+                    Arc::make_mut(&mut group).lifetime.deleted = None;
                     self.groups.insert(id, group);
                 }
             }
@@ -204,7 +204,7 @@ impl Tenant {
         let deleted = self.deleted_users.get(&id).ok_or_else(deleted_item)?;
         let mut user = match principal_name {
             Some(name) => deleted.updated(UserSpec::renamed(name))?,
-            None => deleted.clone(),
+            None => User::clone(deleted),
         };
         self.refuse_taken_name(&user)?;
         let changed = changed_properties(&deleted.view(), &user.view());
@@ -313,12 +313,11 @@ impl Tenant {
     }
 
     fn remove_group(&mut self, id: ObjectId) {
-        let group = self.groups.remove(&id);
-        let Some(group) = group.or_else(|| self.deleted_groups.remove(&id)) else {
-            return;
-        };
-        self.membership_count = self.membership_count.saturating_sub(group.members.len());
-        for member in group.members {
+        self.groups.remove(&id);
+        self.deleted_groups.remove(&id);
+        let members = self.members_of.remove(&id).unwrap_or_default();
+        self.membership_count = self.membership_count.saturating_sub(members.len());
+        for member in members {
             if let Some(groups) = self.groups_of.get_mut(&member) {
                 groups.remove(&id);
             }
@@ -347,18 +346,12 @@ impl Tenant {
     /// Ends the memberships of the user or group `member`.
     fn leave_groups(&mut self, member: ObjectId) {
         for id in self.groups_of.remove(&member).unwrap_or_default() {
-            if let Some(group) = self.any_group_mut(id)
-                && group.members.remove(&member)
+            if let Some(members) = self.members_of.get_mut(&id)
+                && members.remove(&member)
             {
                 self.membership_count = self.membership_count.saturating_sub(1);
             }
         }
-    }
-
-    fn any_group_mut(&mut self, id: ObjectId) -> Option<&mut Group> {
-        self.groups
-            .get_mut(&id)
-            .or_else(|| self.deleted_groups.get_mut(&id))
     }
 
     /// Ends what the users `ids` left behind outside the directory itself.
@@ -373,7 +366,7 @@ impl Tenant {
             .chain(self.deleted_users.values_mut())
         {
             if is_purged(user.manager) {
-                user.manager = None;
+                Arc::make_mut(user).manager = None;
                 self.history
                     .record_update((ObjectType::User, user.id), &["manager"], now);
             }

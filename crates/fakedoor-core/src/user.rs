@@ -1,6 +1,8 @@
 //! The users of a tenant: their JSON input, their validated form, and their
 //! JSON output.
 
+mod properties;
+
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
 use serde::{Deserialize, Serialize};
@@ -81,7 +83,7 @@ pub(crate) struct Profile {
 
 /// A person who can sign in.
 #[derive(Clone, Debug)]
-pub(crate) struct User {
+pub struct User {
     pub(crate) id: ObjectId,
     pub(crate) principal_name: String,
     /// The value that the configuration sets, if it does.
@@ -276,11 +278,6 @@ impl User {
     /// the authorize endpoint accepts in the parameter of that name.
     pub(crate) fn login_hint(&self) -> String {
         BASE64_URL_SAFE_NO_PAD.encode(self.id.0.to_string())
-    }
-
-    fn mail_nickname(&self) -> &str {
-        let local_part = self.principal_name.split('@').next().unwrap_or_default();
-        self.mail_nickname.as_deref().unwrap_or(local_part)
     }
 
     /// The value of an attribute that provisioning can send, of which a list

@@ -12,6 +12,8 @@ use crate::emulator::provisioning::RunMode;
 use crate::emulator::{Emulator, Limits};
 use crate::entropy::Entropy;
 use crate::form::{Form, FormBody};
+use crate::graph_permission::{ConsentBy, DelegatedGraphPermission, GraphPermissions};
+use crate::graph_token::GraphTokenError;
 use crate::id::Guid;
 use crate::provisioning::{ProvisioningRun, Step, TargetOutcome};
 use crate::reply::{Body, Reply, Request};
@@ -19,6 +21,7 @@ use crate::session::Browser;
 use crate::tenant::change_log::ChangeKind;
 use crate::tenant::directory::{ObjectDraft, ObjectType, TenantDirectory};
 use crate::time::UnixTime;
+use crate::userinfo::BearerToken;
 
 const TENANT: &str = "aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee";
 const OTHER_TENANT: &str = "bbbbbbbb-cccc-4ddd-8eee-ffffffffffff";
@@ -105,7 +108,12 @@ fn seed(id: &str) -> Value {
 
 fn emulator_with(limits: Limits) -> Emulator {
     let entropy = Entropy::from([7; 32]);
-    let emulator = Emulator::new(BaseUrl::localhost(8443), limits, &entropy);
+    let scopes = [("openid", 1), ("offline_access", 2)].map(|(name, id)| {
+        let id = Some(Guid::from_u128(id));
+        DelegatedGraphPermission::new(name, id, ConsentBy::User)
+    });
+    let emulator = Emulator::new(BaseUrl::localhost(8443), limits, &entropy)
+        .with_graph_permissions(GraphPermissions::new(scopes, []));
     for tenant in [TENANT, OTHER_TENANT] {
         let mut seed = seed(tenant);
         if tenant == OTHER_TENANT {
@@ -514,7 +522,17 @@ fn token_shows_no_deleted_group() {
 #[test]
 fn agent_identity_of_a_deleted_blueprint_stays_but_gets_no_token() {
     let emulator = emulator();
+    let mint = json!({"appId": AGENT, "resource": GRAPH, "claims": {"roles": ["User.Read.All"]}});
+    let minted = emulator.mint_token(TENANT, mint.to_string().as_bytes(), NOW);
+    let minted = parsed(minted.expect("the token is valid"));
+    let earlier = BearerToken::new(minted["token"].as_str().expect("a token").to_owned());
+    let refusal = || {
+        let exchange = emulator.graph_exchange(&earlier, NOW);
+        exchange.caller().err()
+    };
+    assert_eq!(refusal(), None);
     delete(&emulator, CLIENT_OBJECT);
+    assert_eq!(refusal(), Some(GraphTokenError::UnknownClient));
     let agent = emulator.get(TENANT, Collection::AgentIdentities, AGENT);
     agent.expect("the agent identity stays");
     let mint = json!({"appId": AGENT, "resource": API}).to_string();
@@ -524,6 +542,7 @@ fn agent_identity_of_a_deleted_blueprint_stays_but_gets_no_token() {
         restore(&emulator, object).expect("the object is deleted");
     }
     mint().expect("the blueprint is back");
+    assert_eq!(refusal(), None);
 }
 
 const JOB: &[u8] = br#"{"tenantUrl": "https://app.example", "secretToken": "hunter2"}"#;

@@ -6,6 +6,7 @@ use std::net::{SocketAddr, TcpListener};
 use std::num::NonZeroUsize;
 use std::pin::pin;
 use std::sync::Arc;
+use std::thread::available_parallelism;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use aws_lc_rs::rand;
@@ -14,13 +15,15 @@ use axum::body::Body;
 use axum::extract::{Request as HttpRequest, State};
 use axum::http::header::{CONNECTION, CONTENT_TYPE, EXPECT};
 use axum::http::{Extensions, HeaderMap, HeaderValue, Method, StatusCode};
-use axum::middleware::{Next, from_fn, from_fn_with_state};
+use axum::middleware::{Next, from_fn_with_state};
 use axum::response::{IntoResponse, Response};
 use fakedoor_core::{BaseUrl, Emulator, Entropy, UnixTime};
+use fakedoor_graph::{LONGEST_TARGET_BYTES, Tables};
 use rustls::ServerConfig;
 use time::OffsetDateTime;
 use tokio::net::TcpStream;
-use tokio::sync::{Semaphore, watch};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, watch};
+use tokio::time::sleep;
 use tokio_rustls::TlsAcceptor;
 use tokio_rustls::server::TlsStream;
 
@@ -29,12 +32,10 @@ use crate::config::Config;
 use crate::connection::Connections;
 use crate::error::StartError;
 use crate::listener::TlsListener;
+use crate::memory::Memory;
 use crate::outbound::OutboundClient;
 use crate::process_log::{PendingLines, ProcessLog, process_log};
-use crate::{control, protocol, tls};
-
-/// Each request log keeps paths, so their length needs a limit.
-const LONGEST_TARGET_BYTES: usize = 8 * 1024;
+use crate::{control, graph, protocol, tls};
 
 pub(crate) const HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
@@ -51,15 +52,42 @@ pub(crate) struct App {
     pub(crate) outbound: OutboundClient,
     pub(crate) protocol_body_bytes: usize,
     pub(crate) control_body_bytes: usize,
+    graph_body_bytes: usize,
     bodies: BodyReader,
-    /// The places for delays that go on when their client leaves.
-    pub(crate) lasting_delays: Arc<Semaphore>,
+    /// The places for requests that go on when their client leaves.
+    pub(crate) lasting_requests: Arc<Semaphore>,
+    graph_places: Arc<Semaphore>,
+    /// The memory for answers of Microsoft Graph that are not sent yet.
+    pub(crate) graph_answers: Memory,
     pub(crate) log: ProcessLog,
     /// Closes when the server stops, which ends the delays of faults.
     running: watch::Receiver<()>,
 }
 
 impl App {
+    /// Waits for a place to work on a request to Microsoft Graph, or returns
+    /// `None` once the server has stopped.
+    ///
+    /// There are as many places as processors. The work builds its
+    /// answer in memory, so the places also limit that.
+    pub(crate) async fn graph_place(&self) -> Option<OwnedSemaphorePermit> {
+        tokio::select! {
+            biased;
+            () = self.stopped() => None,
+            place = Arc::clone(&self.graph_places).acquire_owned() => place.ok(),
+        }
+    }
+
+    /// Waits for the `delay` of an injected fault, and returns whether the server
+    /// still runs.
+    pub(crate) async fn wait(&self, delay: Duration) -> bool {
+        tokio::select! {
+            biased;
+            () = self.stopped() => false,
+            () = sleep(delay) => true,
+        }
+    }
+
     /// Waits until the server has stopped.
     pub(crate) async fn stopped(&self) {
         let mut running = self.running.clone();
@@ -95,6 +123,12 @@ pub(crate) fn received_body(extensions: &Extensions) -> Result<Received, BodyErr
         || Ok(Received::default()),
         |ReceivedBody(body)| body.clone(),
     )
+}
+
+/// Drops the body of the request that has `extensions`, and with the last copy
+/// also its share of the memory for bodies.
+pub(crate) fn release_body(extensions: &mut Extensions) {
+    extensions.remove::<ReceivedBody>();
 }
 
 /// Whether the header `Content-Type` names `media_type`, with any parameters.
@@ -164,7 +198,14 @@ impl Server {
             .base_url
             .clone()
             .unwrap_or_else(|| BaseUrl::localhost(address.port()));
-        let emulator = Emulator::new(base_url, config.limits, &draw_entropy()?);
+        let graph_url = config
+            .graph_base_url
+            .clone()
+            .unwrap_or_else(|| base_url.clone());
+        let emulator = Emulator::new(base_url, config.limits, &draw_entropy()?)
+            .with_graph_url(graph_url)
+            .with_graph_permissions(Tables::embedded().permissions())
+            .with_graph_paths(Tables::embedded().path_templates());
         if let Some(seed) = &config.seed {
             if seed.len() > config.control_body_bytes {
                 return Err(StartError::SeedTooLarge {
@@ -179,6 +220,7 @@ impl Server {
         let tls = tls::server_config(
             &config.certificates,
             emulator.base_url().host(),
+            config.graph_base_url.as_ref().map(BaseUrl::host),
             OffsetDateTime::from(SystemTime::now()),
         )?;
         let (log, log_lines) = process_log();
@@ -192,13 +234,20 @@ impl Server {
                 outbound,
                 protocol_body_bytes: config.protocol_body_bytes,
                 control_body_bytes: config.control_body_bytes,
+                graph_body_bytes: config.graph_body_bytes,
                 bodies: BodyReader::new(
                     config.body_timeout,
-                    login_body_bytes(config.protocol_body_bytes).max(config.control_body_bytes),
+                    login_body_bytes(config.protocol_body_bytes)
+                        .max(config.control_body_bytes)
+                        .max(config.graph_body_bytes),
                 ),
-                lasting_delays: Arc::new(Semaphore::new(
+                lasting_requests: Arc::new(Semaphore::new(
                     config.connections.get().min(Semaphore::MAX_PERMITS),
                 )),
+                graph_places: Arc::new(Semaphore::new(
+                    available_parallelism().map_or(1, NonZeroUsize::get),
+                )),
+                graph_answers: Memory::new(config.graph_answer_bytes),
                 log,
                 running: is_running,
             }),
@@ -226,7 +275,8 @@ impl Server {
     /// ones for at most 5 s.
     ///
     /// Each connection runs in a task of the current `tokio` runtime, and so
-    /// does each request that waits for the delay of a fault. A thread writes
+    /// does each request that waits for the delay of a fault or that Microsoft
+    /// Graph works on. A thread writes
     /// the process log to `log`: one line of JSON for each request that named
     /// no existing tenant, without any secret, and one when the server begins
     /// to fail to accept connections. A failed write is ignored, and lines are
@@ -283,8 +333,9 @@ async fn accept(listener: &mut TlsListener, connections: &mut Connections) -> Tl
 fn router(app: Arc<App>) -> Router {
     Router::new()
         .nest(CONTROL_PATH, control::router())
+        .merge(graph::router())
         .merge(protocol::router())
-        .layer(from_fn(refuse_long_target))
+        .layer(from_fn_with_state(Arc::clone(&app), refuse_long_target))
         .layer(from_fn_with_state(Arc::clone(&app), receive_body))
         .with_state(app)
 }
@@ -297,8 +348,9 @@ fn is_control_path(path: &str) -> bool {
 
 /// Whether a handler may use the body of a request. Every handler that does
 /// has one of two methods and requires the media type of its API.
-fn uses_body(request: &HttpRequest, is_control: bool) -> bool {
-    let media_type = if is_control {
+fn uses_body(request: &HttpRequest) -> bool {
+    let path = request.uri().path();
+    let media_type = if is_control_path(path) || graph::is_graph_path(path) {
         JSON_MEDIA_TYPE
     } else {
         FORM_MEDIA_TYPE
@@ -313,16 +365,18 @@ fn uses_body(request: &HttpRequest, is_control: bool) -> bool {
 /// The connection can serve another request only after the whole body is read.
 /// If that fails, the response tells the client that the connection closes.
 async fn receive_body(State(app): State<Arc<App>>, request: HttpRequest, next: Next) -> Response {
-    let is_control = is_control_path(request.uri().path());
+    let path = request.uri().path();
     let wanted = Wanted {
-        limit: if is_control {
+        limit: if is_control_path(path) {
             app.control_body_bytes
-        } else if is_login_path(request.uri().path()) {
+        } else if graph::is_graph_path(path) {
+            app.graph_body_bytes
+        } else if is_login_path(path) {
             login_body_bytes(app.protocol_body_bytes)
         } else {
             app.protocol_body_bytes
         },
-        is_used: uses_body(&request, is_control),
+        is_used: uses_body(&request),
         client_waits: request.headers().contains_key(EXPECT),
     };
     let (mut parts, body) = request.into_parts();
@@ -357,11 +411,18 @@ fn login_body_bytes(protocol_body_bytes: usize) -> usize {
         .saturating_add(1024)
 }
 
-async fn refuse_long_target(request: HttpRequest, next: Next) -> Response {
+async fn refuse_long_target(
+    State(app): State<Arc<App>>,
+    request: HttpRequest,
+    next: Next,
+) -> Response {
     let target = request.uri().path_and_query();
     if target.is_some_and(|target| target.as_str().len() > LONGEST_TARGET_BYTES) {
-        return if is_control_path(request.uri().path()) {
+        let path = request.uri().path();
+        return if is_control_path(path) {
             control::uri_too_long()
+        } else if graph::is_graph_path(path) {
+            graph::uri_too_long(app, request).await
         } else {
             StatusCode::URI_TOO_LONG.into_response()
         };

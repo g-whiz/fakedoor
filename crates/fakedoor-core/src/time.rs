@@ -83,7 +83,8 @@ impl UnixTime {
 
     /// The form that JSON of the control API uses, such as
     /// `2026-12-24T20:22:05Z`.
-    pub(crate) fn to_rfc3339(self) -> String {
+    #[must_use]
+    pub fn to_rfc3339(self) -> String {
         self.format('T')
     }
 

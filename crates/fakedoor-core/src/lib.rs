@@ -31,6 +31,9 @@ mod entropy;
 mod error;
 mod fault;
 mod form;
+mod graph;
+mod graph_permission;
+mod graph_token;
 mod group;
 mod id;
 mod keys;
@@ -66,9 +69,19 @@ pub use control::{ControlBody, ControlError, ControlErrorCode, error_json};
 pub use directory_role::DirectoryRole;
 pub use emulator::{Collection, Emulator, Limits, RunMode};
 pub use entropy::Entropy;
-pub use fault::AppliedFault;
+pub use fault::{
+    AppliedFault, BatchPlace, GRAPH_BATCH, GraphCall, GraphMethod, InjectedGraphCode,
+    InjectedGraphError, UsualGraphError,
+};
 pub use form::{Form, FormBody, decode as decode_form_text, is_loggable_parameter};
+pub use graph::{GraphCaller, GraphDirectory, GraphExchange, Organization};
+pub use graph_permission::{
+    ApplicationGraphPermission, ConsentBy, DelegatedGraphPermission, GraphPermissions,
+};
+pub use graph_token::GraphTokenError;
+pub use group::Group;
 pub use id::Guid;
+pub use log::GraphRecord;
 pub use operation::Operation;
 pub use page::{
     Account, Action, ConsentPage, ErrorPage, FormPost, LoginPage, Permission, SignedOutPage,
@@ -79,7 +92,9 @@ pub use provisioning::{
 };
 pub use reply::{Body, Reply, Request};
 pub use session::{Browser, SessionToken};
+pub use tenant::GRAPH_VERSIONS;
 pub use tenant::change_log::{Change, ChangeKind};
 pub use tenant::directory::{ObjectDraft, ObjectType, TenantDirectory};
 pub use time::UnixTime;
+pub use user::User;
 pub use userinfo::BearerToken;

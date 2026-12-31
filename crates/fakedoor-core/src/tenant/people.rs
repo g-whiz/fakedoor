@@ -2,6 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::iter;
+use std::sync::Arc;
 
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
@@ -48,7 +49,7 @@ impl Tenant {
             self.refuse_unknown_manager(Some(ObjectId(manager)))
                 .map_err(|error| error.within(&format!("users[{index}]")))?;
             if let Some(user) = self.users.get_mut(&id) {
-                user.manager = Some(ObjectId(manager));
+                Arc::make_mut(user).manager = Some(ObjectId(manager));
             }
         }
         Ok(())
@@ -56,7 +57,7 @@ impl Tenant {
 
     pub(crate) fn users(&self) -> List<UserView<'_>> {
         List {
-            value: self.users.values().map(User::view).collect(),
+            value: self.users.values().map(|user| user.view()).collect(),
         }
     }
 
@@ -65,6 +66,7 @@ impl Tenant {
         self.user_names
             .values()
             .filter_map(|id| self.users.get(id))
+            .map(Arc::as_ref)
             .filter(|user| user.is_enabled)
     }
 
@@ -72,19 +74,26 @@ impl Tenant {
     pub(crate) fn enabled_user(&self, id: ObjectId) -> Result<&User, Aadsts> {
         self.users
             .get(&id)
+            .map(Arc::as_ref)
             .filter(|user| user.is_enabled)
             .ok_or(Aadsts::UserDisabled)
     }
 
-    /// The user whose pairwise subject for `application` is `subject`.
-    pub(crate) fn user_with_subject(
+    /// The user whom a token names by `object`, its claim `oid`, or else by
+    /// `subject`, its pairwise claim `sub` for `application`. A user in `oid`
+    /// can be absent from the tenant.
+    pub(crate) fn user_in_token(
         &self,
-        subject: &str,
+        object: Option<ObjectId>,
+        subject: Option<&str>,
         application: ClientId,
     ) -> Option<ObjectId> {
-        let mut ids = self.users.keys();
-        ids.find(|id| self.subject(**id, application) == subject)
-            .copied()
+        object.or_else(|| {
+            let subject = subject?;
+            let mut ids = self.users.keys();
+            ids.find(|id| self.subject(**id, application) == subject)
+                .copied()
+        })
     }
 
     /// The user that the parameter `login_hint` names, by the user principal
@@ -104,6 +113,7 @@ impl Tenant {
     pub(crate) fn user(&self, id: ObjectId) -> Result<&User, ControlError> {
         self.users
             .get(&id)
+            .map(Arc::as_ref)
             .ok_or_else(|| ControlError::not_found("user"))
     }
 
@@ -146,7 +156,7 @@ impl Tenant {
     pub(super) fn store_user(&mut self, user: User) {
         self.user_names
             .insert(name_key(&user.principal_name), user.id);
-        self.users.insert(user.id, user);
+        self.users.insert(user.id, Arc::new(user));
     }
 
     pub(super) fn refuse_taken_name(&self, user: &User) -> Result<(), ControlError> {
@@ -180,7 +190,7 @@ impl Tenant {
             .users
             .get_mut(&id)
             .ok_or_else(|| ControlError::not_found("user"))?;
-        user.revocations.add(now);
+        Arc::make_mut(user).revocations.add(now);
         self.sign_ins.forget_users(&BTreeSet::from([id]));
         Ok(())
     }
@@ -255,6 +265,7 @@ impl Tenant {
     pub(crate) fn group(&self, id: ObjectId) -> Result<&Group, ControlError> {
         self.groups
             .get(&id)
+            .map(Arc::as_ref)
             .ok_or_else(|| ControlError::not_found("group"))
     }
 
@@ -271,7 +282,7 @@ impl Tenant {
         self.check_members(id, &members)?;
         let owners = self.changed_owners(id, owners, members.len())?;
         self.reserve_object_id(id)?;
-        self.groups.insert(id, group);
+        self.groups.insert(id, Arc::new(group));
         let object = (ObjectType::Group, id);
         self.history.record_creation(object, now);
         self.insert_members(id, &members, now);
@@ -307,11 +318,20 @@ impl Tenant {
                 "no user or group has this object ID",
             ));
         }
-        let group = self.groups.get(&group);
-        if group.is_some_and(|group| group.members.contains(&id)) {
+        if self.has_member(group, id) {
             return Err(member_conflict());
         }
         Ok(())
+    }
+
+    pub(super) fn has_member(&self, group: ObjectId, id: ObjectId) -> bool {
+        let members = self.members_of.get(&group);
+        members.is_some_and(|members| members.contains(&id))
+    }
+
+    /// The members of a group, also the deleted ones.
+    pub(super) fn member_ids(&self, group: ObjectId) -> impl Iterator<Item = ObjectId> {
+        self.members_of.get(&group).into_iter().flatten().copied()
     }
 
     /// Fails if `count` more members and owners would exceed the limit.
@@ -329,9 +349,7 @@ impl Tenant {
     fn insert_members(&mut self, group: ObjectId, members: &[Guid], now: UnixTime) {
         for member in members {
             let id = ObjectId(*member);
-            if let Some(group) = self.groups.get_mut(&group) {
-                group.members.insert(id);
-            }
+            self.members_of.entry(group).or_default().insert(id);
             self.groups_of.entry(id).or_default().insert(group);
             self.membership_count = self.membership_count.saturating_add(1);
             self.history.record_relation(
@@ -353,7 +371,7 @@ impl Tenant {
         let group = current.updated(spec)?;
         let changed = changed_properties(&current.view(Vec::new()), &group.view(Vec::new()));
         let owners = self.changed_owners(id, owners, 0)?;
-        self.groups.insert(id, group);
+        self.groups.insert(id, Arc::new(group));
         let object = (ObjectType::Group, id);
         self.history.record_update(object, &changed, now);
         self.set_owners(object, owners, now);
@@ -372,9 +390,10 @@ impl Tenant {
 
     /// The members of a group, without deleted ones.
     pub(crate) fn members(&self, group: ObjectId) -> Result<List<MemberView<'_>>, ControlError> {
-        let members = &self.group(group)?.members;
+        self.group(group)?;
+        let members = self.member_ids(group);
         Ok(List {
-            value: members.iter().filter_map(|id| self.member(*id)).collect(),
+            value: members.filter_map(|id| self.member(id)).collect(),
         })
     }
 
@@ -431,9 +450,9 @@ impl Tenant {
         self.member(member)
             .ok_or_else(|| ControlError::not_found("member"))?;
         let removed = self
-            .groups
+            .members_of
             .get_mut(&group)
-            .is_some_and(|group| group.members.remove(&member));
+            .is_some_and(|members| members.remove(&member));
         if !removed {
             return Err(ControlError::not_found("member"));
         }
@@ -524,6 +543,7 @@ mod tests {
     use crate::control::ControlErrorCode;
     use crate::emulator::Limits;
     use crate::entropy::Entropy;
+    use crate::graph_permission::GraphPermissions;
     use crate::group::MemberSpec;
     use crate::id::{Guid, ObjectId};
     use crate::time::UnixTime;
@@ -541,8 +561,14 @@ mod tests {
         });
         let spec = serde_json::from_value(spec).expect("the tenant is valid");
         let entropy = Entropy::from([7; 32]);
-        let mut tenant =
-            Tenant::from_spec(spec, &entropy, Limits::default(), NOW).expect("the tenant is valid");
+        let mut tenant = Tenant::from_spec(
+            spec,
+            &entropy,
+            Limits::default(),
+            GraphPermissions::default(),
+            NOW,
+        )
+        .expect("the tenant is valid");
         assert_eq!(tenant.membership_count, 4);
         let [ada, ben, group, other] = [ada, ben, group, other].map(ObjectId);
         tenant

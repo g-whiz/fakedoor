@@ -7,6 +7,10 @@ mod filter;
 #[cfg(test)]
 mod hostile_input;
 #[cfg(test)]
+mod hostile_requests;
+#[cfg(test)]
+mod long_work;
+#[cfg(test)]
 mod options;
 #[cfg(test)]
 mod paging;

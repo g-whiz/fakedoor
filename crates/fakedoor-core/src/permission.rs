@@ -7,46 +7,17 @@ use serde::{Deserialize, Serialize};
 
 use crate::control::{ControlError, Object};
 use crate::entropy::Generator;
+use crate::graph_permission::{ConsentBy, DelegatedGraphPermission, GraphPermissions};
 use crate::id::{ClientId, Guid, ObjectId, ScopeId};
 
 /// The client ID that Microsoft publishes for Microsoft Graph.
 pub(crate) const MICROSOFT_GRAPH: ClientId =
     ClientId(Guid::from_u128(0x0000_0003_0000_0000_c000_0000_0000_0000));
 
-/// The delegated permissions of Microsoft Graph that the emulator knows, with
-/// the identifiers and texts that Microsoft publishes.
-const GRAPH_SCOPES: [(u128, &str, &str); 5] = [
-    (
-        0xe1fe_6dd8_ba31_4d61_89e7_8863_9da4_683d,
-        "User.Read",
-        "Sign in and read user profile",
-    ),
-    (
-        0x37f7_f235_527c_4136_accd_4a02_d197_296e,
-        "openid",
-        "Sign users in",
-    ),
-    (
-        0x14da_d69e_099b_42c9_810b_d002_981f_eec1,
-        "profile",
-        "View users' basic profile",
-    ),
-    (
-        0x64a6_cdd6_aab1_4aaf_94b8_3cc8_405e_90d0,
-        "email",
-        "View users' email address",
-    ),
-    (
-        0x7427_e0e9_2fba_42fe_b0c0_848c_9e6a_8182,
-        "offline_access",
-        "Maintain access to data you have given it access to",
-    ),
-];
-
-/// Who can consent to a permission. Consent of an administrator is not
-/// emulated.
-#[derive(Clone, Copy, Debug, Default, Deserialize, Serialize)]
-enum ConsentBy {
+/// Who can consent to a scope of an application. The emulator has no consent of
+/// an administrator.
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+enum ScopeConsent {
     #[default]
     User,
 }
@@ -57,7 +28,7 @@ pub(crate) struct PermissionScopeSpec {
     id: Option<Guid>,
     value: String,
     #[serde(rename = "type", default)]
-    consent_by: ConsentBy,
+    consent_by: ScopeConsent,
     is_enabled: Option<bool>,
     admin_consent_display_name: Option<String>,
     admin_consent_description: Option<String>,
@@ -72,7 +43,7 @@ pub(crate) struct PermissionScope {
     pub(crate) id: ScopeId,
     pub(crate) value: String,
     #[serde(rename = "type")]
-    consent_by: ConsentBy,
+    pub(crate) consent_by: ConsentBy,
     is_enabled: bool,
     admin_consent_display_name: Option<String>,
     admin_consent_description: Option<String>,
@@ -119,7 +90,9 @@ impl PermissionScope {
         Ok(Self {
             id: ScopeId(spec.id.unwrap_or_else(|| generator.guid())),
             value: spec.value,
-            consent_by: spec.consent_by,
+            consent_by: match spec.consent_by {
+                ScopeConsent::User => ConsentBy::User,
+            },
             is_enabled: true,
             admin_consent_display_name: spec.admin_consent_display_name,
             admin_consent_description: spec.admin_consent_description,
@@ -128,21 +101,18 @@ impl PermissionScope {
         })
     }
 
-    /// The permissions of Microsoft Graph.
-    pub(crate) fn of_graph() -> Vec<Self> {
-        GRAPH_SCOPES
-            .iter()
-            .map(|(id, value, name)| Self {
-                id: ScopeId(Guid::from_u128(*id)),
-                value: (*value).to_owned(),
-                consent_by: ConsentBy::User,
-                is_enabled: true,
-                admin_consent_display_name: Some((*name).to_owned()),
-                admin_consent_description: None,
-                user_consent_display_name: None,
-                user_consent_description: None,
-            })
-            .collect()
+    /// The scope of Microsoft Graph for `permission`, whose GUID is `id`.
+    pub(crate) fn of_graph(id: Guid, permission: DelegatedGraphPermission) -> Self {
+        Self {
+            id: ScopeId(id),
+            value: permission.name,
+            consent_by: permission.consent_by,
+            is_enabled: true,
+            admin_consent_display_name: permission.for_admin.display_name,
+            admin_consent_description: permission.for_admin.description,
+            user_consent_display_name: permission.for_user.display_name,
+            user_consent_description: permission.for_user.description,
+        }
     }
 
     /// The name and the description that a user sees when a client asks for
@@ -210,19 +180,19 @@ pub(crate) struct RequiredResourceAccess {
 pub(crate) struct ResourceAccess {
     pub(crate) id: Guid,
     #[serde(rename = "type")]
-    kind: AccessKind,
+    pub(crate) kind: AccessKind,
 }
 
-/// The kind of a registered permission. App roles are not requested by
-/// consent here.
-#[derive(Clone, Copy, Debug, Deserialize, Serialize)]
-enum AccessKind {
+/// The kind of a registered permission.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
+pub(crate) enum AccessKind {
     Scope,
+    /// An app role of Microsoft Graph, which has no effect until it is assigned.
+    Role,
 }
 
 impl RequiredResourceAccess {
-    /// Checks the permissions of Microsoft Graph. Another resource can arrive
-    /// later than its client, so its permissions are checked at the sign-in.
+    /// Takes the permissions without a check of their IDs.
     pub(crate) fn from_spec(spec: RequiredResourceAccessSpec) -> Result<Self, ControlError> {
         let resource_app_id = ClientId(spec.resource_app_id);
         let resource_access: Vec<_> = spec
@@ -230,23 +200,44 @@ impl RequiredResourceAccess {
             .into_iter()
             .map(|Object(access)| access)
             .collect();
-        let is_known = |access: &ResourceAccess| {
-            GRAPH_SCOPES
-                .iter()
-                .any(|(id, ..)| Guid::from_u128(*id) == access.id)
-        };
-        if resource_app_id == MICROSOFT_GRAPH
-            && let Some(index) = resource_access.iter().position(|access| !is_known(access))
+        let is_role = |access: &ResourceAccess| access.kind == AccessKind::Role;
+        if resource_app_id != MICROSOFT_GRAPH
+            && let Some(index) = resource_access.iter().position(is_role)
         {
             return Err(ControlError::invalid(
-                format!("resourceAccess[{index}].id"),
-                "the emulator knows only openid, profile, email, offline_access, and User.Read of Microsoft Graph",
+                format!("resourceAccess[{index}].type"),
+                "expected `Scope`, because `Role` is emulated only for Microsoft Graph",
             ));
         }
         Ok(Self {
             resource_app_id,
             resource_access,
         })
+    }
+
+    /// Checks the permissions of Microsoft Graph. Another resource can arrive
+    /// later than its client, so its permissions are checked at the sign-in.
+    pub(crate) fn check(&self, permissions: &GraphPermissions) -> Result<(), ControlError> {
+        if self.resource_app_id != MICROSOFT_GRAPH {
+            return Ok(());
+        }
+        let scopes = permissions.scopes();
+        let roles = permissions.roles();
+        let is_known = |access: &ResourceAccess| match access.kind {
+            AccessKind::Scope => scopes.iter().any(|scope| scope.id.0 == access.id),
+            AccessKind::Role => roles.iter().any(|role| role.id.0 == access.id),
+        };
+        match self
+            .resource_access
+            .iter()
+            .position(|access| !is_known(access))
+        {
+            None => Ok(()),
+            Some(index) => Err(ControlError::invalid(
+                format!("resourceAccess[{index}].id"),
+                "Microsoft Graph has no permission of this type with this ID",
+            )),
+        }
     }
 }
 

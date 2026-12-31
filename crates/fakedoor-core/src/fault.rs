@@ -1,6 +1,6 @@
 //! Injected faults: which requests they match, and what happens to those.
 
-use std::collections::VecDeque;
+use std::collections::{HashSet, VecDeque};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
@@ -21,6 +21,9 @@ const ERROR_STATUS: std::ops::RangeInclusive<u16> = 400..=599;
 const DEFAULT_MESSAGE: &str = "Injected outcome.";
 const TOO_MANY_REQUESTS: u16 = 429;
 const BAD_REQUEST: u16 = 400;
+/// The path template of a batch of requests to Microsoft Graph, below the
+/// version.
+pub const GRAPH_BATCH: &str = "/$batch";
 
 /// An endpoint that a fault can name.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize, Serialize)]
@@ -33,6 +36,8 @@ pub(crate) enum Endpoint {
     Authorize,
     Userinfo,
     Logout,
+    /// Microsoft Graph.
+    Graph,
 }
 
 #[derive(Debug, Deserialize)]
@@ -59,6 +64,11 @@ struct Criteria {
     user_id: Option<Guid>,
     #[serde(skip_serializing_if = "Option::is_none")]
     resource: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    method: Option<GraphMethod>,
+    /// The template of the path below the version, such as `/users/{id}`.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    path: Option<String>,
 }
 
 #[derive(Clone, Debug, Default, Deserialize, Serialize)]
@@ -70,6 +80,8 @@ struct OutcomeSpec {
     error: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     status: Option<u16>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     message: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -96,8 +108,159 @@ enum Outcome {
         status: u16,
         retry_after: Option<u32>,
     },
+    Graph(InjectedGraphError),
     Delay(Duration),
     DropConnection,
+}
+
+/// The error that Microsoft Graph usually has for a status.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "each error has its own text, so a new one has to break the build of the caller"
+)]
+pub enum UsualGraphError {
+    /// 401, for an expired token.
+    ExpiredToken,
+    /// 403, for a missing permission.
+    MissingPermission,
+    /// 404, for an unknown object.
+    UnknownObject,
+    /// 429.
+    TooManyRequests,
+}
+
+impl UsualGraphError {
+    const fn of(status: u16) -> Option<Self> {
+        Some(match status {
+            401 => Self::ExpiredToken,
+            403 => Self::MissingPermission,
+            404 => Self::UnknownObject,
+            TOO_MANY_REQUESTS => Self::TooManyRequests,
+            _ => return None,
+        })
+    }
+}
+
+/// The `code` of an [`InjectedGraphError`].
+#[derive(Clone, Debug, PartialEq, Eq)]
+#[expect(clippy::exhaustive_enums, reason = "there is no third possibility")]
+pub enum InjectedGraphCode {
+    /// That of the usual error for the status.
+    Usual(UsualGraphError),
+    /// That of the fault.
+    Named(String),
+}
+
+/// The error of Microsoft Graph that a fault asks for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct InjectedGraphError {
+    status: u16,
+    code: InjectedGraphCode,
+    message: Option<String>,
+    retry_after: Option<u32>,
+}
+
+impl InjectedGraphError {
+    /// The HTTP status, which is from 400 to 599.
+    #[must_use]
+    pub const fn status(&self) -> u16 {
+        self.status
+    }
+
+    /// The `code` of the error.
+    #[must_use]
+    pub const fn code(&self) -> &InjectedGraphCode {
+        &self.code
+    }
+
+    /// The usual error for the status, if there is one.
+    #[must_use]
+    pub const fn usual(&self) -> Option<UsualGraphError> {
+        UsualGraphError::of(self.status)
+    }
+
+    /// The `message` of the error, if the fault has one.
+    #[must_use]
+    pub fn message(&self) -> Option<&str> {
+        self.message.as_deref()
+    }
+
+    /// The seconds in the header `Retry-After`.
+    #[must_use]
+    pub const fn retry_after(&self) -> Option<u32> {
+        self.retry_after
+    }
+}
+
+/// A method that Microsoft Graph uses.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize, Serialize)]
+#[serde(rename_all = "UPPERCASE")]
+#[expect(
+    clippy::exhaustive_enums,
+    reason = "Microsoft Graph uses only these methods"
+)]
+pub enum GraphMethod {
+    /// `DELETE`
+    Delete,
+    /// `GET`
+    Get,
+    /// `PATCH`
+    Patch,
+    /// `POST`
+    Post,
+    /// `PUT`
+    Put,
+}
+
+impl GraphMethod {
+    const ALL: [Self; 5] = [Self::Delete, Self::Get, Self::Patch, Self::Post, Self::Put];
+
+    /// Reads the method of a request, whose case matters.
+    #[must_use]
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|method| method.as_str() == text)
+    }
+
+    /// The method as a request has it.
+    #[must_use]
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Delete => "DELETE",
+            Self::Get => "GET",
+            Self::Patch => "PATCH",
+            Self::Post => "POST",
+            Self::Put => "PUT",
+        }
+    }
+}
+
+/// What a request to Microsoft Graph has to do with a batch.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[expect(clippy::exhaustive_enums, reason = "there is no fourth possibility")]
+pub enum BatchPlace {
+    /// Nothing.
+    Outside,
+    /// The request is the batch itself.
+    Batch,
+    /// The request is an item of a batch.
+    Item,
+}
+
+/// What a fault compares with a request to Microsoft Graph.
+#[derive(Clone, Debug)]
+#[expect(
+    clippy::exhaustive_structs,
+    reason = "the caller has to supply every value, and a new one has to break its build"
+)]
+pub struct GraphCall {
+    /// The method, if Microsoft Graph uses it.
+    pub method: Option<GraphMethod>,
+    /// The template of the path below the version, such as `/users/{id}`, if the
+    /// path has one.
+    pub path: Option<String>,
+    /// What the request has to do with a batch.
+    pub place: BatchPlace,
 }
 
 /// What the faults of a tenant are compared with.
@@ -112,6 +275,7 @@ pub(crate) struct Traits {
     pub(crate) resource: Option<String>,
     pub(crate) reply_address: Option<String>,
     pub(crate) response_type: Option<String>,
+    pub(crate) graph: Option<GraphCall>,
 }
 
 impl Traits {
@@ -126,6 +290,7 @@ impl Traits {
             resource: None,
             reply_address: None,
             response_type: None,
+            graph: None,
         }
     }
 }
@@ -154,6 +319,7 @@ pub struct AppliedFault {
 #[derive(Clone, Debug)]
 enum Effect {
     Fail(Failure),
+    Graph(InjectedGraphError),
     Delay(Duration),
 }
 
@@ -163,8 +329,23 @@ impl AppliedFault {
     pub const fn delay(&self) -> Option<Duration> {
         match self.effect {
             Effect::Delay(delay) => Some(delay),
-            Effect::Fail(_) => None,
+            Effect::Fail(_) | Effect::Graph(_) => None,
         }
+    }
+
+    /// The error that a request to Microsoft Graph gets.
+    #[must_use]
+    pub const fn graph_error(&self) -> Option<&InjectedGraphError> {
+        match &self.effect {
+            Effect::Graph(error) => Some(error),
+            Effect::Fail(_) | Effect::Delay(_) => None,
+        }
+    }
+
+    /// Whether the connection has to close without an answer.
+    #[must_use]
+    pub const fn drops_connection(&self) -> bool {
+        matches!(self.effect, Effect::Fail(Failure::DroppedConnection))
     }
 
     pub(crate) const fn id(&self) -> Guid {
@@ -174,7 +355,7 @@ impl AppliedFault {
     pub(crate) const fn failure(&self) -> Option<&Failure> {
         match &self.effect {
             Effect::Fail(failure) => Some(failure),
-            Effect::Delay(_) => None,
+            Effect::Graph(_) | Effect::Delay(_) => None,
         }
     }
 
@@ -202,10 +383,12 @@ impl Faults {
         }
     }
 
+    /// Adds a fault, which can name one of `graph_paths`.
     pub(crate) fn add(
         &mut self,
         spec: FaultSpec,
         generator: &mut Generator,
+        graph_paths: &HashSet<String>,
     ) -> Result<&Fault, ControlError> {
         let is_taken = |id| self.entries.iter().any(|other| other.id == id);
         let id = spec.id.unwrap_or_else(|| {
@@ -216,7 +399,7 @@ impl Faults {
                 }
             }
         });
-        let fault = Fault::from_spec(id, spec, self.longest_delay)?;
+        let fault = Fault::from_spec(id, spec, self.longest_delay, graph_paths)?;
         if self.entries.len() >= MOST_FAULTS {
             return Err(ControlError::new(
                 ControlErrorCode::LimitExceeded,
@@ -283,6 +466,49 @@ impl Criteria {
                     .is_some_and(|sent| is_same_resource(wanted, sent))
             })
     }
+
+    fn match_call(&self, call: &GraphCall) -> bool {
+        (self.method.is_none() || self.method == call.method)
+            && (self.path.is_none() || self.path == call.path)
+    }
+
+    /// Refuses a criterion that `endpoint` never meets.
+    fn check_endpoint(&self, graph_paths: &HashSet<String>) -> Result<(), ControlError> {
+        let names_graph = self.endpoint == Some(Endpoint::Graph);
+        for (field, is_set) in [
+            ("match.resource", self.resource.is_some()),
+            ("match.grantType", self.grant_type.is_some()),
+        ] {
+            if names_graph && is_set {
+                return Err(ControlError::invalid(
+                    field,
+                    "expected none, because a request to Microsoft Graph names no resource and no grant type",
+                ));
+            }
+        }
+        for (field, is_set) in [
+            ("match.method", self.method.is_some()),
+            ("match.path", self.path.is_some()),
+        ] {
+            if !names_graph && is_set {
+                return Err(ControlError::invalid(
+                    field,
+                    "expected none, because it applies only to the endpoint `graph`",
+                ));
+            }
+        }
+        if self
+            .path
+            .as_ref()
+            .is_some_and(|path| !graph_paths.contains(path))
+        {
+            return Err(ControlError::invalid(
+                "match.path",
+                "expected a path of Microsoft Graph without its version and with `{id}` for each key, such as `/users/{id}`, `/users/$count`, or `/$batch`",
+            ));
+        }
+        Ok(())
+    }
 }
 
 impl Fault {
@@ -290,10 +516,38 @@ impl Fault {
     /// tokens has no meaning in the format of `UserInfo`.
     fn applies_to(&self, traits: &Traits, is_same_resource: impl Fn(&str, &str) -> bool) -> bool {
         let is_possible = traits.endpoint != Endpoint::Userinfo || self.spec.aadsts.is_none();
-        is_possible && self.criteria.match_traits(traits, is_same_resource)
+        is_possible
+            && traits
+                .graph
+                .as_ref()
+                .is_none_or(|call| self.applies_to_graph(call))
+            && self.criteria.match_traits(traits, is_same_resource)
     }
 
-    fn from_spec(id: Guid, spec: FaultSpec, longest_delay: Duration) -> Result<Self, ControlError> {
+    /// Whether the fault can apply to a request to Microsoft Graph. Each item
+    /// of a batch meets an error, and only the whole batch can wait or lose its
+    /// connection.
+    fn applies_to_graph(&self, call: &GraphCall) -> bool {
+        let affects_connection =
+            matches!(self.outcome, Outcome::Delay(_) | Outcome::DropConnection);
+        let is_possible = match call.place {
+            BatchPlace::Outside => true,
+            BatchPlace::Batch => {
+                affects_connection || self.criteria.path.as_deref() == Some(GRAPH_BATCH)
+            }
+            BatchPlace::Item => !affects_connection,
+        };
+        is_possible
+            && self.criteria.endpoint == Some(Endpoint::Graph)
+            && self.criteria.match_call(call)
+    }
+
+    fn from_spec(
+        id: Guid,
+        spec: FaultSpec,
+        longest_delay: Duration,
+        graph_paths: &HashSet<String>,
+    ) -> Result<Self, ControlError> {
         let criteria = spec
             .criteria
             .map_or_else(Criteria::default, |Object(criteria)| criteria);
@@ -329,6 +583,7 @@ impl Fault {
                 }
             }
         }
+        criteria.check_endpoint(graph_paths)?;
         let count = spec.count.unwrap_or(1);
         if count == 0 {
             return Err(ControlError::invalid("count", "expected at least 1"));
@@ -345,6 +600,11 @@ impl Fault {
             spec: outcome,
         })
     }
+}
+
+/// The seconds of `Retry-After`, which a refusal for too many requests always has.
+fn retry_after(status: u16, sent: Option<u32>) -> Option<u32> {
+    sent.or((status == TOO_MANY_REQUESTS).then_some(1))
 }
 
 fn is_text(text: &str) -> bool {
@@ -377,6 +637,7 @@ impl OutcomeSpec {
         match self {
             Self {
                 aadsts: Some(code),
+                code: None,
                 retry_after: None,
                 delay_ms: None,
                 drop_connection: None,
@@ -386,18 +647,29 @@ impl OutcomeSpec {
                 aadsts: None,
                 error: None,
                 status: Some(status),
+                claims: None,
+                delay_ms: None,
+                drop_connection: None,
+                ..
+            } if endpoint == Some(Endpoint::Graph) => self.graph_error(*status),
+            Self {
+                aadsts: None,
+                error: None,
+                code: None,
+                status: Some(status),
                 message: None,
                 claims: None,
-                retry_after,
+                retry_after: seconds,
                 delay_ms: None,
                 drop_connection: None,
             } => Ok(Outcome::Status {
                 status: *status,
-                retry_after: retry_after.or((*status == TOO_MANY_REQUESTS).then_some(1)),
+                retry_after: retry_after(*status, *seconds),
             }),
             Self {
                 aadsts: None,
                 error: None,
+                code: None,
                 status: None,
                 message: None,
                 claims: None,
@@ -423,6 +695,7 @@ impl OutcomeSpec {
             Self {
                 aadsts: None,
                 error: None,
+                code: None,
                 status: None,
                 message: None,
                 claims: None,
@@ -432,16 +705,38 @@ impl OutcomeSpec {
             } => Ok(Outcome::DropConnection),
             _ => Err(ControlError::invalid(
                 "",
-                "expected `aadsts` with `error`, `status`, `message`, and `claims` as options, `status` with `retryAfter` as an option, `delayMs`, or `dropConnection` with the value true",
+                "expected `aadsts` with `error`, `status`, `message`, and `claims` as options, `status` with `retryAfter` as an option, and for the endpoint `graph` also with `code` and `message`, `delayMs`, or `dropConnection` with the value true",
             )),
         }
     }
 
+    fn graph_error(&self, status: u16) -> Result<Outcome, ControlError> {
+        for (field, text) in [("code", &self.code), ("message", &self.message)] {
+            if text.as_ref().is_some_and(|text| !is_text(text)) {
+                return Err(unusable_text(field));
+            }
+        }
+        let named = self.code.clone().map(InjectedGraphCode::Named);
+        let usual = UsualGraphError::of(status).map(InjectedGraphCode::Usual);
+        let code = named.or(usual).ok_or_else(|| {
+            ControlError::invalid(
+                "code",
+                "expected a value, because this status has no default",
+            )
+        })?;
+        Ok(Outcome::Graph(InjectedGraphError {
+            status,
+            code,
+            message: self.message.clone(),
+            retry_after: retry_after(status, self.retry_after),
+        }))
+    }
+
     fn error(&self, code: u32, endpoint: Option<Endpoint>) -> Result<Outcome, ControlError> {
-        if endpoint == Some(Endpoint::Userinfo) {
+        if matches!(endpoint, Some(Endpoint::Userinfo | Endpoint::Graph)) {
             return Err(ControlError::invalid(
                 "aadsts",
-                "expected none, because the errors of `userinfo` have no such code",
+                "expected none, because the errors of this endpoint have no such code",
             ));
         }
         let is_browser_error = matches!(endpoint, Some(Endpoint::Authorize | Endpoint::Logout));
@@ -515,6 +810,7 @@ impl Outcome {
     ) -> Effect {
         Effect::Fail(match self {
             Self::Delay(delay) => return Effect::Delay(*delay),
+            Self::Graph(error) => return Effect::Graph(error.clone()),
             Self::Error {
                 error,
                 has_template,

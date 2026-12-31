@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Approved |
-| Date | 2026-12-30 |
+| Date | 2026-12-31 |
 | Applies to | The emulated endpoints of phase one, and every token and error that they return |
 
 ## Abstract
@@ -60,7 +60,7 @@ Each behaviour carries one of these marks, with a source key from Section 16. Se
 
 - The JSON type is `application/json; charset=utf-8`, and the HTML type is `text/html; charset=utf-8` (O LV1 to LV12).
 - A `client-request-id` that is a GUID, sent as a header or a parameter, becomes the `correlation_id` and is returned as a header (A: a v1.0 capture echoed the header, C37). Otherwise `correlation_id` is a new GUID.
-- Known deviation: `Strict-Transport-Security` is absent if the host of the base URL is `localhost` or ends in `.localhost`. A browser applies the header to every port of a host. On 2026-12-25, WebKit rewrote the redirect of a sign-in to an application at `http://localhost:{port}` to HTTPS after one page of the emulator, so the sign-in failed. The real login host shares its name with no application.
+- Known deviation: `Strict-Transport-Security` is absent if the host of the base URL or of the Graph address is `localhost` or ends in `.localhost`, because the emulator answers every path under both names. A browser applies the header to every port of a host. On 2026-12-25, WebKit rewrote the redirect of a sign-in to an application at `http://localhost:{port}` to HTTPS after one page of the emulator, so the sign-in failed. The real login host shares its name with no application.
 - The real `x-ms-ests-server` names a build and a data centre, such as `2.1.25901.4 - EUS ProdSlices`. The emulator names itself there, so that a reader of a trace can tell the two apart. This is a known deviation.
 - Known deviation: the emulator omits the captured cookies and the headers `Link`, `Content-Security-Policy`, `Reporting-Endpoints`, and `Cross-Origin-Opener-Policy-Report-Only`. They hold Microsoft's own routing state, asset hosts, and reporting addresses.
 
@@ -97,16 +97,16 @@ The unmodelled response has HTTP status 400. It answers a request for a feature 
  "token_endpoint_auth_methods_supported": ["client_secret_post", "private_key_jwt", "client_secret_basic", "self_signed_tls_client_auth"],
  "jwks_uri": "{base}/{tid}/discovery/v2.0/keys", "response_modes_supported": ["query", "fragment", "form_post"], "subject_types_supported": ["pairwise"],
  "id_token_signing_alg_values_supported": ["RS256"], "response_types_supported": ["code", "id_token", "code id_token", "id_token token"],
- "scopes_supported": ["openid", "profile", "email", "offline_access"], "issuer": "{base}/{tid}/v2.0", "request_uri_parameter_supported": false, "userinfo_endpoint": "{base}/oidc/userinfo",
+ "scopes_supported": ["openid", "profile", "email", "offline_access"], "issuer": "{base}/{tid}/v2.0", "request_uri_parameter_supported": false, "userinfo_endpoint": "{graph}/oidc/userinfo",
  "authorization_endpoint": "{base}/{tid}/oauth2/v2.0/authorize", "device_authorization_endpoint": "{base}/{tid}/oauth2/v2.0/devicecode",
  "http_logout_supported": true, "frontchannel_logout_supported": true, "end_session_endpoint": "{base}/{tid}/oauth2/v2.0/logout",
  "claims_supported": ["sub", "iss", "cloud_instance_name", "cloud_instance_host_name", "cloud_graph_host_name", "msgraph_host", "aud", "exp", "iat", "auth_time", "acr", "nonce", "preferred_username", "name", "tid", "ver", "at_hash", "c_hash", "email"],
  "kerberos_endpoint": "{base}/{tid}/kerberos", "mtls_endpoint_aliases": {"token_endpoint": "{base}/{tid}/oauth2/v2.0/token"},
  "tls_client_certificate_bound_access_tokens": true, "tenant_region_scope": "NA",
- "cloud_instance_name": "microsoftonline.com", "cloud_graph_host_name": "graph.windows.net", "msgraph_host": "{host and port of base}", "rbac_url": "https://pas.windows.net"}
+ "cloud_instance_name": "microsoftonline.com", "cloud_graph_host_name": "graph.windows.net", "msgraph_host": "{host and port of graph}", "rbac_url": "https://pas.windows.net"}
 ```
 
-- Known deviation: `userinfo_endpoint`, `msgraph_host`, and `mtls_endpoint_aliases` name the emulator. The real hosts are `graph.microsoft.com` and `mtlsauth.microsoft.com` (O LV1), and no client under test may be sent there. `tenant_region_scope` is always `NA` (A: one tenant showed another region code, O LV2).
+- Known deviation: `userinfo_endpoint`, `msgraph_host`, and `mtls_endpoint_aliases` name the emulator. `{graph}` is the address of Microsoft Graph, which is `{base}` unless `--graph-base-url` sets another. The real hosts are `graph.microsoft.com` and `mtlsauth.microsoft.com` (O LV1), and no client under test may be sent there. `tenant_region_scope` is always `NA` (A: one tenant showed another region code, O LV2).
 - The document advertises features that phase one does not model, because the real one does. Section 12 gives the responses of their endpoints and parameters, and Section 6.3 covers mutual TLS.
 - `code_challenge_methods_supported` is absent, as in the real document (O LV1), although Proof Key for Code Exchange (PKCE) works.
 - With the optional query `appid`, the returned `jwks_uri` carries the same query (D AT).
@@ -175,9 +175,9 @@ Without a session, the service does not report an unknown application. It shows 
 
 1. `{tenant}` and the presence of `client_id`. A failure shows an error page, and so does the `client_id` of an agent identity, as Section 12 says.
 2. The application, then the redirect URI. A failure is held until step 5, and step 3 is skipped, because no address is known to be safe for a redirect.
-3. The platform of the redirect URI, `response_type`, `response_mode`, `prompt`, PKCE, `claims`, and `scope`. A failure redirects, except for an unmodelled response or a limit of the emulator, such as the one on `nonce`, which show a page. One report describes this for a `response_type` that is not enabled (TEN), and Microsoft describes it for `prompt=none` with an invalid scope (D MSB).
+3. The platform of the redirect URI, `response_type`, `response_mode`, `prompt`, PKCE, `claims`, and `scope`. A failure redirects, except for a disabled API (500014), an unmodelled response, or a limit of the emulator, such as the one on `nonce`, which show a page. One report describes this for a `response_type` that is not enabled (TEN), and Microsoft describes it for `prompt=none` with an invalid scope (D MSB).
 4. The session. Without a usable one, `prompt=none` fails with 50058, auto-approve signs in the user in `autoApproveUser`, or the login page appears.
-5. A failure held from step 2 (700016, 50011, 900144 for `redirect_uri`, or 7000229 for an application without a service principal). It shows an error page and never redirects (D URI for the redirect URI).
+5. A failure held from step 2 (700016, 50011, 900144 for `redirect_uri`, 7000229 for an application without a service principal, or 7000112 for one whose service principal is disabled). It shows an error page and never redirects (D URI for the redirect URI).
 6. User enabled (50057) and user assigned to the application (50105). A failure shows an error page (D BRK for 50105). Only the assignment requirement of the client counts, and not that of the API (A).
 7. Consent. Then the code is issued.
 
@@ -201,6 +201,7 @@ Without a session, the service does not report an unknown application. It shows 
 - A session ends after 24 hours without use on the emulated clock (D CTL for a session that is not persistent). Its cookie has no expiry, so it also ends with the browser. A new sign-in replaces it. A sign-in as a disabled user is refused, starts no session, and leaves the one of the browser alone (A).
 - A session is usable if its user is not deleted, `prompt` is not `login` or `select_account`, `login_hint` names its user, and it is not older than `max_age`. The value `0` always needs a new sign-in (A: OpenID Connect Core, Section 3.1.2.1). A form that a person sends from the login page or the consent page counts as that sign-in.
 - Consent covers the OIDC scopes too, because they are permissions of Microsoft Graph (D PERM). A person can decline only all permissions together (A).
+- The consent page leaves out a permission that only an administrator can give. Without a grant for such a permission, the response is unmodelled and says that the test has to create the grant. Section 8.3 of `docs/design/graph.md` gives the reason.
 - With auto-approve, `prompt=consent` issues a code if the grants exist, because no person can answer (a design choice).
 - `session_state` is an opaque GUID (D V1), constant for one session and client (A). `client_info` is base64url JSON, `{"uid":"{oid}","utid":"{tid}"}` (A: MSAL.js and MSAL Go parse it).
 - `prompt=login` ignores the session, `select_account` shows the user list, and `consent` asks again (D AC).
@@ -222,11 +223,11 @@ The steps marked O are observed, and the rest is A.
 2. `grant_type` present (900144). It comes before `client_id`, because an empty body names only `grant_type` (O LV7).
 3. `grant_type` known (70003), then modelled (Section 12).
 4. `client_id` present (900144). For client credentials, a credential present (7000216) and `scope` present (90014). For a code, its form (9002313). An unregistered client got each of the last three errors, so they come before step 5 (O LV15 to LV17). Their order among themselves is A.
-5. The application found (700016, O LV14), then its service principal (7000229, A), then no parameter `resource` (901002). A request with an unknown application and `resource` got 700016, so the check of `resource` comes later. Its exact place is A.
+5. The application found (700016, O LV14), then its service principal (7000229, A), which has to be enabled (7000112, A), then no parameter `resource` (901002). A request with an unknown application and `resource` got 700016, so the check of `resource` comes later. Its exact place is A.
 6. No `Origin` header with a code or a refresh token (9002326). Only the `spa` platform allows cross-origin redemption (O C24), and phase one issues no code for it.
 7. Client authentication.
 8. The other required parameters (900144), then the code, refresh token, or assertion. For a refresh token, the assignment of its user follows (50105).
-9. `claims` (A), then scope, resource, and consent. With client credentials, the assignment of the client to the resource follows (501051).
+9. `claims` (A), then scope, resource, which has to be enabled (500014, A), and consent. With client credentials, the assignment of the client to the resource follows (501051).
 
 ### 6.3. Client Authentication
 
@@ -287,7 +288,7 @@ The fields have this order. It was captured for the password, device code, and c
 
 - A scope is `{resource}/{name}`. A name without a resource belongs to Microsoft Graph, and so does a request with only OIDC scopes (D SC). An OIDC scope in its full form, such as `https://graph.microsoft.com/openid`, means the same as its short name (A).
 - Only a space separates two scopes (A: RFC 6749, Section 3.3). Any other white space is a part of the scope, which then has an unknown resource or name.
-- The emulator knows five delegated permissions of Microsoft Graph: `openid`, `profile`, `email`, `offline_access`, and `User.Read`, with the IDs and display names in the documentation (D PERM). Known deviation: every other name without a resource gets the unmodelled response, because Entra ID accepts hundreds of them and the emulator has no list. Section 8.3 of `docs/design/graph.md` adds a list, and gives the response for a permission that cannot be granted and for an unknown name.
+- The emulator knows the delegated permissions of Microsoft Graph that Section 6 of `docs/design/graph.md` derives. Known deviation: one whose GUID is not known gets the unmodelled response, which names it, because nothing can grant it.
 - An unknown resource gives 500011 (O C13). An unknown scope name, `address`, and `phone` give 70011 (D SC says that the last two are not supported. The code is A).
 - A request can name one scope in several spellings of its resource. The consent and the token hold it once, and the returned `scope` repeats every spelling, as Section 6.4 says (A). A code or a refresh token keeps only the first spelling, which a later request without `scope` returns (a design choice, because each spelling takes memory).
 - A code or a refresh token stays with the API that the sign-in named, also if its Application ID URI later changes or moves to another API, if the request has no `scope` (A). A `scope` in the request is resolved with the URIs of that moment. Without one, tokens and the returned `scope` still name the URI of the sign-in.
@@ -356,7 +357,7 @@ The assertion is checked in this order (A):
 | `nbf` is absent or in the past | 500133 | A: the message speaks of the valid time range |
 | The user exists and is enabled | 50057 | A: as for a refresh token |
 | If the caller requires an assignment, the user has one | 50105 | A: as for a refresh token |
-| The resource exists, and each resource scope has a grant (Section 6.5) | 500011, 65001 | O C13, C10. Neither capture is confirmed as OBO. |
+| The resource exists and is enabled, and each resource scope has a grant (Section 6.5) | 500011, 500014, 65001 | O C13, C10. Neither capture is confirmed as OBO. |
 
 - The user is the one in `oid`. A version 2.0 token without the scope `profile` has no `oid`, so its user is the one whose pairwise `sub` for the caller the token has (A).
 - Revoking the sessions of the user leaves an assertion valid until it expires, as at UserInfo (A). A refresh token from the exchange counts as issued after that revocation (A).
@@ -383,9 +384,11 @@ The body has the string fields `sub`, `name`, `family_name`, `given_name`, and `
 
 The names need the scope `profile`, `email` needs `email`, and a field without a value is absent (A). Known deviation: `picture` is documented and omitted, because phase one has no photo endpoint.
 
-A token that is absent, expired, not valid yet by its `nbf`, wrongly signed, from another issuer, for another audience, without the scope `openid`, or of a user who is disabled or deleted gives 401 with `WWW-Authenticate: Bearer` and the body `{"error":{"code":"InvalidAuthenticationToken","message":"{text}","innerError":{"date":"{time}","request-id":"{guid}","client-request-id":"{guid}"}}}`. The code is O C55, and the rest is A.
+A token that is absent, expired, not valid yet by its `nbf`, wrongly signed, from another issuer, for another audience, without the scope `openid`, of a client without a service principal, or of a user who is disabled or deleted gives 401 with `WWW-Authenticate: Bearer` and the body `{"error":{"code":"InvalidAuthenticationToken","message":"{text}","innerError":{"date":"{time}","request-id":"{guid}","client-request-id":"{guid}"}}}`. The code is O C55, and the rest is A.
 
 The issuer has to be the one that the tenant puts into a version 1.0 token, because every token for Microsoft Graph has that version. A change of `v1Issuer` therefore ends the Microsoft Graph tokens from before the change at this endpoint.
+
+The user is the one in `oid`, or else the one with the pairwise `sub`, as at Microsoft Graph (A).
 
 A token without `nbf` is accepted (A: RFC 7519, Section 4.1.5, makes the claim optional). `exp` and `nbf` can have a fraction (A: RFC 7519, Section 2, permits it in a NumericDate).
 
@@ -531,6 +534,7 @@ At the authorize endpoint, a code with status 400 becomes a page or a redirect, 
 | 501491 | `invalid_request` | redirect | `Invalid size of Code_Challenge parameter.` | A / D LOOKUP |
 | 50173 | `invalid_grant` | 400 | `The provided grant has expired due to it being revoked, a fresh auth token is needed. The user might have changed or reset their password. The grant was issued on '{authTime}' and the TokensValidFrom date (before which tokens are not valid) for this user is '{validDate}'.` | A / D LOOKUP |
 | 500011 | `invalid_resource` | 400 | `The resource principal named {name} was not found in the tenant named {tenant}. This can happen if the application has not been installed by the administrator of the tenant or consented to by any user in the tenant. You might have sent your authentication request to the wrong tenant.` | O C13 / D LOOKUP |
+| 500014 | `invalid_resource` | 400 | `The service principal for resource '{identifier}' is disabled.` | A / D ERR |
 | 500112 | `invalid_client` | 400 | `The reply address '{actual}' does not match the reply address '{provided}' provided when requesting Authorization code.` | O C14 / D LOOKUP |
 | 500131 | `invalid_grant` | 400 | `Assertion audience does not match the Client app presenting the assertion. The audience in the assertion was '{tokenAudience}' and the expected audience is '{expectedAudience}' or one of the Application Uris of this application with App ID '{appId}'({appName}). The downstream client must request a token for the expected audience (the application that made the OBO request) and this application should use that token as the assertion.` | O C38, status A / D LOOKUP |
 | 500133 | `invalid_grant` | 400 | `Assertion is not within its valid time range. Ensure that the access token is not expired before using it for user assertion, or request a new token. Current time: {curTime}, expiry time of assertion {expTime}.` | O C39 / D LOOKUP |
@@ -563,6 +567,7 @@ At the authorize endpoint, a code with status 400 becomes a page or a redirect, 
 | 240002 | `invalid_request` | 400 | `Input id_token cannot be used as 'urn:ietf:params:oauth:grant-type:jwt-bearer' grant.` | O C40 / D LOOKUP |
 | 5002723 | `invalid_client` | 401 | `Invalid JWT token. No certificate SHA-1 thumbprint, certificate SHA-256 thumbprint, nor keyId specified in token header.` | A / D LOOKUP |
 | 5002738 | `invalid_client` | 401 | `Invalid JWT token. '{algorithmFromJwtHeader}' is not a supported signature algorithm. Supported signing algorithms are: 'RS256,RS384,RS512,PS256,PS384,PS512'` | A / D LOOKUP, O C42 for the list |
+| 7000112 | `unauthorized_client` | 400 | `The application is disabled.` | A / D ERR |
 | 7000114 | `unauthorized_client` | 400 | `Application '{appIdentifier}' is not allowed to make application on-behalf-of calls.` | O C41, status A / D LOOKUP |
 | 7000215 | `invalid_client` | 401 | `Invalid client secret provided. Ensure the secret being sent in the request is the client secret value, not the client secret ID, for a secret added to app '{identifier}'.` | D AZID / D LOOKUP |
 | 7000216 URI | `invalid_client` | 401 | `'client_assertion', 'client_secret' or 'request' is required for the 'client_credentials' grant type.` | O LV15 / O LV15 |
@@ -602,9 +607,9 @@ Entra ID acts on each of these, and phase one models none of them. Kerberos stay
 | `/{tenant}/oauth2/v2.0/devicecode`, `/{tenant}/v2.0/adminconsent`, `/{tenant}/adminconsent` | `invalid_request` | D DC, ADM, CC |
 | v1.0 endpoints: `/{tenant}/oauth2/authorize`, `/oauth2/token`, `/.well-known/openid-configuration`, and `/discovery/keys` | `invalid_request` | D V1 for the first two, A for the others |
 | `/{tenant}/users/{id}/getMemberObjects`, to which a client can send the request that the claims of Section 10.6 ask for | `invalid_request` | A |
-| `/{tenant}/saml2`, `/{tenant}/kerberos`, `{base}/v1.0`, and `{base}/beta` (Microsoft Graph) | `invalid_request` | O LV1 for `kerberos`, A for the others |
+| `/{tenant}/saml2`, `/{tenant}/kerberos` | `invalid_request` | O LV1 for `kerberos`, A for the others |
 
-`docs/design/graph.md` specifies answers for `{base}/v1.0`, an error in the format of Microsoft Graph for `{base}/beta`, and a hint in the response for `getMemberObjects`.
+`docs/design/graph.md` specifies the answers of Microsoft Graph below `/v1.0`, `/beta`, and `/v2`, which are never the unmodelled response of this section. It also specifies a hint in the response for `getMemberObjects`.
 
 An unknown `grant_type` gives 70003 instead (O LV8). When implicit flows arrive, a token from the authorize endpoint carries `hasgroups` in place of a long `groups` claim (D FED). A federated credential as client assertion gives 700021, because none can be registered. A `spa` redirect URI gives the unmodelled response with `invalid_request`, as Section 5.2 says. The control API rejects the configuration of features that have no request of their own: front-channel logout, federated credentials, claims mapping, guests, directory roles, distribution lists, and `knownClientApplications`.
 

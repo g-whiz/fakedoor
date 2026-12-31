@@ -36,6 +36,10 @@ pub(crate) struct Options {
     #[arg(long, value_name = "URL")]
     base_url: Option<BaseUrl>,
 
+    /// Public address of Microsoft Graph, if clients reach it under another name [default: the address of --base-url]
+    #[arg(long, value_name = "URL")]
+    graph_base_url: Option<BaseUrl>,
+
     /// JSON file with the tenants to create at the start
     #[arg(long, value_name = "FILE")]
     seed_file: Option<PathBuf>,
@@ -59,6 +63,10 @@ pub(crate) struct Options {
     /// Largest request body of the emulated endpoints
     #[arg(long, value_name = "BYTES", default_value_t = Config::DEFAULT_PROTOCOL_BODY_BYTES)]
     max_body_bytes: usize,
+
+    /// Largest request body of Microsoft Graph
+    #[arg(long, value_name = "BYTES", default_value_t = Config::DEFAULT_GRAPH_BODY_BYTES)]
+    max_graph_body_bytes: usize,
 
     /// Largest request body of the control API, and largest seed file
     #[arg(long, value_name = "BYTES", default_value_t = Config::DEFAULT_CONTROL_BODY_BYTES)]
@@ -130,10 +138,14 @@ impl Options {
             .with_certificates(certificates)
             .with_limits(limits)
             .with_protocol_body_bytes(self.max_body_bytes)
+            .with_graph_body_bytes(self.max_graph_body_bytes)
             .with_control_body_bytes(self.max_control_body_bytes)
             .with_connections(self.max_connections);
         if let Some(base_url) = self.base_url {
             config = config.with_base_url(base_url);
+        }
+        if let Some(base_url) = self.graph_base_url {
+            config = config.with_graph_base_url(base_url);
         }
         if let Some(path) = self.outbound_ca_file {
             config = config.with_outbound_ca_file(path);

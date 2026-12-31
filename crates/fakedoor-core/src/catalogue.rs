@@ -128,6 +128,20 @@ pub(crate) const UNKNOWN_INSTANCE: Entry = Entry::with_uri(
     "Unknown or invalid instance.",
 );
 
+pub(crate) const CLIENT_DISABLED: Entry = Entry::new(
+    7_000_112,
+    "unauthorized_client",
+    400,
+    "The application is disabled.",
+);
+
+pub(crate) const RESOURCE_DISABLED: Entry = Entry::new(
+    500_014,
+    "invalid_resource",
+    400,
+    "The service principal for resource '{requested}' is disabled.",
+);
+
 pub(crate) const RESOURCE_NOT_FOUND: Entry = Entry::new(
     500_011,
     "invalid_resource",
@@ -479,7 +493,9 @@ pub(crate) const TOKEN_WITHOUT_USER: Entry = Entry::new(
 );
 
 /// The errors with a JSON response.
-const JSON_ERRORS: [Entry; 52] = [
+const JSON_ERRORS: [Entry; 54] = [
+    CLIENT_DISABLED,
+    RESOURCE_DISABLED,
     USER_NOT_ASSIGNED,
     MALFORMED_ASSERTION,
     UNKNOWN_INSTANCE,

@@ -283,12 +283,6 @@ async fn invalid_property_of_an_application_or_its_principal_is_refused_with_its
         ),
         (
             &principal,
-            json!({"accountEnabled": false}),
-            400,
-            "accountEnabled: ",
-        ),
-        (
-            &principal,
             json!({"createdDateTime": time}),
             400,
             "createdDateTime: ",

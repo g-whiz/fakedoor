@@ -1,7 +1,9 @@
-//! The errors that a query can cause, with the text of each.
+//! The errors of Microsoft Graph, with the text of each.
 
 use std::borrow::Cow;
 use std::fmt;
+
+use fakedoor_core::GraphTokenError;
 
 use crate::property::TypeName;
 
@@ -15,8 +17,20 @@ pub enum GraphErrorCode {
     BadRequest,
     /// The directory cannot read the request.
     RequestBadRequest,
+    /// The token is missing or not valid.
+    InvalidAuthenticationToken,
+    /// The client has no service principal in the tenant.
+    AuthorizationIdentityNotFound,
     /// The token or its user lacks a permission.
     AuthorizationRequestDenied,
+    /// The directory has no such object.
+    RequestResourceNotFound,
+    /// The item of a batch depends on one that failed.
+    FailedDependency,
+    /// The client sent too many requests.
+    TooManyRequests,
+    /// The page token is too old.
+    DirectoryExpiredPageToken,
     /// The directory reads the query and does not support it.
     RequestUnsupportedQuery,
     /// The real service may accept the request, and the emulator lacks the
@@ -34,7 +48,13 @@ impl GraphErrorCode {
         match self {
             Self::BadRequest => "BadRequest",
             Self::RequestBadRequest => "Request_BadRequest",
+            Self::InvalidAuthenticationToken => "InvalidAuthenticationToken",
+            Self::AuthorizationIdentityNotFound => "Authorization_IdentityNotFound",
             Self::AuthorizationRequestDenied => "Authorization_RequestDenied",
+            Self::RequestResourceNotFound => "Request_ResourceNotFound",
+            Self::FailedDependency => "FailedDependency",
+            Self::TooManyRequests => "TooManyRequests",
+            Self::DirectoryExpiredPageToken => "Directory_ExpiredPageToken",
             Self::RequestUnsupportedQuery => "Request_UnsupportedQuery",
             Self::NotEmulated => "NotEmulated",
             Self::EmulatorLimit => "EmulatorLimit",
@@ -48,6 +68,8 @@ impl GraphErrorCode {
 pub enum LimitStatus {
     /// 400, for a limit on what the request contains or creates.
     BadRequest,
+    /// 408, for a body that arrives too slowly.
+    RequestTimeout,
     /// 413, for the size of the body.
     ContentTooLarge,
     /// 414, for the length of the path and query.
@@ -62,6 +84,7 @@ impl LimitStatus {
     pub const fn as_u16(self) -> u16 {
         match self {
             Self::BadRequest => 400,
+            Self::RequestTimeout => 408,
             Self::ContentTooLarge => 413,
             Self::UriTooLong => 414,
             Self::ServiceUnavailable => 503,
@@ -166,8 +189,162 @@ impl GraphError {
         }
     }
 
-    /// Refuses a query that would reveal a value which the token cannot see.
-    pub(crate) fn hidden_property() -> Self {
+    fn with_status(
+        status: u16,
+        code: GraphErrorCode,
+        message: impl Into<Cow<'static, str>>,
+    ) -> Self {
+        Self {
+            status,
+            ..Self::new(code, message)
+        }
+    }
+
+    /// Refuses a token. The message never repeats a part of it.
+    pub(crate) fn invalid_token(error: GraphTokenError) -> Self {
+        let message = match error {
+            GraphTokenError::Missing => "Access token is empty.",
+            GraphTokenError::Malformed => {
+                "IDX14100: JWT is not well formed, there are no dots (.)."
+            }
+            GraphTokenError::UnknownTenant => {
+                "fakedoor: the token names no tenant of the emulator."
+            }
+            GraphTokenError::InvalidSignature => "Signature is invalid.",
+            GraphTokenError::InvalidClaim(name) => {
+                return Self::with_status(
+                    401,
+                    GraphErrorCode::InvalidAuthenticationToken,
+                    format!("fakedoor: the claim '{name}' of the token is missing or malformed."),
+                );
+            }
+            GraphTokenError::InvalidAudience => {
+                "Access token validation failure. Invalid audience."
+            }
+            GraphTokenError::InvalidIssuer => {
+                "fakedoor: the issuer of the token is not that of its tenant."
+            }
+            GraphTokenError::OutsideLifetime => "Lifetime validation failed, the token is expired.",
+            GraphTokenError::UnknownClient => {
+                return Self::with_status(
+                    401,
+                    GraphErrorCode::AuthorizationIdentityNotFound,
+                    "The identity of the calling application could not be established.",
+                );
+            }
+            GraphTokenError::UnknownUser => {
+                "fakedoor: the user of the token is deleted or disabled."
+            }
+        };
+        Self::with_status(401, GraphErrorCode::InvalidAuthenticationToken, message)
+    }
+
+    pub(crate) fn resource_not_found(key: &str) -> Self {
+        Self::with_status(
+            404,
+            GraphErrorCode::RequestResourceNotFound,
+            format!(
+                "Resource '{}' does not exist or one of its queried reference-property objects are not present.",
+                shortened(key)
+            ),
+        )
+    }
+
+    pub(crate) fn unknown_segment(segment: &str) -> Self {
+        Self::new(
+            GraphErrorCode::BadRequest,
+            format!(
+                "Resource not found for the segment '{}'.",
+                shortened(segment)
+            ),
+        )
+    }
+
+    pub(crate) fn method_not_allowed() -> Self {
+        Self::with_status(
+            405,
+            GraphErrorCode::RequestBadRequest,
+            "Specified HTTP method is not allowed for the request target.",
+        )
+    }
+
+    pub(crate) fn no_signed_in_user() -> Self {
+        Self::new(
+            GraphErrorCode::BadRequest,
+            "fakedoor: '/me' needs a token with a user.",
+        )
+    }
+
+    pub(crate) fn invalid_identifier(value: &str) -> Self {
+        Self::new(
+            GraphErrorCode::RequestBadRequest,
+            format!("Invalid object identifier '{}'.", shortened(value)),
+        )
+    }
+
+    pub(crate) fn unreadable_json() -> Self {
+        Self::new(
+            GraphErrorCode::BadRequest,
+            "Unable to read JSON request payload. Please ensure Content-Type header is set and payload is of valid JSON format.",
+        )
+    }
+
+    pub(crate) fn repeated_batch_id(id: &str) -> Self {
+        Self::new(
+            GraphErrorCode::BadRequest,
+            format!("Request Id {} has to be unique in a batch.", shortened(id)),
+        )
+    }
+
+    pub(crate) fn invalid_dependency(id: &str) -> Self {
+        Self::new(
+            GraphErrorCode::BadRequest,
+            format!("Invalid dependency for request Id {}", shortened(id)),
+        )
+    }
+
+    pub(crate) fn batch_too_long() -> Self {
+        Self::new(
+            GraphErrorCode::BadRequest,
+            "Number of requests inside batch exceeds the limit.",
+        )
+    }
+
+    /// Refuses a batch whose form is wrong in a way for which no text of the
+    /// service is known.
+    pub(crate) fn malformed_batch(description: &str) -> Self {
+        Self::new(
+            GraphErrorCode::BadRequest,
+            format!("fakedoor: {description}"),
+        )
+    }
+
+    pub(crate) fn failed_dependency() -> Self {
+        Self::with_status(
+            424,
+            GraphErrorCode::FailedDependency,
+            "fakedoor: the request depends on another one of the batch, which failed.",
+        )
+    }
+
+    pub(crate) fn too_many_requests() -> Self {
+        Self::with_status(
+            429,
+            GraphErrorCode::TooManyRequests,
+            "Please retry again later.",
+        )
+    }
+
+    pub(crate) fn expired_page_token() -> Self {
+        Self::new(
+            GraphErrorCode::DirectoryExpiredPageToken,
+            "The specified page token value has expired and can no longer be included in your request.",
+        )
+    }
+
+    /// Refuses a call for which the token lacks a permission, and a query that
+    /// would reveal a value which the token cannot see.
+    pub(crate) fn request_denied() -> Self {
         Self {
             status: 403,
             ..Self::new(
@@ -308,7 +485,13 @@ impl fmt::Display for GraphError {
         match self.code {
             GraphErrorCode::BadRequest
             | GraphErrorCode::RequestBadRequest
+            | GraphErrorCode::InvalidAuthenticationToken
+            | GraphErrorCode::AuthorizationIdentityNotFound
             | GraphErrorCode::AuthorizationRequestDenied
+            | GraphErrorCode::RequestResourceNotFound
+            | GraphErrorCode::FailedDependency
+            | GraphErrorCode::TooManyRequests
+            | GraphErrorCode::DirectoryExpiredPageToken
             | GraphErrorCode::RequestUnsupportedQuery => {
                 write!(
                     formatter,

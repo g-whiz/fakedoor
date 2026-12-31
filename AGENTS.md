@@ -31,7 +31,7 @@ The key words "MUST", "MUST NOT", "REQUIRED", "SHALL", "SHALL NOT", "SHOULD", "S
 
 ## Project Status
 
-As of 2026-12-30, milestones M1 to M4 in `docs/design/roadmap.md` are built, and a pre-release of the container image is published. The owner has approved the design, including the parts for Microsoft Graph and sample data. Of these, only the directory in the core, the query options, and the permission tables of Microsoft Graph have code.
+As of 2026-12-30, milestones M1 to M4 in `docs/design/roadmap.md` are built, and a pre-release of the container image is published. The owner has approved the design, including the parts for Microsoft Graph and sample data. Of these, only the reads of the organization, users, and groups through Microsoft Graph, and the directory in the core, have code.
 
 | Area | What exists |
 | --- | --- |
@@ -44,9 +44,8 @@ As of 2026-12-30, milestones M1 to M4 in `docs/design/roadmap.md` are built, and
 | UserInfo | The name and the email address of the user of an access token for Microsoft Graph |
 | Control API | Health, tenants, users with session revocation, groups, applications, service principals, the owners of the last three, deleted objects with restore, app role assignments, permission grants, assignments of directory roles as data only, agent identities, the clock, the rotation of the signing keys, token minting, faults, and the request log |
 | Provisioning | Jobs, test connections, cycles, and on-demand runs that send users and groups to a SCIM service, in both dialects, with `--outbound-ca-file` for its CA |
-| Microsoft Graph | The query options in `fakedoor-graph`: their parser, the evaluation of filters, searches, and orders against an object, page tokens, and their errors. The derived tables of types, permissions, and operations. No route uses them yet. |
-| Directory for Microsoft Graph | In `fakedoor-core`: the writes that Graph needs, the soft delete of groups, applications, and service principals, and the change log. The control API uses the writes of properties, of owners as a whole list, and of single members. Only tests use the change log, the writes of single owners and of several members at once, and the soft delete of anything but a user. |
-| Contract tests | MSAL Python and MSAL Go against the built binary and against the container image, with app-only tokens, with sign-ins on the login page and through auto-approve, with silent refreshes until a revocation, with rotations of the signing keys, with minted tokens, one of them at UserInfo, and with a chain of On-Behalf-Of exchanges, in mode A and mode B, without access to a public network |
+| Microsoft Graph | Reads of the organization, users, groups, and the direct memberships of the signed-in user below `/v1.0`, alone and in a batch, with the query options, paging, permissions, faults, and the request log. A public address of its own with `--graph-base-url`. Every other operation in the derived tables, and every path below `/beta` and `/v2`, returns `NotEmulated`. The directory in `fakedoor-core` also has the writes that Graph needs, the soft delete of groups, applications, and service principals, and the change log, of which the control API uses only a part. |
+| Contract tests | MSAL Python, Microsoft's Graph library for Python, and MSAL Go against the built binary and against the container image, with app-only tokens, with sign-ins on the login page and through auto-approve, with silent refreshes until a revocation, with rotations of the signing keys, with minted tokens, one of them at UserInfo, and with a chain of On-Behalf-Of exchanges, in mode A and mode B, without access to a public network |
 | Container image | A static binary without a shell, with a health check, licence texts, and a compose example for each mode. CI builds and tests it on x86-64 and on ARM64. A workflow publishes it as a pre-release, and only when a version tag with a pre-release part is pushed. |
 | Observations of a tenant | Commands that set up a test tenant, compare it with the emulator, write a report without private values, and remove what they created |
 | Everything else that the design lists | The unmodelled response at the protocol endpoints, and an unknown path or field in the control API and the seed file |
@@ -66,7 +65,7 @@ This table gives the purpose of each crate and not what it does today.
 | `fakedoor-server` | Routes, TLS, the login page, and the control API |
 | `fakedoor-cli` | The binary `fakedoor` |
 
-The server and `fakedoor-graph` depend on the core, and the core depends on none of the others.
+The server depends on `fakedoor-graph` and on the core, `fakedoor-graph` depends on the core, and the core depends on none of the others.
 
 ## Repository Layout
 
@@ -79,7 +78,7 @@ The server and `fakedoor-graph` depend on the core, and the core depends on none
 | `crates/fakedoor-core/public-test-keys/` | The four public signing keys with their certificates, in DER |
 | `crates/fakedoor-graph/modelled.toml` | The handwritten list of what the emulator models of Microsoft Graph, with the commits and checksums of the published files, and the corrections to them |
 | `crates/fakedoor-graph/tables/` | The tables that `just graph-tables` derives, with their origin and two licences. Nobody edits them by hand. |
-| `contract/python/`, `contract/go/` | Contract tests with MSAL Python and with MSAL Go, each with its lock file |
+| `contract/python/`, `contract/go/` | Contract tests with MSAL Python, Microsoft's Graph library for Python, and MSAL Go, each with its lock file |
 | `contract/recordings/scim/` | Recorded SCIM requests of Entra ID from another project, with their origin and licence |
 | `contract/python/observations/` | The commands that compare a real test tenant with the emulator |
 | `contract/python/error_catalogue.py` | The reader of the error catalogue, for the observations and for `scripts/check-error-catalogue` |

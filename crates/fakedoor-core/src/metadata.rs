@@ -230,7 +230,7 @@ impl Emulator {
             scopes_supported: OIDC_SCOPES,
             issuer: self.issuer(tenant),
             request_uri_parameter_supported: false,
-            userinfo_endpoint: format!("{base}/oidc/userinfo"),
+            userinfo_endpoint: format!("{}/oidc/userinfo", self.graph_url()),
             authorization_endpoint: format!("{base}/{tenant}/oauth2/v2.0/authorize"),
             device_authorization_endpoint: format!("{base}/{tenant}/oauth2/v2.0/devicecode"),
             http_logout_supported: true,
@@ -266,7 +266,7 @@ impl Emulator {
             tenant_region_scope: "NA",
             cloud_instance_name: "microsoftonline.com",
             cloud_graph_host_name: "graph.windows.net",
-            msgraph_host: base.authority(),
+            msgraph_host: self.graph_url().authority(),
             rbac_url: "https://pas.windows.net",
         }
     }

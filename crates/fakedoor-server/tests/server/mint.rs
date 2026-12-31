@@ -164,7 +164,7 @@ async fn credentials_of_the_client_decide_how_its_minted_token_says_it_authentic
 }
 
 #[tokio::test]
-async fn user_without_a_grant_leaves_no_scopes_in_the_token() {
+async fn user_without_a_grant_leaves_no_scopes_in_the_token_except_at_microsoft_graph() {
     let server = TestServer::seeded(&seed_with_public_client()).await;
     let [_, claims] = parts(&mint(&server.client, json!({"userId": ADA})).await);
     assert_eq!(claims.get("scp"), None);
@@ -172,6 +172,13 @@ async fn user_without_a_grant_leaves_no_scopes_in_the_token() {
     let chosen = json!({"userId": ADA, "claims": {"scp": "read"}});
     let [_, claims] = parts(&mint(&server.client, chosen).await);
     assert_eq!(claims["scp"], "read");
+
+    let graph = json!({"appId": CLIENT, "resource": GRAPH, "userId": ADA});
+    let path = format!("/tenants/{TENANT}/tokens");
+    let refused = server.client.control(Method::POST, &path, &graph).await;
+    assert_eq!(refused.status, StatusCode::BAD_REQUEST);
+    let message = "resource: no scope of Microsoft Graph is granted to the client for this user, and `claims` has no `scp`";
+    assert_eq!(refused.json()["error"]["message"], message);
 }
 
 #[tokio::test]
@@ -332,7 +339,8 @@ async fn minted_token_stays_out_of_both_logs_also_when_it_is_used() {
     let server = TestServer::seeded(&seed_with_public_client()).await;
     let other = "99999999-9999-4999-8999-999999999999";
     let graph = json!({"resource": GRAPH, "userId": ADA, "claims": {"scp": "openid"}});
-    let elsewhere = json!({"resource": GRAPH, "userId": ADA, "claims": {"tid": other}});
+    let elsewhere =
+        json!({"resource": GRAPH, "userId": ADA, "claims": {"scp": "openid", "tid": other}});
     let mut minted = Vec::new();
     for (changes, expected) in [
         (graph, StatusCode::OK),

@@ -231,10 +231,11 @@ impl UserToken {
     /// the token has. A version 2.0 token has no `oid` without the scope
     /// `profile`.
     fn user_id(&self, tenant: &Tenant, client: ClientId) -> Option<ObjectId> {
-        match self.0.get("oid") {
-            Some(_) => self.text("oid").and_then(Guid::parse).map(ObjectId),
-            None => tenant.user_with_subject(self.text("sub")?, client),
+        let object = self.text("oid").and_then(Guid::parse).map(ObjectId);
+        if object.is_none() && self.0.contains_key("oid") {
+            return None;
         }
+        tenant.user_in_token(object, self.text("sub"), client)
     }
 
     /// The sign-in from which the token came.

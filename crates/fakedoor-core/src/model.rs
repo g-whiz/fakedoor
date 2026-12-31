@@ -2,6 +2,7 @@
 //! and their JSON output.
 
 use std::collections::HashSet;
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -9,6 +10,8 @@ use crate::certificate::{ClientCertificate, Thumbprint};
 use crate::client_auth::ClientAuthentication;
 use crate::control::{ControlError, Object, Property};
 use crate::entropy::Generator;
+use crate::error::Aadsts;
+use crate::graph_permission::{ApplicationGraphPermission, GraphPermissions};
 use crate::id::{ClientId, Guid, ObjectId, RoleId, ScopeId};
 use crate::lifetime::{Lifetime, SentTimes, check_creation, parse_time};
 use crate::permission::{
@@ -252,10 +255,10 @@ pub(crate) struct Application {
     pub(crate) redirect_uris: RedirectUris,
     pub(crate) required_resource_access: Vec<RequiredResourceAccess>,
     pub(crate) token_version: TokenVersion,
-    pub(crate) permission_scopes: Vec<PermissionScope>,
+    pub(crate) permission_scopes: Arc<[PermissionScope]>,
     pre_authorized_applications: Vec<PreAuthorizedApplication>,
-    pub(crate) app_roles: Vec<AppRole>,
-    assignable_roles: HashSet<(RoleId, MemberType)>,
+    pub(crate) app_roles: Arc<[AppRole]>,
+    assignable_roles: Arc<HashSet<(RoleId, MemberType)>>,
     pub(crate) group_membership_claims: GroupMembershipClaims,
     optional_access_token_claims: Vec<OptionalClaim<AccessTokenClaim>>,
     optional_id_token_claims: Vec<OptionalClaim<IdTokenClaim>>,
@@ -291,10 +294,10 @@ impl Application {
             redirect_uris: RedirectUris::default(),
             required_resource_access: Vec::new(),
             token_version: TokenVersion::default(),
-            permission_scopes: Vec::new(),
+            permission_scopes: Arc::default(),
             pre_authorized_applications: Vec::new(),
-            app_roles: Vec::new(),
-            assignable_roles: HashSet::new(),
+            app_roles: Arc::default(),
+            assignable_roles: Arc::default(),
             group_membership_claims: GroupMembershipClaims::default(),
             optional_access_token_claims: Vec::new(),
             optional_id_token_claims: Vec::new(),
@@ -305,11 +308,18 @@ impl Application {
     }
 
     /// Microsoft Graph, which exists outside the tenant.
-    pub(crate) fn graph(app_id: ClientId, id: ObjectId, created: UnixTime) -> Self {
+    pub(crate) fn graph(
+        app_id: ClientId,
+        id: ObjectId,
+        permissions: &GraphPermissions,
+        created: UnixTime,
+    ) -> Self {
         Self {
             display_name: "Microsoft Graph".to_owned(),
             identifier_uris: vec![GRAPH_URI.to_owned()],
-            permission_scopes: PermissionScope::of_graph(),
+            permission_scopes: permissions.scopes(),
+            app_roles: permissions.roles(),
+            assignable_roles: permissions.assignable_roles(),
             ..Self::empty(app_id, id, created)
         }
     }
@@ -442,12 +452,13 @@ impl Application {
         }
         match spec.permission_scopes {
             Property::Absent => {}
-            Property::Null => self.permission_scopes.clear(),
+            Property::Null => self.permission_scopes = Arc::default(),
             Property::Set(scopes) => {
                 self.permission_scopes =
                     each("api.oauth2PermissionScopes", scopes, |Object(scope)| {
                         PermissionScope::from_spec(scope, generator)
-                    })?;
+                    })?
+                    .into();
                 validate_scopes(&self.permission_scopes)?;
             }
         }
@@ -497,7 +508,7 @@ impl Application {
 
     fn set_app_roles(&mut self, roles: Vec<AppRole>) -> Result<(), ControlError> {
         validate_app_roles(&roles)?;
-        self.assignable_roles = roles
+        let assignable_roles = roles
             .iter()
             .flat_map(|role| {
                 role.allowed_member_types
@@ -505,7 +516,8 @@ impl Application {
                     .map(|kind| (role.id, *kind))
             })
             .collect();
-        self.app_roles = roles;
+        self.assignable_roles = Arc::new(assignable_roles);
+        self.app_roles = roles.into();
         Ok(())
     }
 
@@ -887,6 +899,18 @@ fn validate_key_credentials(credentials: &[KeyCredential]) -> Result<(), Control
 }
 
 impl AppRole {
+    /// The app role of Microsoft Graph for `permission`.
+    pub(crate) fn of_graph(permission: ApplicationGraphPermission) -> Self {
+        Self {
+            id: RoleId(permission.id),
+            value: permission.name,
+            display_name: permission.display_name,
+            description: permission.description,
+            allowed_member_types: vec![MemberType::Application],
+            is_enabled: true,
+        }
+    }
+
     fn from_spec(spec: AppRoleSpec, generator: &mut Generator) -> Result<Self, ControlError> {
         if spec.value.is_empty() || spec.value.contains(char::is_whitespace) {
             return Err(ControlError::invalid(
@@ -1078,6 +1102,8 @@ pub(crate) struct ServicePrincipal {
     pub(crate) app_id: ClientId,
     pub(crate) id: ObjectId,
     pub(crate) app_role_assignment_required: bool,
+    /// Whether the application gets tokens, and others get tokens for it.
+    pub(crate) account_enabled: bool,
     pub(crate) lifetime: Lifetime,
 }
 
@@ -1126,10 +1152,23 @@ impl ServicePrincipal {
             app_id,
             id,
             app_role_assignment_required: false,
+            account_enabled: true,
             lifetime: Lifetime::new(now),
         };
-        principal.apply(&spec)?;
+        principal.apply(&spec);
         Ok(principal)
+    }
+
+    /// Fails if nobody gets a token for the application, which the request names
+    /// with `identifier`.
+    pub(crate) fn check_enabled(&self, identifier: &str) -> Result<(), Aadsts> {
+        if self.account_enabled {
+            Ok(())
+        } else {
+            Err(Aadsts::ResourceDisabled {
+                identifier: identifier.to_owned(),
+            })
+        }
     }
 
     /// Returns a copy with the changes in `spec`, and leaves `self` as it is.
@@ -1138,27 +1177,25 @@ impl ServicePrincipal {
         refuse_change("id", spec.id, self.id.0)?;
         self.lifetime.refuse_change(&spec.take_times())?;
         let mut principal = self.clone();
-        principal.apply(&spec)?;
+        principal.apply(&spec);
         Ok(principal)
     }
 
-    fn apply(&mut self, spec: &ServicePrincipalSpec) -> Result<(), ControlError> {
-        if matches!(spec.account_enabled, Property::Set(false)) {
-            return Err(ControlError::invalid(
-                "accountEnabled",
-                "expected true, because disabled service principals are not emulated",
-            ));
-        }
+    fn apply(&mut self, spec: &ServicePrincipalSpec) {
         spec.app_role_assignment_required
             .apply_to(&mut self.app_role_assignment_required);
-        Ok(())
+        match spec.account_enabled {
+            Property::Absent => {}
+            Property::Null => self.account_enabled = true,
+            Property::Set(enabled) => self.account_enabled = enabled,
+        }
     }
 
     pub(crate) fn view(&self, owners: Vec<ObjectId>) -> ServicePrincipalView {
         ServicePrincipalView {
             app_id: self.app_id,
             id: self.id,
-            account_enabled: true,
+            account_enabled: self.account_enabled,
             app_role_assignment_required: self.app_role_assignment_required,
             owners,
             lifetime: self.lifetime,

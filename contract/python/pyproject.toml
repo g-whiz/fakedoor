@@ -4,7 +4,10 @@ description = "Contract tests of fakedoor with Python client libraries."
 version = "0.0.0"
 requires-python = "==3.14.*"
 dependencies = [
+    # msgraph-core 1.5.2 imports this package without a declaration.
+    "deprecated==3.0.1",
     "msal==1.40.0",
+    "msgraph-sdk==1.68.0",
     "pyjwt[crypto]==2.15.1",
     "pytest==9.2.0",
     "requests==2.34.2",
@@ -24,7 +27,12 @@ addopts = [
     "-ra",
     "--import-mode=importlib",
 ]
-filterwarnings = ["error"]
+filterwarnings = [
+    "error",
+    # The generated code of msgraph-sdk 1.68.0 causes both while Python imports it.
+    "ignore:GetQueryParameters is deprecated. Use QueryParameters instead.:DeprecationWarning",
+    "ignore:This class is deprecated. Please use the generic RequestConfiguration class:DeprecationWarning",
+]
 markers = [
     "emulator_only: uses the control API, a fault, or the clock, so a real tenant cannot run it",
 ]

@@ -5,7 +5,7 @@ use crate::form::words;
 use crate::id::{ClientId, ObjectId};
 use crate::metadata::OIDC_SCOPES;
 use crate::model::{Application, GRAPH_URI};
-use crate::permission::{MICROSOFT_GRAPH, MOST_SLASHES};
+use crate::permission::{AccessKind, MICROSOFT_GRAPH, MOST_SLASHES};
 use crate::tenant::Tenant;
 
 const DEFAULT: &str = ".default";
@@ -196,10 +196,11 @@ impl ScopeRequest {
             .into());
         }
         if !is_default && resource.permission_scope(name).is_none() {
-            return Err(if is_graph {
+            let is_known = is_graph && tenant.graph_permissions.has_scope_without_id(name);
+            return Err(if is_known {
                 Failure::unmodelled(
                     "invalid_request",
-                    "scope with this permission of Microsoft Graph",
+                    format!("the permission {name} of Microsoft Graph, whose GUID is not known"),
                 )
             } else {
                 invalid(text)
@@ -306,7 +307,7 @@ impl ScopeRequest {
     }
 }
 
-/// The permissions in `requiredResourceAccess` of `client`.
+/// The delegated permissions in `requiredResourceAccess` of `client`.
 fn registered_scopes(tenant: &Tenant, client: ClientId) -> Result<Vec<(ClientId, &str)>, Failure> {
     let accesses = tenant
         .application(client)
@@ -316,7 +317,8 @@ fn registered_scopes(tenant: &Tenant, client: ClientId) -> Result<Vec<(ClientId,
         let resource = tenant
             .resource(&access.resource_app_id.to_string())
             .map(|(resource, _)| resource);
-        for permission in &access.resource_access {
+        let permissions = access.resource_access.iter();
+        for permission in permissions.filter(|permission| permission.kind == AccessKind::Scope) {
             let scope = resource
                 .and_then(|resource| {
                     resource

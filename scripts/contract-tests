@@ -5,15 +5,16 @@ usage() {
     printf '%s\n' "usage: contract-tests [--image] [a|b ...]" "       contract-tests observations" "" \
         "Runs the contract tests with the Python and Go client libraries against" \
         "fakedoor. In mode a the emulator has its own host name. In mode b it takes the" \
-        "place of login.microsoftonline.com. With no mode, runs both." "" \
+        "place of login.microsoftonline.com and graph.microsoft.com. With no mode, runs" \
+        "both." "" \
         "Without --image, the script builds fakedoor, and the tests and the emulator" \
         "share one container without a network, so no request can leave it. In mode b," \
-        "the hosts file of the container maps the login host to the emulator. Without" \
-        "that entry the name does not resolve, and the tests fail." "" \
+        "the hosts file of the container maps both hosts to the emulator. Without these" \
+        "entries the names do not resolve, and the tests fail." "" \
         "With --image, the emulator runs in the container image that FAKEDOOR_IMAGE" \
         "names, fakedoor by default, and the tests in a second container. Their network" \
-        "has no outside access, and in mode b it gives the emulator the login host as" \
-        "an alias." "" \
+        "has no outside access, and in mode b it gives the emulator both hosts as" \
+        "aliases." "" \
         "With observations, runs the checks for a real tenant against the emulator" \
         "instead, in one container without a network, and writes the reports" \
         "emulator-app.jsonl and emulator-user.jsonl to target/contract/observations/." \
@@ -68,6 +69,7 @@ done
 root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 output="${root}/target/contract"
 login_host="login.microsoftonline.com"
+graph_host="graph.microsoft.com"
 catalogue="${root}/crates/fakedoor-core/src/catalogue.rs"
 lexer="${root}/scripts/rust_lexer.py"
 image="ubuntu:26.04@sha256:a8417def3fc37c2d8cf513fe69ef871d415a45a27847779fae461c5047710edd"
@@ -106,7 +108,7 @@ go_version="$(awk '$1 == "go" { print $2 }' "${root}/contract/go/go.mod")"
 use_binary() {
     emulator_options=(--network none --sysctl net.ipv4.ip_unprivileged_port_start=0
         --volume "${binary}:/usr/local/bin/fakedoor:ro" --env FAKEDOOR_BINARY=/usr/local/bin/fakedoor)
-    [[ "$1" == "a" ]] || emulator_options+=(--add-host "${login_host}:127.0.0.1")
+    [[ "$1" == "a" ]] || emulator_options+=(--add-host "${login_host}:127.0.0.1" --add-host "${graph_host}:127.0.0.1")
 }
 
 use_image() {

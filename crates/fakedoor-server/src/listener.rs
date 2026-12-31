@@ -126,7 +126,7 @@ mod tests {
             .expect("a port is free");
         let certificates = Certificates::Generated { ca_file: None };
         let now = OffsetDateTime::now_utc();
-        let tls = server_config(&certificates, "localhost", now).expect("TLS can be set up");
+        let tls = server_config(&certificates, "localhost", None, now).expect("TLS can be set up");
         let (log, lines) = process_log();
         let listener = TlsListener::new(tcp, TlsAcceptor::from(tls), limit, log);
         (listener, lines)

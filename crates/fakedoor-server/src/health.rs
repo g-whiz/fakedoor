@@ -254,8 +254,13 @@ mod tests {
     fn check_answer(bound: IpAddr, answer: &'static [u8]) -> Result<(), HealthError> {
         let (listener, address) = listen();
         let now = OffsetDateTime::now_utc();
-        let config = server_config(&Certificates::Generated { ca_file: None }, "localhost", now)
-            .expect("a certificate is generated");
+        let config = server_config(
+            &Certificates::Generated { ca_file: None },
+            "localhost",
+            None,
+            now,
+        )
+        .expect("a certificate is generated");
         let server = thread::spawn(move || {
             let (tcp, _) = listener.accept()?;
             let tls = ServerConnection::new(Arc::clone(&config)).expect("the settings are valid");

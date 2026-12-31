@@ -66,6 +66,10 @@ impl Lifetime {
         }
     }
 
+    pub(crate) const fn created(self) -> UnixTime {
+        self.created
+    }
+
     /// Refuses a change of either time.
     pub(crate) fn refuse_change(&self, sent: &SentTimes) -> Result<(), ControlError> {
         for (field, sent, current) in [

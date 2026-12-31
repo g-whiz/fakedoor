@@ -61,7 +61,7 @@ TESTS = "crates/fakedoor-server/tests/"
 EXPECTATIONS = f"{TESTS}server/error_table.rs"
 FAULT = re.compile(r'"aadsts": [0-9_]+')
 NUMBER = re.compile(r"(?<![\w.])(?:AADSTS)?([0-9][0-9_]*)(?![\w.])")
-NAMES_OF_ONE_CODE = {(50079, "identifier"): "resource", (500011, "name"): "requested"}
+NAMES_OF_ONE_CODE = {(50079, "identifier"): "resource", (500011, "name"): "requested", (500014, "identifier"): "requested"}
 
 
 def check_lists(text):

@@ -129,6 +129,60 @@ pub(crate) struct Entry {
     /// The ID of the fault that applied.
     #[serde(skip_serializing_if = "Option::is_none")]
     fault: Option<Guid>,
+    #[serde(flatten)]
+    graph: Option<GraphPart>,
+}
+
+/// The fields that only a request to Microsoft Graph has.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GraphPart {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    operation: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    graph_error_code: Option<String>,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    roles: Vec<String>,
+    omitted_roles: u32,
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    notes: Vec<&'static str>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    batch: Option<Guid>,
+}
+
+/// What the request log records about a request to Microsoft Graph.
+///
+/// It holds names and never a value of the query, a body, or a token.
+#[derive(Clone, Debug)]
+#[expect(
+    clippy::exhaustive_structs,
+    reason = "the caller has to supply every value, and a new one has to break its build"
+)]
+pub struct GraphRecord<'a> {
+    /// The method, such as `GET`.
+    pub method: &'a str,
+    /// The path as it was sent, without the query string.
+    pub path: &'a str,
+    /// The method and the template of the path, such as `GET /users/{id}`.
+    pub operation: Option<String>,
+    /// The value of the header `client-request-id`, if it is a GUID.
+    pub client_request_id: Option<Guid>,
+    /// The names of the query options that the emulator knows.
+    pub recognized: Vec<String>,
+    /// The names of other parameters that a log may show.
+    pub unrecognized: Vec<String>,
+    /// The number of parameters whose name can be a secret.
+    pub hidden: usize,
+    /// The HTTP status, or `None` if the connection closes without an answer.
+    pub status: Option<u16>,
+    /// The `code` of the error.
+    pub error_code: Option<String>,
+    /// What Microsoft Graph ignored without an error.
+    pub notes: Vec<&'static str>,
+    /// The fault that applied.
+    pub fault: Option<&'a AppliedFault>,
+    /// The `request-id` of the batch, for one of its items.
+    pub batch: Option<Guid>,
 }
 
 impl Entry {
@@ -159,8 +213,71 @@ impl Entry {
             },
             aadsts_code: failure.and_then(Failure::aadsts_code),
             fault: request.fault.map(AppliedFault::id),
+            graph: None,
         }
     }
+
+    /// The entry for a request to Microsoft Graph, whose token has the
+    /// `permissions`.
+    pub(crate) fn of_graph(
+        record: GraphRecord<'_>,
+        client: Option<Guid>,
+        permissions: GraphPermissionNames<'_>,
+        request_id: Guid,
+        now: UnixTime,
+    ) -> Self {
+        let mut omitted = 0;
+        let (parameters, unrecognized_parameters) = {
+            let mut limited = |names: &[String]| limited(names, MOST_NAMES, &mut omitted);
+            (limited(&record.recognized), limited(&record.unrecognized))
+        };
+        let mut omitted_scopes = 0;
+        let mut omitted_roles = 0;
+        Self {
+            time: now.to_rfc3339(),
+            method: shortened(record.method, LONGEST_TEXT),
+            path: shortened(record.path, LONGEST_TEXT),
+            grant_type: None,
+            client_id: client,
+            scopes: limited(permissions.scopes, MOST_SCOPES, &mut omitted_scopes),
+            omitted_scopes,
+            correlation_id: record.client_request_id.unwrap_or(request_id),
+            parameters,
+            unrecognized_parameters,
+            omitted_parameters: omitted,
+            invalid_parameters: u32::try_from(record.hidden).unwrap_or(u32::MAX),
+            status: record.status,
+            aadsts_code: None,
+            fault: record.fault.map(AppliedFault::id),
+            graph: Some(GraphPart {
+                operation: record.operation.map(|name| shortened(&name, LONGEST_TEXT)),
+                graph_error_code: record.error_code.map(|code| shortened(&code, LONGEST_TEXT)),
+                roles: limited(permissions.roles, MOST_SCOPES, &mut omitted_roles),
+                omitted_roles,
+                notes: record.notes,
+                batch: record.batch,
+            }),
+        }
+    }
+}
+
+/// The permissions in a token, of which only one kind is not empty.
+#[derive(Clone, Copy, Default)]
+pub(crate) struct GraphPermissionNames<'a> {
+    pub(crate) scopes: &'a [String],
+    pub(crate) roles: &'a [String],
+}
+
+/// The first `most` of `names`, each with a limited length, and counts the others
+/// in `omitted`.
+fn limited(names: &[String], most: usize, omitted: &mut u32) -> Vec<String> {
+    let left_out = names.len().saturating_sub(most);
+    *omitted = omitted.saturating_add(u32::try_from(left_out).unwrap_or(u32::MAX));
+    names
+        .iter()
+        .take(most)
+        .map(|name| shortened(name, LONGEST_TEXT))
+        .collect()
 }
 
 /// The newest requests of one tenant, up to a limit.

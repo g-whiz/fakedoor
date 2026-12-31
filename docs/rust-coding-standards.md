@@ -107,7 +107,7 @@ A test suite trusts the emulator to act as Entra ID does. A plausible wrong answ
 | Rule | Requirement |
 | --- | --- |
 | EMU-1 | The core never reads the system clock, random numbers, or the environment. The caller passes them in, so the same inputs give the same output. |
-| EMU-2 | A grant, scope, or parameter that Entra ID is known to act on, but that is not modelled, returns an explicit error that names it. It never results in a token. The design document of each endpoint lists what Entra ID acts on there, with the evidence, and a new finding is added to that list first. |
+| EMU-2 | A grant, scope, or parameter that Entra ID is known to act on, but that is not modelled, returns an explicit error that names it. It never results in a token, except that a token can hold a permission of Microsoft Graph for an operation that is not modelled. A call of that operation then returns the error. The design document of each endpoint lists what Entra ID acts on there, with the evidence, and a new finding is added to that list first. |
 | EMU-3 | A parameter that Entra ID accepts and that the emulator deliberately ignores has its own evidence record. |
 | EMU-4 | Each emulated behaviour of Entra ID has an evidence record with its source and one of the kinds in the next table. |
 | EMU-5 | An assumed behaviour is never described as documented or observed. The record changes when better evidence arrives. |

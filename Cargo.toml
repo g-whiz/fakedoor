@@ -33,6 +33,7 @@ clap = { version = "4.6", default-features = false, features = [
     "usage",
 ] }
 fakedoor-core = { version = "0.1.0-alpha.1", path = "crates/fakedoor-core" }
+fakedoor-graph = { version = "0.1.0-alpha.1", path = "crates/fakedoor-graph" }
 fakedoor-server = { version = "0.1.0-alpha.1", path = "crates/fakedoor-server" }
 http-body-util = "0.1.5"
 hyper = { version = "1.13", default-features = false, features = ["http1"] }

@@ -431,6 +431,21 @@ impl Visit<'_> {
                 .map_err(|failure| client.refuse(failure, None))
         };
         let missing = needed(Extent::Missing)?;
+        let for_admin = missing.iter().find_map(|Needed { resource, scopes }| {
+            let mut scopes = scopes.iter();
+            scopes.find(|scope| tenant.needs_admin(*resource, scope))
+        });
+        if let Some(name) = for_admin {
+            return Err(client.refuse(
+                Failure::unmodelled(
+                    "invalid_request",
+                    format!(
+                        "the consent of an administrator, which the scope {name} needs, so the test has to create the grant"
+                    ),
+                ),
+                None,
+            ));
+        }
         if let Step::Consent { is_accepted, .. } = self.step {
             if !is_accepted {
                 return Err(client.refuse(Aadsts::ConsentDeclined, None));
@@ -455,11 +470,15 @@ impl Visit<'_> {
                 Some(INTERACTION_REQUIRED),
             ));
         }
-        let shown = if self.prompt == Some(Prompt::Consent) {
+        let mut shown = if self.prompt == Some(Prompt::Consent) {
             needed(Extent::All)?
         } else {
             missing
         };
+        for Needed { resource, scopes } in &mut shown {
+            scopes.retain(|scope| !tenant.needs_admin(*resource, scope));
+        }
+        shown.retain(|needed| !needed.scopes.is_empty());
         if shown.is_empty() {
             return Ok(None);
         }

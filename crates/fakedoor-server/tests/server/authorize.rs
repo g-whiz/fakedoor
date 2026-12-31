@@ -27,7 +27,7 @@ fn is_login_page(answer: &Answer) -> bool {
     answer.status == StatusCode::OK && answer.text.contains("id=\"sign-in\"")
 }
 
-fn is_consent_page(answer: &Answer) -> bool {
+pub(crate) fn is_consent_page(answer: &Answer) -> bool {
     answer.status == StatusCode::OK && answer.text.contains("id=\"accept\"")
 }
 
@@ -45,7 +45,8 @@ pub(crate) fn assert_error_page(answer: &Answer, code: u32) {
     assert_eq!(answer.header("x-ms-clientdata"), Some(expected.as_str()));
 }
 
-fn assert_unmodelled(answer: &Answer, feature: &str) {
+#[track_caller]
+pub(crate) fn assert_unmodelled(answer: &Answer, feature: &str) {
     assert_eq!(answer.status, StatusCode::BAD_REQUEST, "{}", answer.text);
     let text = format!("fakedoor does not emulate {feature}.");
     assert!(answer.text.contains(&text), "{feature}: {}", answer.text);
@@ -252,7 +253,7 @@ async fn scope_of_microsoft_graph_means_the_same_in_its_full_form() {
         }
     }
     let joined = browser.open(&[("scope", "openid\tprofile")]).await;
-    assert_unmodelled(&joined, "scope with this permission of Microsoft Graph");
+    assert_error_response(&joined, "invalid_scope", 70011);
 }
 
 #[tokio::test]
@@ -284,8 +285,8 @@ async fn request_without_a_client_or_for_an_unmodelled_feature_gets_a_page() {
         ),
         (&[("claims", "{\"id_token\":{}}")], "claims"),
         (
-            &[("scope", "Mail.Read")],
-            "scope with this permission of Microsoft Graph",
+            &[("scope", "ChannelMember.ReadWrite")],
+            "the permission ChannelMember.ReadWrite of Microsoft Graph, whose GUID is not known",
         ),
         (
             &[("scope", "offline_access")],
@@ -536,7 +537,7 @@ async fn pre_authorized_client_and_default_scope_follow_the_registrations() {
     server.client.change(Method::PATCH, &client, &access).await;
     let consent = browser.open(&default).await;
     assert_eq!(consent.text.matches("<li>").count(), 2, "{}", consent.text);
-    assert!(consent.text.contains("Sign in and read user profile"));
+    assert!(consent.text.contains("Sign you in and read your profile"));
 
     let trust = json!({"api": {"preAuthorizedApplications": [
         {"appId": CLIENT, "delegatedPermissionIds": [scope]}]}});

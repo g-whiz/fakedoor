@@ -364,13 +364,14 @@ impl<'a> Target<'a> {
             client: client.app_id,
             client_name: client.display_name.clone(),
         };
-        let (resource, _) =
+        let (resource, principal) =
             tenant
                 .resource(&app_id.to_string())
                 .ok_or_else(|| Aadsts::ResourceNotFound {
                     name: identifier.to_owned(),
                     tenant: tenant.id,
                 })?;
+        principal.check_enabled(identifier)?;
         let scopes = tenant.access_token_scopes(actors, resource);
         let named = requested.map_or(&[][..], |requested| &requested.scopes);
         if scopes.is_empty()

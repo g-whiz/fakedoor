@@ -151,14 +151,15 @@ fn unmodelled(feature: impl Into<String>) -> Failure {
 
 impl KnownClient {
     /// Sends the failure to the client, with `error` in place of the usual
-    /// value. A feature that is not emulated is for the person who reads the
-    /// page and not for the client.
+    /// value. A feature that is not emulated and a disabled API are for the
+    /// person who reads the page and not for the client.
     pub(super) fn refuse(
         &self,
         failure: impl Into<Failure>,
         error: Option<&'static str>,
     ) -> Failure {
         match failure.into() {
+            failure @ Failure::Aadsts(Aadsts::ResourceDisabled { .. }) => failure.on_page(),
             failure @ (Failure::Aadsts(_) | Failure::Injected(_)) => Failure::Browser {
                 failure: Box::new(failure),
                 target: Target::Client {

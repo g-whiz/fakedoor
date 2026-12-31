@@ -198,8 +198,6 @@ async fn endpoints_that_are_not_emulated_name_their_path() {
         format!("/{TENANT}/oauth2/v2.0/devicecode"),
         "/common/v2.0/.well-known/openid-configuration".to_owned(),
         "/organizations/discovery/v2.0/keys".to_owned(),
-        "/v1.0/users".to_owned(),
-        "/beta/".to_owned(),
         format!("/{TENANT}/saml2/x"),
         format!("/{TENANT}/users/{TENANT}/getMemberObjects"),
     ] {
@@ -251,16 +249,40 @@ async fn unknown_paths_and_methods_get_an_empty_error_and_use_up_no_fault() {
 #[tokio::test]
 async fn only_a_host_other_than_localhost_makes_browsers_keep_to_https() {
     let always = Some("max-age=31536000; includeSubDomains");
-    for (base_url, expected) in [
-        ("https://localhost:8443", None),
-        ("https://entra.localhost:8443", None),
-        ("https://entra.test:8443", always),
-        ("https://notlocalhost:8443", always),
+    let of_graph = Some("max-age=31536000");
+    for (base_url, graph_url, expected) in [
+        (
+            "https://localhost:8443",
+            "https://localhost:8443",
+            [None; 2],
+        ),
+        ("https://entra.localhost", "https://graph.test", [None; 2]),
+        (
+            "https://entra.test:8443",
+            "https://graph.localhost",
+            [None; 2],
+        ),
+        (
+            "https://entra.test:8443",
+            "https://graph.test",
+            [always, of_graph],
+        ),
+        (
+            "https://notlocalhost:8443",
+            "https://graph.test",
+            [always, of_graph],
+        ),
     ] {
-        let server = TestServer::seeded_at(&seed(), base_url).await;
-        let path = format!("/{TENANT}/discovery/v2.0/keys");
-        let answer = server.client.get(&path).await;
-        let header = answer.header("strict-transport-security");
-        assert_eq!(header, expected, "{base_url}");
+        let config = Config::default()
+            .with_seed(seed().to_string().into_bytes())
+            .with_base_url(base_url.parse().expect("the URL is valid"))
+            .with_graph_base_url(graph_url.parse().expect("the URL is valid"));
+        let server = TestServer::start(config).await;
+        let keys = format!("/{TENANT}/discovery/v2.0/keys");
+        for (path, expected) in [keys.as_str(), "/v1.0/me"].into_iter().zip(expected) {
+            let answer = server.client.get(path).await;
+            let header = answer.header("strict-transport-security");
+            assert_eq!(header, expected, "{base_url} {graph_url} {path}");
+        }
     }
 }

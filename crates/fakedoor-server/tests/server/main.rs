@@ -24,6 +24,18 @@ mod errors;
 #[cfg(test)]
 mod fault;
 #[cfg(test)]
+mod graph;
+#[cfg(test)]
+mod graph_address;
+#[cfg(test)]
+mod graph_batch;
+#[cfg(test)]
+mod graph_errors;
+#[cfg(test)]
+mod graph_faults;
+#[cfg(test)]
+mod graph_permissions;
+#[cfg(test)]
 mod groups;
 #[cfg(test)]
 mod isolation;

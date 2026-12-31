@@ -3,7 +3,7 @@
 | Field | Value |
 | --- | --- |
 | Status | Approved |
-| Date | 2026-12-30 |
+| Date | 2026-12-31 |
 | Applies to | The crates `fakedoor-core`, `fakedoor-graph`, `fakedoor-server`, and `fakedoor-cli`, and the contract tests |
 
 ## Abstract
@@ -54,8 +54,8 @@ The emulator does not protect real data, evaluate Conditional Access policy, kee
 
 | Crate | Owns | Never does |
 | --- | --- | --- |
-| `fakedoor-core` | State, validation, grants, claims, signing, SCIM planning, and fault matching | HTTP, `async`, reading a clock, or drawing entropy |
-| `fakedoor-graph` | The published types, permissions, and operations of Microsoft Graph, and which of them the emulator models. `docs/design/graph.md` proposes the rest. | HTTP, `async`, reading a clock, or drawing entropy |
+| `fakedoor-core` | State, validation, grants, claims, signing, SCIM planning, fault matching, and the check of a token for Microsoft Graph | HTTP, `async`, reading a clock, or drawing entropy |
+| `fakedoor-graph` | The published types, permissions, and operations of Microsoft Graph, and which of them the emulator models. The path, the permissions, and the answer of each request to Microsoft Graph. | HTTP, `async`, reading a clock, or drawing entropy |
 | `fakedoor-server` | Routes, TLS, HTML, the control API, outbound calls, timers, clock, and entropy | Deciding about a grant, a token, or a claim |
 | `fakedoor-cli` | Command line, configuration, seed file, and exit status | Protocol logic |
 
@@ -68,6 +68,9 @@ These values cross the boundary between the server and the core:
 | The current real time, read for each call into the core. A request that a fault delays gets the time after the delay. | A fault to carry out: a status, a delay, or a dropped connection |
 | The response to an outbound SCIM request | The next outbound SCIM request, or the end of the run |
 | Entropy, when the emulator starts and when a tenant is created | Nothing |
+| The permissions of Microsoft Graph, when the emulator starts | Nothing |
+
+`fakedoor-graph` stands between the server and the core for a request to Microsoft Graph. Section 5 of `docs/design/graph.md` lists what crosses its two boundaries.
 
 The core makes every time comparison itself, against the time it was given. It uses no JWT library to check an assertion, because such a library reads the system clock for `exp`, and the core gets each time from its caller.
 
@@ -96,7 +99,7 @@ Each object belongs to one tenant, and its identifier is unique only within that
 | User | `id`, `userPrincipalName` | The properties in the next table, `amr`, and the time of the last session revocation |
 | Group | `id` | `displayName`, `description`, `mailNickname`, `securityEnabled`, `mailEnabled`, `owners`, users and nested groups as members |
 | Application | `appId`, the client ID | `id`, `owners`, and the properties in the next table |
-| Service principal | `appId` | `id`, `accountEnabled`, `appRoleAssignmentRequired`, `owners` |
+| Service principal | `appId` | `id`, `accountEnabled` (`true` by default), `appRoleAssignmentRequired`, `owners` |
 | App role assignment | `id` | `principalId`, `resourceId`, `appRoleId`, `createdDateTime` |
 | Assignment of a directory role | `id` | `principalId`, `roleDefinitionId` |
 | Grant | `id` | `clientId`, `resourceId`, `consentType`, `principalId`, `scope` |
@@ -126,11 +129,12 @@ Each object belongs to one tenant, and its identifier is unique only within that
 - `mailNickname` of a user defaults to the local part of `userPrincipalName`, and `manager` holds the `id` of a user. An empty text counts as absent.
 - `userPrincipalName` is unique in the tenant without regard to case. Its domain can be one that the tenant does not list.
 - The path of a group shows and changes its members one by one. Only the body that creates a group can also list them, as IDs in `members`.
-- An app role assignment names a user, a group, or a service principal in `principalId`. An assignment to a group counts for its direct members only (Documented, [ASSIGN]). An application without app roles accepts an assignment of the role `00000000-0000-0000-0000-000000000000` (Documented, [ASSIGN]).
+- An app role assignment names a user, a group, or a service principal in `principalId`. An assignment to a group counts for its direct members only (Documented, [ASSIGN]). An application without app roles accepts an assignment of the role `00000000-0000-0000-0000-000000000000` (Documented, [ASSIGN]). Microsoft Graph has app roles, so that role is an error for it (Assumed, because no source shows such an assignment).
 - A redirect URI with a scheme other than `http` and `https` belongs to `publicClient` only, and one that a browser would run or show in place of leaving the page is an error. These are `about`, `blob`, `data`, `file`, `filesystem`, `javascript`, `vbscript`, and `view-source` (a design choice, so that a response never becomes a script).
 - `autoApproveUser` takes the `id` or the `userPrincipalName` of a user and returns the `id`.
-- A scope has `type` `User` and is enabled, because consent of an administrator is not emulated. The consent page shows its display name and its description.
-- `requiredResourceAccess` holds entries of `type` `Scope`. For Microsoft Graph, only the permissions in Section 6.5 of `docs/design/protocol.md` exist. Section 8.3 of `docs/design/graph.md` adds every permission of Microsoft Graph with a known GUID, and entries of `type` `Role`.
+- A scope of an application has `type` `User` and is enabled, because consent of an administrator is not emulated. The consent page shows its display name and its description.
+- `requiredResourceAccess` holds entries of `type` `Scope`, and for Microsoft Graph also of `type` `Role`. Section 8.3 of `docs/design/graph.md` says what they do. An ID that no permission of Microsoft Graph has is an error.
+- A service principal with `accountEnabled` set to `false` gets no new token, and neither does a client that asks for a token for it. Section 8.1 of `docs/design/graph.md` gives the errors.
 - A change that would remove an assigned app role or a granted scope is an error, also if a deleted object holds the assignment or the grant, and so is a second grant between the same parties.
 - Phase one accepts only `Member` for `userType`, `AzureADMyOrg` for `signInAudience`, and `true` for `securityEnabled`, because guests, multi-tenant applications, and distribution lists are in phase two.
 - An entry of `keyCredentials` takes a certificate in `key`, as PEM text or as DER in base64. Other lines around the PEM text have no effect, but a second certificate or a private key is an error. The certificate needs an RSA key of 2,048 to 8,192 bits with the type `rsaEncryption`, because Section 6.3 of `docs/design/protocol.md` lists only RSA algorithms. The emulator derives the SHA-1 and SHA-256 thumbprints from it. A response shows them as `x5t` and `x5t#S256` in base64url, and never `key`. An application can have several certificates, but the same one twice is an error. An entry with the `x5t#S256` of a certificate and without `key` keeps that certificate, and an unknown one alone is an error. A thumbprint beside `key` has to match the certificate, so an entry that replaces a certificate leaves out the old ones.
@@ -204,7 +208,7 @@ MSAL for Python, Go, and JavaScript reject an authority that is not `https`, and
 
 By default, the server creates a certificate authority (CA) named `Real Fake Doors Test CA` and a server certificate at each start. It writes the CA certificate to a configured path.
 
-The CA key stays in memory and is dropped after it signs. The server certificate covers the host of the base URL, `localhost`, `127.0.0.1`, and `::1`. A user can instead supply a certificate and a key as files, and the server then writes no CA file.
+The CA key stays in memory and is dropped after it signs. The server certificate covers the host of the base URL, the host of the Graph address in Section 7.2, `localhost`, `127.0.0.1`, and `::1`. A user can instead supply a certificate and a key as files, and the server then writes no CA file. The start fails if that certificate does not name the host that `--graph-base-url` sets.
 
 In CI, a supplied, long-lived test certificate and CA are the recommended setup. The variables in Section 7.4 replace a client's default roots, so a client that also calls public hosts needs one file with the public roots and the test CA. With a generated CA, that file can be built only after the emulator has started, and every client has to start later still.
 
@@ -212,7 +216,7 @@ For outbound provisioning calls, the process setting `--outbound-ca-file` names 
 
 ### 7.2. Base URL
 
-One emulator has one base URL, by default `https://localhost:8443`. The bind address and port are configurable, including port 443, and default to `127.0.0.1:8443`. The server answers a request with an unknown `Host` header using the base URL and never reflects the header.
+One emulator has one base URL, by default `https://localhost:8443`. With `--graph-base-url`, Microsoft Graph has a public address of its own, written as `{graph}`. It is the base URL otherwise. The bind address and port are configurable, including port 443, and default to `127.0.0.1:8443`. The server answers a request with an unknown `Host` header using the base URL and never reflects the header.
 
 A browser on the host and a service in a container must therefore reach the emulator under the same name, or the issuer will not match for one of them. `localhost` cannot be that name, because inside a container it means the container itself.
 
@@ -244,14 +248,15 @@ Section 10.3 of `docs/design/protocol.md` gives the issuer of each token version
 | | Mode A: own host name (default) | Mode B: DNS alias |
 | --- | --- | --- |
 | Base URL | Any, such as `https://localhost:8443` | `https://login.microsoftonline.com` |
+| Graph address | The base URL | `https://graph.microsoft.com`, from `--graph-base-url` |
 | Port that clients reach | Any | 443 |
-| DNS | None | `login.microsoftonline.com` resolves to the emulator for the clients under test |
+| DNS | None | `login.microsoftonline.com` and `graph.microsoft.com` resolve to the emulator for the clients under test |
 | Client library | Authority, and instance discovery disabled | No change |
 | Main risk | A client that still performs instance discovery contacts Microsoft | A missing alias sends the test to the real service |
 
-In mode B on a container network, the emulator itself listens on port 443, under the condition in Section 18.2, and has the network alias `login.microsoftonline.com`. Such a network does not apply port mappings.
+In mode B on a container network, the emulator itself listens on port 443, under the condition in Section 18.2, and has the network aliases `login.microsoftonline.com` and `graph.microsoft.com`. Such a network does not apply port mappings.
 
-An application that calls `graph.microsoft.com` directly still reaches the real Microsoft Graph in mode B, because only the login host is aliased. Section 7 of `docs/design/graph.md` adds an alias for that host.
+Without the second alias, an application that calls `graph.microsoft.com` reaches the real Microsoft Graph.
 
 A client that follows the overage claims of a token contacts `graph.windows.net` in both modes. Section 10.6 of `docs/design/protocol.md` describes these claims, whose address is the one that Entra ID sends. A test network can alias this host too, with a supplied certificate that names it. The emulator then answers with the unmodelled response.
 
@@ -330,7 +335,7 @@ Token minting signs whatever claims the test asks for, including an expired toke
 | `claims` | Claims with any JSON value. Each replaces or adds a claim, and `null` removes one. |
 
 - Without `claims`, the token has the claims of Section 10 of `docs/design/protocol.md` for these parties, at the emulated time. An application counts as authenticated with a secret if it has one, else with a certificate if it has one, and else as a public client. Section 10.7 of `docs/design/protocol.md` gives the value for an agent identity.
-- A delegated token has the scopes that are granted, and a new `sid` that belongs to no session. It has no `scp` without a grant, and no `ipaddr`.
+- A delegated token has the scopes that are granted, and a new `sid` that belongs to no session. It has no `scp` without a grant, and no `ipaddr`. For Microsoft Graph, a missing grant is an error unless `claims` has `scp`, because Graph takes a token without `scp` for one of an application.
 - Minting is no sign-in, so a user who is disabled or whose sessions were revoked still gets a token. A deleted user is an error.
 - In `claims`, a whole number from -2^63 to 2^64 - 1 stays exact. Any other number, and `-0`, becomes a 64-bit floating-point number, so `1e3` arrives as `1000.0` and `-0` as `-0.0`. Only a number that is too large for a 64-bit floating-point number is an error.
 - A test that sets `groups` for a user in more than 200 groups also sets `_claim_names` and `_claim_sources` to `null`, because the overage claims otherwise stay in the token.
@@ -412,11 +417,11 @@ Auto-approve never creates a grant, so the test creates it through the control A
 
 ## 11. Fault Injection
 
-A fault belongs to one tenant. It matches on any combination of `endpoint`, `grantType`, `appId`, `userId`, and `resource`, and applies to the next `count` matching requests, 1 by default. When several match, the oldest applies.
+A fault belongs to one tenant. It matches on any combination of `endpoint`, `grantType`, `appId`, `userId`, and `resource`, and for Microsoft Graph also of `method` and `path`. It applies to the next `count` matching requests, 1 by default. When several match, the oldest applies.
 
-Without `match`, it matches every request to an endpoint that a fault can name. A new MSAL client asks for discovery first, so a fault that is meant for its token request needs `"endpoint": "token"`.
+Without `endpoint`, it matches a request to every endpoint in the next paragraph except `graph`. A new MSAL client asks for discovery first, so a fault that is meant for its token request needs `"endpoint": "token"`.
 
-`endpoint` is `discovery`, `keys`, `token`, `authorize`, `userinfo`, or `logout`, and later milestones add the endpoints that they build. The forms of the login page and of the consent page belong to `authorize`. A preflight request, a wrong method, and an endpoint that is not emulated use up no fault.
+`endpoint` is `discovery`, `keys`, `token`, `authorize`, `userinfo`, `logout`, or `graph`, and later milestones add the endpoints that they build. Section 13.1 of `docs/design/graph.md` specifies the faults of `graph`, which have other criteria and outcomes. The forms of the login page and of the consent page belong to `authorize`. At every endpoint except `graph`, a preflight request, a wrong method, and an endpoint that is not emulated use up no fault.
 
 `userId` is the `id` of the user whose session, code, refresh token, or assertion the request uses. For the form of the login page, it is the chosen user. When a request that opens the authorize endpoint has no session that it accepts, it is the user in `autoApproveUser`, except with `prompt=none`, which then has no user. An answer to the consent page of another session has no user either. `resource` is the client ID or an Application ID URI of the requested resource. A fault that names either one does not match a request without it. A logout names no client, no resource, and no grant type, so a fault for `logout` with `appId`, `resource`, or `grantType` is an error.
 
@@ -447,7 +452,7 @@ Conditional Access, multi-factor authentication, and continuous access evaluatio
 
 ## 12. Request Log
 
-Each tenant keeps a log of the requests that named it, for UserInfo by the claim `tid` of the access token. An entry holds the emulated time, method, path without the query string, grant type, client ID, scopes, correlation ID, parameter names, HTTP status, AADSTS code, and applied fault. A request whose connection a fault closed has no status.
+Each tenant keeps a log of the requests that named it, for UserInfo and Microsoft Graph by the claim `tid` of the access token. An entry holds the emulated time, method, path without the query string, grant type, client ID, scopes, correlation ID, parameter names, HTTP status, AADSTS code, and applied fault. A request whose connection a fault closed has no status. Section 13.2 of `docs/design/graph.md` lists the fields of a request to Microsoft Graph.
 
 The entry for a form of the login page or of the consent page describes the authorize request that the form continues, with the parameter names of the form. An entry never holds a secret, the value of an unrecognized parameter, or a response body. EMU-6 of `docs/rust-coding-standards.md` defines which parameter names are recorded.
 
@@ -463,6 +468,9 @@ These defaults are proposed and have not been measured. A deleted object counts 
 | --- | --- | --- |
 | Request body, emulated endpoints | 64 KiB | HTTP 413, or the usual answer if the endpoint does not use the body. Then the connection closes. |
 | Form of the login page or the consent page | Four times the limit of the row above or of a query, whichever is more, and 1 KiB, because it repeats the request in an encoding | HTTP 413 |
+| Request body, Microsoft Graph | As Section 13.3 of `docs/design/graph.md` says | HTTP 413. Then the connection closes. |
+| Requests to Microsoft Graph, and items of its batches, that are worked on at once | One for each processor | The request waits for a place |
+| Answers of Microsoft Graph that are not sent yet | As Section 13.3 of `docs/design/graph.md` says | HTTP 503 |
 | Request body, control API and seed file | 4 MiB | HTTP 413, or the start fails |
 | All request bodies above 64 KiB together | 64 MiB, or the largest body if that is more | HTTP 503, with the error `temporarily_unavailable` at an OAuth endpoint. Then the connection closes. |
 | Open connections | 1,024 | Another client waits until a connection closes |
@@ -475,12 +483,12 @@ These defaults are proposed and have not been measured. A deleted object counts 
 | Wait for the body of a request | 30 s | HTTP 408 up to 1 s later, or the usual answer if the endpoint does not use the body. Then the connection closes. |
 | Open requests at the shutdown | 5 s | The connection closes |
 | Members of all groups, and owners of all objects, in a tenant together | 100,000 | The control API returns an error |
-| Assignments of directory roles in a tenant | 1,000 | The control API returns an error |
-| Entries in the change log of a tenant | 100,000 | The oldest entry is dropped |
+| Assignments of directory roles in a tenant | As Section 13.3 of `docs/design/graph.md` says | The control API returns an error |
+| Entries in the change log of a tenant | As Section 13.3 of `docs/design/graph.md` says | The oldest entry is dropped |
 | `userPrincipalName` | 1,024 bytes, so that `login_hint` reaches every user | The control API returns an error, or the start fails |
 | Slashes in the value of a scope | 15, because a request does not show where the resource ends. The value cannot end with `/.default` either, which names all scopes of an API (a design choice), or start with a dot (Documented, [SCOPE]). | The control API returns an error, or the start fails |
 | Domains of a tenant | 1,000 | The control API returns an error |
-| Names and scopes in a log entry | 20 recognized names, 20 others, and 10 scopes | The rest is counted in `omittedParameters` and `omittedScopes` |
+| Names and permissions in a log entry | 20 recognized names, 20 others, 10 scopes, and 10 application permissions | The rest is counted in `omittedParameters`, `omittedScopes`, and `omittedRoles` |
 | Text in a log entry | 256 bytes for each path, scope, or other value | The text is cut and ends in `...` |
 | Names from the input in an error of the control API | 256 bytes for the field, and 1,024 for the reason | The text is cut and ends in `...` |
 | Codes, and refresh tokens, in a tenant | 10,000 each | The one that was issued first is forgotten, and a client that sends it gets AADSTS70000 |
@@ -490,7 +498,7 @@ These defaults are proposed and have not been measured. A deleted object counts 
 | Request log entries in a tenant | 1,000 | The oldest entry is dropped, and a counter records it |
 | Lines that wait for the process log | 1,024 | The line is lost |
 | Injected delay | 30 s, and at most 4,294,967 s | The control API rejects the fault |
-| Delays that go on when their client leaves | The limit of open connections | The request gets its usual delayed answer, but the delay ends when its client leaves, without an entry in the request log |
+| Delays, and requests to Microsoft Graph, that go on when their client leaves | The limit of open connections | The request gets its usual answer, but it ends when its client leaves, without an entry in the request log |
 | Faults in a tenant | 1,000 | The control API returns an error |
 | Text in a fault, such as `message` or `claims` | 8 KiB | The control API rejects the fault |
 | Values of `claims` that faults returned, in a tenant | 100 | The oldest value is forgotten |
@@ -504,9 +512,9 @@ These defaults are proposed and have not been measured. A deleted object counts 
 
 At the limit of connections, everything waits, including `/health`. A connection whose client does nothing closes after 60 s, so this is how long idle clients can hold up another one.
 
-A body stays in memory if it has the method POST, PATCH, or PUT and the content type of its API, also at a path that does not exist. A body above 64 KiB counts toward the limit on all such bodies until its answer is ready, also if the client of a delayed request has left. The server reads any other body and discards it, so that the connection can serve the next request.
+A body stays in memory if it has the method POST, PATCH, or PUT and the content type of its API, also at a path that does not exist. A body above 64 KiB counts toward the limit on all such bodies until its answer is ready, also if the client of a delayed request has left. The body of a batch counts only until its items are read, and what they keep then counts as a part of the answer. The server reads any other body and discards it, so that the connection can serve the next request.
 
-The delay of a fault goes on when its client leaves, so that the request log shows where the count of the fault went. Such a request no longer holds a connection, so these delays have a limit of their own. It bounds the small bodies that they keep, which count toward no other limit. A request never fails because of it, since a client that waits holds a connection and needs no such place (a design choice).
+The delay of a fault goes on when its client leaves, so that the request log shows where the count of the fault went. Such a request no longer holds a connection, so these delays have a limit of their own. It bounds the small bodies that they keep, which count toward no other limit. A request never fails because of it, since a client that waits holds a connection and needs no such place (a design choice). A request to Microsoft Graph takes such a place too, from the start of its work.
 
 A body takes memory only as its bytes arrive, so a client that announces a large body and sends nothing takes none. No body waits for memory, because several bodies that have arrived in part could wait for each other.
 
@@ -516,19 +524,19 @@ One startup setting covers codes, sessions, and refresh tokens, each up to that 
 
 A code that is used or has expired counts too. It stays until newer codes displace it, so that a client still learns the reason.
 
-A limit response states that it comes from the emulator and carries no AADSTS code. Two responses have no body. One is the 431 for a header, because the HTTP library sends it before the emulator sees the request. The other is the 414 for a path outside the control API, and from 65,535 bytes also for a path of the control API, because the library then sends it too.
+A limit response states that it comes from the emulator and carries no AADSTS code. At Microsoft Graph, it has the code `EmulatorLimit`. Two responses have no body. One is the 431 for a header, because the HTTP library sends it before the emulator sees the request. For the same reason, a 400 for a request that is no valid HTTP has none. The other is the 414 for a path outside the control API and Microsoft Graph, and from 65,535 bytes also for their paths, because the library then sends it too.
 
 ## 14. Contract Tests
 
-Contract tests drive the emulator with real client libraries: MSAL Python in `contract/python/` and MSAL Go in `contract/go/`. CI runs them against the emulator on every change, which shows that the libraries accept its responses. `uv.lock` pins every Python package by hash, and `go.sum` every Go module.
+Contract tests drive the emulator with real client libraries: MSAL Python and Microsoft's Graph library for Python in `contract/python/`, and MSAL Go in `contract/go/`. CI runs them against the emulator on every change, which shows that the libraries accept its responses. `uv.lock` pins every Python package by hash, and `go.sum` every Go module.
 
 `just contract` runs them against the built binary, and `just contract-image` against the container image.
 
-Each run covers mode A and mode B, and no request in it can reach the real service. For the binary, the tests, the libraries, and the emulator share one container that has no network, and in mode B the hosts file of that container maps the login host to the loopback address. For the image, the emulator runs from the compose examples of Section 7.2, and the tests run in a second container on their network, which has no outside access and in mode B gives the emulator the alias of the login host.
+Each run covers mode A and mode B, and no request in it can reach the real service. For the binary, the tests, the libraries, and the emulator share one container that has no network, and in mode B the hosts file of that container maps the login host and the host of Microsoft Graph to the loopback address. For the image, the emulator runs from the compose examples of Section 7.2, and the tests run in a second container on their network, which has no outside access and in mode B gives the emulator the aliases of both hosts.
 
-The suite resolves the login host before its first request, and it fails unless mode B finds only the address of the emulator and mode A finds none.
+The suite resolves both hosts before its first request, and it fails unless mode B finds only the address of the emulator and mode A finds none.
 
-Both libraries tolerate wrong content in the instance discovery document, so the suite proves only that the emulator serves it. The metadata tests of the crate `fakedoor-server` check its content.
+Both MSAL libraries tolerate wrong content in the instance discovery document, so the suite proves only that the emulator serves it. The metadata tests of the crate `fakedoor-server` check its content.
 
 The run also fails when a test is skipped, or when fewer tests pass than the file `minimum-tests` in the directory of the suite says. Both suites register the applications in `contract/registration.json`.
 

@@ -2,13 +2,15 @@
 
 use std::fmt;
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
+use serde_json::{Map, Value};
 
 use crate::assertion::part;
 use crate::emulator::{Emulator, injected_failure};
 use crate::error::Failure;
 use crate::fault::{Endpoint, Traits};
-use crate::id::{ClientId, Guid, ObjectId};
+use crate::graph_token::{GraphClaims, GraphTokenError};
+use crate::id::{ClientId, Guid};
 use crate::keys::KeyRing;
 use crate::log::Parameters;
 use crate::reply::{Body, Reply, Request};
@@ -28,8 +30,28 @@ impl BearerToken {
 
     /// Reads the claims without a check of the signature, only to find the
     /// tenant and the client that they name.
-    fn peek(&self) -> Option<Origin> {
+    fn claims(&self) -> Option<Map<String, Value>> {
         part(self.0.as_ref()?.split('.').nth(1)?)
+    }
+
+    /// The GUID in the claim `name`, whether or not the token is valid.
+    pub(crate) fn named(&self, name: &str) -> Option<Guid> {
+        Guid::parse(self.claims()?.get(name)?.as_str()?)
+    }
+
+    /// The tenant that the token names, whether or not the token is valid.
+    pub(crate) fn tenant(&self) -> Result<Guid, GraphTokenError> {
+        let text = self.text().filter(|text| !text.is_empty());
+        let text = text.ok_or(GraphTokenError::Missing)?;
+        if text.split('.').count() != 3 || self.claims().is_none() {
+            return Err(GraphTokenError::Malformed);
+        }
+        self.named("tid")
+            .ok_or(GraphTokenError::InvalidClaim("tid"))
+    }
+
+    pub(crate) fn text(&self) -> Option<&str> {
+        self.0.as_deref()
     }
 }
 
@@ -40,51 +62,17 @@ impl fmt::Debug for BearerToken {
     }
 }
 
-/// The claims that say where a token comes from.
-#[derive(Deserialize)]
-struct Origin {
-    tid: Guid,
-    appid: Option<Guid>,
-}
-
-/// The claims of an access token for Microsoft Graph that the endpoint reads.
-#[derive(Deserialize)]
-struct GraphClaims {
-    aud: String,
-    iss: String,
-    /// A number of seconds, which can have a fraction, as `nbf` can.
-    exp: f64,
-    nbf: Option<f64>,
-    appid: Guid,
-    oid: Guid,
-    /// Absent in the token of an application without a user.
-    #[serde(default)]
-    scp: String,
-}
-
 impl GraphClaims {
-    /// Reads a token that is valid at `now`.
-    fn read(tenant: &Tenant, keys: &KeyRing, token: &BearerToken, now: UnixTime) -> Option<Self> {
-        let claims: Self = keys.verify(tenant.active_key, token.0.as_ref()?)?;
-        let (resource, _) = tenant.resource(&claims.aud)?;
-        let seconds = now.as_seconds_f64();
-        let is_valid = tenant.is_graph(resource)
-            && claims.iss == tenant.v1_issuer()
-            && claims.exp > seconds
-            && claims.nbf.is_none_or(|start| start <= seconds);
-        is_valid.then_some(claims)
-    }
-
     fn has(&self, wanted: &str) -> bool {
-        self.scp.split(' ').any(|scope| scope == wanted)
+        self.permissions.iter().any(|scope| scope == wanted)
     }
 
     fn describe(&self, tenant: &Tenant) -> Option<Body> {
-        let user = tenant.enabled_user(ObjectId(self.oid)).ok()?;
+        let user = tenant.enabled_user(self.user?).ok()?;
         let profile = self.has("profile").then_some(&user.profile);
         self.has("openid").then(|| {
             Body::json(&Description {
-                sub: tenant.subject(user.id, ClientId(self.appid)),
+                sub: tenant.subject(user.id, ClientId(self.client)),
                 name: profile.and_then(|profile| profile.display_name.as_deref()),
                 family_name: profile.and_then(|profile| profile.surname.as_deref()),
                 given_name: profile.and_then(|profile| profile.given_name.as_deref()),
@@ -111,7 +99,7 @@ struct Description<'a> {
 
 /// The tenant that the token names, or a text that names none.
 pub(crate) fn segment(token: &BearerToken) -> String {
-    token.peek().map_or_default(|origin| origin.tid.to_string())
+    token.tenant().map_or_default(|tenant| tenant.to_string())
 }
 
 /// What a fault is compared with.
@@ -121,11 +109,14 @@ pub(crate) fn traits(
     token: &BearerToken,
     now: UnixTime,
 ) -> Traits {
-    let claims = GraphClaims::read(tenant, keys, token, now);
+    let claims = GraphClaims::check(tenant, keys, token, now).ok();
     Traits {
-        app_id: claims.as_ref().map(|claims| claims.appid),
-        user_id: claims.as_ref().map(|claims| claims.oid),
-        resource: claims.map(|claims| claims.aud),
+        app_id: claims.as_ref().map(|claims| claims.client),
+        user_id: claims
+            .as_ref()
+            .and_then(|claims| claims.user)
+            .map(|user| user.0),
+        resource: claims.map(|claims| claims.audience),
         ..Traits::of(Endpoint::Userinfo)
     }
 }
@@ -135,8 +126,7 @@ impl Emulator {
     pub(crate) fn user_info(&self, request: &Request<'_>, token: &BearerToken) -> Reply {
         let mut parameters = Parameters::default();
         parameters.add_names(&request.query, &["client-request-id"]);
-        let client = token.peek().and_then(|origin| origin.appid);
-        parameters.set_client(client);
+        parameters.set_client(token.named("appid"));
         let client_request_id = request.query.get("client-request-id");
         let segment = segment(token);
         self.exchange_in(
@@ -150,7 +140,9 @@ impl Emulator {
                 }
                 tenant
                     .and_then(|tenant| {
-                        GraphClaims::read(tenant, self.keys(), token, now)?.describe(tenant)
+                        GraphClaims::check(tenant, self.keys(), token, now)
+                            .ok()?
+                            .describe(tenant)
                     })
                     .ok_or(Failure::InvalidAccessToken)
             },

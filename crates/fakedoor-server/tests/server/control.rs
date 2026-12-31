@@ -356,6 +356,7 @@ async fn domain_is_a_name_that_no_other_path_has() {
         (json!({"domains": [TENANT]}), 400, "domains[0]: "),
         (json!({"domains": ["beta"]}), 400, "domains[0]: "),
         (json!({"domains": ["v1.0"]}), 400, "domains[0]: "),
+        (json!({"domains": ["V2"]}), 400, "domains[0]: "),
         (
             json!({"domains": ["x.test", "X.test"]}),
             409,

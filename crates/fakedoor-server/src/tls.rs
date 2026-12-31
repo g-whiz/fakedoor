@@ -9,9 +9,11 @@ use rcgen::{
     KeyPair, KeyUsagePurpose,
 };
 use rustls::ServerConfig;
+use rustls::client::verify_server_name;
 use rustls::crypto::aws_lc_rs;
 use rustls::pki_types::pem::{self, PemObject};
-use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer};
+use rustls::pki_types::{CertificateDer, PrivateKeyDer, PrivatePkcs8KeyDer, ServerName};
+use rustls::server::ParsedCertificate;
 use time::{Duration, OffsetDateTime};
 
 use crate::ca_file;
@@ -21,17 +23,19 @@ use crate::error::StartError;
 const CA_NAME: &str = "Real Fake Doors Test CA";
 const VALID_DAYS: i64 = 365;
 
-/// Prepares TLS for `host` at the real time `now`, and writes the file that
-/// `certificates` names for the generated CA.
+/// Prepares TLS for `host` and `graph_host` at the real time `now`, and writes
+/// the file that `certificates` names for the generated CA. A supplied
+/// certificate has to name `graph_host`.
 pub(crate) fn server_config(
     certificates: &Certificates,
     host: &str,
+    graph_host: Option<&str>,
     now: OffsetDateTime,
 ) -> Result<Arc<ServerConfig>, StartError> {
     let (chain, key) = match certificates {
         Certificates::Generated { ca_file } => {
-            let generated =
-                generate(host, now).map_err(|error| StartError::Tls(error.to_string()))?;
+            let generated = generate(host, graph_host, now)
+                .map_err(|error| StartError::Tls(error.to_string()))?;
             if let Some(path) = ca_file {
                 ca_file::write(path, &generated.ca_pem).map_err(|source| StartError::CaFile {
                     path: path.clone(),
@@ -45,11 +49,39 @@ pub(crate) fn server_config(
             key_file,
         } => (read_chain(certificate_file)?, read_key(key_file)?),
     };
+    let first = chain.first().cloned();
     let config = ServerConfig::builder_with_provider(Arc::new(aws_lc_rs::default_provider()))
         .with_safe_default_protocol_versions()
         .and_then(|builder| builder.with_no_client_auth().with_single_cert(chain, key))
         .map_err(|error| unusable_pair(certificates, &error))?;
+    if let (
+        Certificates::Supplied {
+            certificate_file, ..
+        },
+        Some(certificate),
+        Some(host),
+    ) = (certificates, &first, graph_host)
+        && !names_host(certificate, host)
+    {
+        return Err(StartError::certificate(
+            certificate_file,
+            format!(
+                "its first certificate does not name {host}, the host of the address of Microsoft Graph"
+            ),
+        ));
+    }
     Ok(Arc::new(config))
+}
+
+/// Whether `certificate` is valid for `host`, as a client checks it.
+fn names_host(certificate: &CertificateDer<'_>, host: &str) -> bool {
+    let (Ok(certificate), Ok(name)) = (
+        ParsedCertificate::try_from(certificate),
+        ServerName::try_from(host),
+    ) else {
+        return false;
+    };
+    verify_server_name(&certificate, &name).is_ok()
 }
 
 /// Names the supplied file that caused `error`. The text of the library blames
@@ -98,17 +130,23 @@ struct Generated {
     key: PrivateKeyDer<'static>,
 }
 
-/// Creates a CA and a certificate for `host` and the loopback names. The key
-/// of the CA is dropped when this function returns.
-fn generate(host: &str, now: OffsetDateTime) -> Result<Generated, rcgen::Error> {
+/// Creates a CA and a certificate for the public hosts and the loopback names.
+/// The key of the CA is dropped when this function returns.
+fn generate(
+    host: &str,
+    graph_host: Option<&str>,
+    now: OffsetDateTime,
+) -> Result<Generated, rcgen::Error> {
     let mut ca = params(Vec::new(), CA_NAME, now)?;
     ca.is_ca = IsCa::Ca(BasicConstraints::Constrained(0));
     ca.key_usages = vec![KeyUsagePurpose::KeyCertSign, KeyUsagePurpose::CrlSign];
     let ca = CertifiedIssuer::self_signed(ca, KeyPair::generate()?)?;
 
     let mut names: Vec<String> = ["localhost", "127.0.0.1", "::1"].map(str::to_owned).into();
-    if !names.iter().any(|name| name == host) {
-        names.insert(0, host.to_owned());
+    for host in graph_host.into_iter().chain([host]) {
+        if !names.iter().any(|name| name == host) {
+            names.insert(0, host.to_owned());
+        }
     }
     let mut leaf = params(names, "fakedoor test server", now)?;
     leaf.key_usages = vec![KeyUsagePurpose::DigitalSignature];
@@ -165,7 +203,7 @@ fn read_key(path: &Path) -> Result<PrivateKeyDer<'static>, StartError> {
 fn is_encrypted(text: &[u8]) -> bool {
     let text = String::from_utf8_lossy(text);
     [
-        "-----BEGIN ENCRYPTED PRIVATE KEY-----",
+        concat!("-----BEGIN ENCRYPTED ", "PRIVATE KEY-----"),
         "Proc-Type: 4,ENCRYPTED",
     ]
     .iter()

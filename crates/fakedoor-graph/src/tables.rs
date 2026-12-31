@@ -6,7 +6,7 @@ use std::error::Error;
 use std::fmt;
 use std::sync::LazyLock;
 
-use fakedoor_core::Guid;
+use fakedoor_core::{GraphMethod, Guid};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 
@@ -38,7 +38,8 @@ fn read<T: DeserializeOwned>(json: &str) -> T {
 /// # Examples
 ///
 /// ```
-/// use fakedoor_graph::{Alternative, Method, Requirement, Support, Tables};
+/// use fakedoor_core::GraphMethod;
+/// use fakedoor_graph::{Alternative, Requirement, Support, Tables};
 ///
 /// # fn main() -> Result<(), &'static str> {
 /// let tables = Tables::embedded();
@@ -49,7 +50,7 @@ fn read<T: DeserializeOwned>(json: &str) -> T {
 /// assert!(user.property("shoeSize").is_none());
 ///
 /// let operation = tables
-///     .operation(Method::Delete, "/users/{id}")
+///     .operation(GraphMethod::Delete, "/users/{id}")
 ///     .ok_or("no such operation")?;
 /// let Requirement::Permissions(permissions) = operation.requirement() else {
 ///     return Err("the type of the object does not matter");
@@ -130,7 +131,7 @@ impl Tables {
     /// one type or `/$count` at the end of a list belongs to the list, except
     /// for the deleted items, whose templates name the type.
     #[must_use]
-    pub fn operation(&self, method: Method, path: &str) -> Option<&Operation> {
+    pub fn operation(&self, method: GraphMethod, path: &str) -> Option<&Operation> {
         self.operations
             .iter()
             .find(|operation| operation.method == method && operation.path == path)
@@ -439,31 +440,11 @@ impl ApplicationPermission {
     }
 }
 
-/// The HTTP method of an [`Operation`].
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
-#[serde(rename_all = "UPPERCASE")]
-#[expect(
-    clippy::exhaustive_enums,
-    reason = "Microsoft Graph uses only these methods"
-)]
-pub enum Method {
-    /// `DELETE`
-    Delete,
-    /// `GET`
-    Get,
-    /// `PATCH`
-    Patch,
-    /// `POST`
-    Post,
-    /// `PUT`
-    Put,
-}
-
 /// One HTTP method on one path template of Microsoft Graph.
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Operation {
-    method: Method,
+    method: GraphMethod,
     path: String,
     requirement: Requirement,
 }
@@ -471,7 +452,7 @@ pub struct Operation {
 impl Operation {
     /// Returns the method.
     #[must_use]
-    pub fn method(&self) -> Method {
+    pub fn method(&self) -> GraphMethod {
         self.method
     }
 
@@ -727,18 +708,18 @@ impl Coverage {
 #[cfg(test)]
 mod tests {
     use super::{
-        Alternative, AlternativeRow, Consent, Coverage, Method, Operation, OperationPermissions,
-        PropertyDefinition, Reach, Requirement, Support, Tables,
+        Alternative, AlternativeRow, Consent, Coverage, GraphMethod, Operation,
+        OperationPermissions, PropertyDefinition, Reach, Requirement, Support, Tables,
     };
 
-    fn requirement<'a>(method: Method, path: &str) -> &'a Requirement {
+    fn requirement<'a>(method: GraphMethod, path: &str) -> &'a Requirement {
         Tables::embedded()
             .operation(method, path)
             .unwrap_or_else(|| panic!("no operation {path}"))
             .requirement()
     }
 
-    fn permissions<'a>(method: Method, path: &str) -> &'a OperationPermissions {
+    fn permissions<'a>(method: GraphMethod, path: &str) -> &'a OperationPermissions {
         match requirement(method, path) {
             Requirement::Permissions(permissions) => permissions,
             other => panic!("{path}: {other:?}"),
@@ -746,7 +727,7 @@ mod tests {
     }
 
     fn permissions_for<'a>(
-        method: Method,
+        method: GraphMethod,
         path: &str,
         type_name: &str,
     ) -> &'a OperationPermissions {
@@ -995,8 +976,8 @@ mod tests {
     #[test]
     fn a_name_or_path_that_does_not_match_exactly_is_not_found() {
         let tables = Tables::embedded();
-        assert!(tables.operation(Method::Put, "/users/{id}").is_none());
-        assert!(tables.operation(Method::Get, "/Users/{id}").is_none());
+        assert!(tables.operation(GraphMethod::Put, "/users/{id}").is_none());
+        assert!(tables.operation(GraphMethod::Get, "/Users/{id}").is_none());
         assert!(tables.graph_type("User").is_none());
         assert!(tables.delegated_permission("user.read").is_none());
         assert!(tables.application_permission("User.Read").is_none());
@@ -1022,7 +1003,7 @@ mod tests {
 
     #[test]
     fn a_permission_is_held_only_under_its_whole_name() {
-        let delete = permissions(Method::Delete, "/users/{id}");
+        let delete = permissions(GraphMethod::Delete, "/users/{id}");
         let needed = delete
             .application()
             .find_map(|alternative| match alternative {
@@ -1054,7 +1035,7 @@ mod tests {
 
     #[test]
     fn permissions_are_held_only_together() {
-        let assign = permissions(Method::Post, "/groups/{id}/appRoleAssignments");
+        let assign = permissions(GraphMethod::Post, "/groups/{id}/appRoleAssignments");
         for alternative in assign.application().chain(assign.delegated()) {
             let Alternative::Full(needed) = alternative else {
                 panic!("{alternative:?}");
@@ -1078,30 +1059,36 @@ mod tests {
                 })
         };
         let list = "/applications";
-        assert_eq!(least(Method::Get, list, "Application.Read.All"), Some(true));
         assert_eq!(
-            least(Method::Get, list, "Application.ReadWrite.All"),
+            least(GraphMethod::Get, list, "Application.Read.All"),
+            Some(true)
+        );
+        assert_eq!(
+            least(GraphMethod::Get, list, "Application.ReadWrite.All"),
             Some(false)
         );
         let by_hand = "/groups/{id}/checkMemberGroups";
         assert_eq!(
-            least(Method::Post, by_hand, "GroupMember.Read.All"),
+            least(GraphMethod::Post, by_hand, "GroupMember.Read.All"),
             Some(true)
         );
-        assert_eq!(least(Method::Post, by_hand, "Group.Read.All"), Some(false));
+        assert_eq!(
+            least(GraphMethod::Post, by_hand, "Group.Read.All"),
+            Some(false)
+        );
     }
 
     #[test]
     fn a_permission_for_the_signed_in_user_does_not_reach_the_others() {
         for name in ["User.Read", "User.ReadWrite"] {
-            let delegated = permissions(Method::Get, "/users/{id}").delegated();
+            let delegated = permissions(GraphMethod::Get, "/users/{id}").delegated();
             assert_eq!(
                 limits_of(delegated, &[name]),
                 [(Reach::SignedInUser, Coverage::Everything)],
                 "{name}"
             );
         }
-        let delegated = permissions(Method::Get, "/users/{id}").delegated();
+        let delegated = permissions(GraphMethod::Get, "/users/{id}").delegated();
         assert_eq!(
             limits_of(delegated, &["User.Read.All"]),
             [(Reach::Every, Coverage::Everything)]
@@ -1137,14 +1124,14 @@ mod tests {
                 Reach::AgentIdentities,
             ),
         ] {
-            let update = permissions(Method::Patch, path).application();
+            let update = permissions(GraphMethod::Patch, path).application();
             let reaches: Vec<_> = limits_of(update, &[name])
                 .into_iter()
                 .map(|(reach, _)| reach)
                 .collect();
             assert_eq!(reaches, [reach], "{name}");
         }
-        let list = permissions(Method::Get, "/applications").application();
+        let list = permissions(GraphMethod::Get, "/applications").application();
         assert_eq!(
             limits_of(list, &["Application.ReadWrite.OwnedBy"]),
             [(Reach::Every, Coverage::Everything)]
@@ -1162,17 +1149,18 @@ mod tests {
             "surname",
             "userPrincipalName",
         ]);
-        let reports = permissions(Method::Get, "/users/{id}/directReports").delegated();
+        let reports = permissions(GraphMethod::Get, "/users/{id}/directReports").delegated();
         assert_eq!(
             limits_of(reports, &["User.Read", "User.ReadBasic.All"]),
             [(Reach::Every, basic)]
         );
-        let groups = permissions(Method::Post, "/users/{id}/getMemberGroups").delegated();
+        let groups = permissions(GraphMethod::Post, "/users/{id}/getMemberGroups").delegated();
         assert_eq!(
             limits_of(groups, &["GroupMember.Read.All", "User.Read"]),
             [(Reach::SignedInUser, Coverage::Everything)]
         );
-        let owners = permissions(Method::Post, "/servicePrincipals/{id}/owners/$ref").application();
+        let owners =
+            permissions(GraphMethod::Post, "/servicePrincipals/{id}/owners/$ref").application();
         assert_eq!(
             limits_of(
                 owners,
@@ -1193,7 +1181,7 @@ mod tests {
             "surname",
             "userPrincipalName",
         ]);
-        let user = permissions(Method::Get, "/users/{id}");
+        let user = permissions(GraphMethod::Get, "/users/{id}");
         assert_eq!(
             limits_of(user.delegated(), &["User.ReadBasic.All"]),
             [
@@ -1210,7 +1198,7 @@ mod tests {
     #[test]
     fn a_basic_permission_never_shows_every_property_of_every_object() {
         for (operation, found) in all_permissions() {
-            if operation.method() != Method::Get {
+            if operation.method() != GraphMethod::Get {
                 continue;
             }
             for alternative in found.application().chain(found.delegated()) {
@@ -1227,7 +1215,7 @@ mod tests {
 
     #[test]
     fn an_update_changes_only_the_properties_that_the_permission_covers() {
-        let update = || permissions(Method::Patch, "/users/{id}").delegated();
+        let update = || permissions(GraphMethod::Patch, "/users/{id}").delegated();
         assert_eq!(
             limits_of(update(), &["User-Phone.ReadWrite.All"]),
             [(Reach::Every, named(&["businessPhones", "mobilePhone"]))]
@@ -1248,7 +1236,7 @@ mod tests {
         assert!(own.iter().any(|name| name == "mobilePhone"));
         assert!(!own.iter().any(|name| name == "jobTitle"));
 
-        let create = permissions(Method::Post, "/users").delegated();
+        let create = permissions(GraphMethod::Post, "/users").delegated();
         assert_eq!(
             limits_of(create, &["User.ReadWrite.All"]),
             [(Reach::Every, Coverage::Everything)]
@@ -1258,8 +1246,8 @@ mod tests {
     #[test]
     fn only_its_own_permission_changes_the_password_of_a_user() {
         let password = modelled("user", "passwordProfile");
-        let user = permissions(Method::Patch, "/users/{id}");
-        let me = permissions(Method::Patch, "/me");
+        let user = permissions(GraphMethod::Patch, "/users/{id}");
+        let me = permissions(GraphMethod::Patch, "/me");
         for alternative in user
             .application()
             .chain(user.delegated())
@@ -1280,7 +1268,7 @@ mod tests {
     #[test]
     fn basic_properties_of_a_group_are_not_named() {
         for name in ["Group.ReadBasic.All", "GroupMember.Read.All"] {
-            let list = permissions(Method::Get, "/groups").application();
+            let list = permissions(GraphMethod::Get, "/groups").application();
             assert_eq!(
                 limits_of(list, &[name]),
                 [(Reach::Every, Coverage::Unnamed)],
@@ -1292,7 +1280,7 @@ mod tests {
     #[test]
     fn a_signed_in_user_sees_only_the_ids_of_related_groups() {
         for path in ["/me/memberOf", "/me/ownedObjects", "/users/{id}/memberOf"] {
-            let found = permissions(Method::Get, path).delegated();
+            let found = permissions(GraphMethod::Get, path).delegated();
             assert_eq!(
                 limits_of(found, &["User.Read"]),
                 [(Reach::SignedInUser, named(&["id"]))],
@@ -1304,14 +1292,14 @@ mod tests {
     #[test]
     fn a_call_without_a_user_gets_only_what_its_page_allows() {
         for path in ["/users/{id}/manager", "/users/{id}/ownedObjects"] {
-            let found = permissions(Method::Get, path);
+            let found = permissions(GraphMethod::Get, path);
             assert_eq!(found.application().count(), 0, "{path}");
             assert!(found.delegated().count() > 0, "{path}");
         }
-        let revoke = permissions(Method::Post, "/users/{id}/revokeSignInSessions");
+        let revoke = permissions(GraphMethod::Post, "/users/{id}/revokeSignInSessions");
         let names: Vec<_> = revoke.application().map(|found| parts(found).0).collect();
         assert_eq!(names, [["User.RevokeSessions.All"]]);
-        let own = permissions(Method::Post, "/me/revokeSignInSessions");
+        let own = permissions(GraphMethod::Post, "/me/revokeSignInSessions");
         assert_eq!(own.application().count(), 0);
         assert_eq!(
             limits_of(own.delegated(), &["User.RevokeSessions.All"]).len(),
@@ -1326,7 +1314,7 @@ mod tests {
             named(&["displayName", "id", "verifiedDomains"]),
         )];
         for path in ["/organization", "/organization/{id}"] {
-            let found = permissions(Method::Get, path);
+            let found = permissions(GraphMethod::Get, path);
             assert_eq!(limits_of(found.delegated(), &["User.Read"]), limited);
             assert_eq!(
                 limits_of(found.application(), &["Organization.Read.All"]),
@@ -1363,7 +1351,7 @@ mod tests {
         for (operation, found) in all_permissions() {
             let path = operation.path();
             let reads = functions.iter().any(|function| path.ends_with(function));
-            if operation.method() == Method::Get || reads {
+            if operation.method() == GraphMethod::Get || reads {
                 continue;
             }
             for alternative in found.application().chain(found.delegated()) {
@@ -1398,7 +1386,7 @@ mod tests {
                 "AppRoleAssignment.ReadWrite.All",
             ),
         ] {
-            let found = permissions(Method::Post, path);
+            let found = permissions(GraphMethod::Post, path);
             let pair = [write, "Directory.Read.All"];
             let owned = ["Application.ReadWrite.OwnedBy", "Directory.Read.All"];
             let may_add_owner = path == "/servicePrincipals/{id}/owners/$ref";
@@ -1417,10 +1405,10 @@ mod tests {
     #[test]
     fn deleting_a_member_itself_needs_more_than_removing_it() {
         let removes = ["GroupMember.ReadWrite.All"];
-        let reference = permissions(Method::Delete, "/groups/{id}/members/{id}/$ref");
+        let reference = permissions(GraphMethod::Delete, "/groups/{id}/members/{id}/$ref");
         assert_eq!(limits_of(reference.application(), &removes).len(), 1);
 
-        let user = permissions_for(Method::Delete, "/groups/{id}/members/{id}", "user");
+        let user = permissions_for(GraphMethod::Delete, "/groups/{id}/members/{id}", "user");
         let both = ["GroupMember.ReadWrite.All", "User.ReadWrite.All"];
         assert_eq!(limits_of(user.application(), &both).len(), 1);
         for alternative in user.application().chain(user.delegated()) {
@@ -1433,23 +1421,23 @@ mod tests {
     #[test]
     fn a_deleted_object_needs_the_permissions_of_its_type() {
         let path = "/directory/deletedItems/{id}";
-        let user = permissions_for(Method::Get, path, "user");
-        let group = permissions_for(Method::Get, path, "group");
+        let user = permissions_for(GraphMethod::Get, path, "user");
+        let group = permissions_for(GraphMethod::Get, path, "group");
         assert_eq!(limits_of(user.application(), &["User.Read.All"]).len(), 1);
         assert_eq!(limits_of(group.application(), &["User.Read.All"]), []);
 
-        let group = permissions_for(Method::Delete, path, "group");
+        let group = permissions_for(GraphMethod::Delete, path, "group");
         assert_eq!(group.application().count(), 0);
         assert_eq!(group.delegated().count(), 1);
 
         let restore = "/directory/deletedItems/{id}/restore";
-        let application = permissions_for(Method::Post, restore, "application");
+        let application = permissions_for(GraphMethod::Post, restore, "application");
         assert_eq!(
             limits_of(application.application(), &["Application.ReadWrite.All"]),
             [(Reach::Every, Coverage::Everything)]
         );
 
-        let Requirement::PermissionsByType(types) = requirement(Method::Get, path) else {
+        let Requirement::PermissionsByType(types) = requirement(GraphMethod::Get, path) else {
             panic!("the type does not matter");
         };
         assert!(types.for_type("device").is_none());
@@ -1462,7 +1450,7 @@ mod tests {
             .filter(|operation| matches!(operation.requirement(), Requirement::ValidToken))
             .map(|operation| (operation.method(), operation.path()))
             .collect();
-        assert_eq!(batch, [(Method::Post, "/$batch")]);
+        assert_eq!(batch, [(GraphMethod::Post, "/$batch")]);
     }
 
     #[test]

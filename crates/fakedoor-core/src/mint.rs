@@ -229,7 +229,8 @@ impl<'a> Delegation<'a> {
 /// version 2.0.
 ///
 /// A token for a user has the scopes that the user granted, and a session that
-/// starts now. Without a grant it has no `scp`.
+/// starts now. Without a grant it has no `scp`, which Microsoft Graph would take
+/// for a token without a user, so there the test has to choose the claim.
 pub(crate) fn mint(
     tenant: &mut Tenant,
     v2_issuer: &str,
@@ -269,6 +270,17 @@ pub(crate) fn mint(
     let mut changes = agent.map_or_default(|agent| subject.agent_claims(agent));
     if let Some(Claims(claims)) = spec.claims {
         changes.extend(claims);
+    }
+    let lacks_scopes = tenant.is_graph(resource)
+        && !changes.contains_key("scp")
+        && delegation
+            .as_ref()
+            .is_some_and(|delegation| delegation.scopes.is_empty());
+    if lacks_scopes {
+        return Err(ControlError::invalid(
+            "resource",
+            "no scope of Microsoft Graph is granted to the client for this user, and `claims` has no `scp`",
+        ));
     }
     let holder = delegation
         .as_ref()

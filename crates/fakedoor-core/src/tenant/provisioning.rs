@@ -538,11 +538,8 @@ impl<'a> Snapshot<'a> {
         groups
             .into_iter()
             .map(|group| {
-                let mut members: Vec<_> = group
-                    .members
-                    .iter()
-                    .filter_map(|id| self.member(*id))
-                    .collect();
+                let members = self.tenant.member_ids(group.id);
+                let mut members: Vec<_> = members.filter_map(|id| self.member(id)).collect();
                 members.sort_by_cached_key(|member| self.created(member.id));
                 Membership {
                     group: group.id,
@@ -569,7 +566,7 @@ impl<'a> Snapshot<'a> {
         }
         for (index, member) in members.iter().enumerate() {
             let id = ObjectId(*member);
-            if !group.members.contains(&id) || self.member(id).is_none() {
+            if !self.tenant.has_member(group.id, id) || self.member(id).is_none() {
                 return Err(ControlError::invalid(
                     format!("memberIds[{index}]"),
                     "the group has no member with this object ID",

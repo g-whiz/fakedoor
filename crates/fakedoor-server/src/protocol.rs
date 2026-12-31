@@ -16,18 +16,17 @@ use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, any, get, post};
 use fakedoor_core::{
-    AppliedFault, BasicCredentials, BearerToken, Body, Browser, Form, FormBody, Guid, Operation,
-    Reply, Request, SessionToken,
+    AppliedFault, BaseUrl, BasicCredentials, BearerToken, Body, Browser, Form, FormBody, Guid,
+    Operation, Reply, Request, SessionToken,
 };
 use percent_encoding::percent_decode_str;
-use tokio::time::sleep;
 
 use crate::body::BodyError;
 use crate::connection::{ClientAddress, DropConnection};
 use crate::page;
 use crate::server::{App, FORM_MEDIA_TYPE, has_media_type, real_time, received_body};
 
-const CLIENT_REQUEST_ID: HeaderName = HeaderName::from_static("client-request-id");
+pub(crate) const CLIENT_REQUEST_ID: HeaderName = HeaderName::from_static("client-request-id");
 /// The name of the session cookie up to the ID of its tenant.
 const SESSION_COOKIE: &str = "__Host-fakedoor-";
 const JSON: &str = "application/json; charset=utf-8";
@@ -35,7 +34,7 @@ const HTML: &str = "text/html; charset=utf-8";
 const SERVER_NAME: &str = concat!(env!("CARGO_PKG_VERSION"), " - fakedoor");
 
 /// The endpoints that Entra ID has and the emulator does not.
-const UNMODELLED_PATHS: [&str; 18] = [
+const UNMODELLED_PATHS: [&str; 12] = [
     "/{tenant}/oauth2/v2.0/devicecode",
     "/{tenant}/v2.0/adminconsent",
     "/{tenant}/adminconsent",
@@ -48,12 +47,6 @@ const UNMODELLED_PATHS: [&str; 18] = [
     "/{tenant}/saml2/{*rest}",
     "/{tenant}/kerberos",
     "/{tenant}/users/{id}/getMemberObjects",
-    "/v1.0",
-    "/v1.0/",
-    "/v1.0/{*rest}",
-    "/beta",
-    "/beta/",
-    "/beta/{*rest}",
 ];
 
 /// The groups of endpoints, which differ in their response headers.
@@ -122,40 +115,46 @@ pub(crate) fn router() -> Router<Arc<App>> {
 
 /// Answers a request to an endpoint of a tenant, after the wait that an
 /// injected fault asks for.
-///
-/// The wait and the answer run in a task of their own. A client that gives up
-/// then still leaves an entry in the request log, which shows where the count
-/// of the fault went. The task ends with the server.
-///
-/// There are as many places for such tasks as for connections. Without a free
-/// place, the wait ends when the client leaves.
 async fn answer(app: Arc<App>, parts: Parts, operation: Operation, endpoint: Endpoint) -> Response {
     let fault = with_request(&parts, None, |request| {
         app.emulator.take_fault(request, &operation)
     });
     let delay = fault.as_ref().and_then(AppliedFault::delay);
-    let waiting = Arc::clone(&app);
-    let finish = move || {
+    let finishing = Arc::clone(&app);
+    let finish = async move {
         let reply = with_request(&parts, fault.as_ref(), |request| {
-            app.emulator.answer(request, &operation)
+            finishing.emulator.answer(request, &operation)
         });
-        respond(&app, reply, endpoint)
+        respond(&finishing, reply, endpoint)
     };
     let Some(delay) = delay else {
-        return finish();
+        return finish.await;
     };
-    let place = Arc::clone(&waiting.lasting_delays).try_acquire_owned();
+    let waiting = Arc::clone(&app);
     let delayed = async move {
-        tokio::select! {
-            () = sleep(delay) => finish(),
-            () = waiting.stopped() => DropConnection.into_response(),
+        if waiting.wait(delay).await {
+            finish.await
+        } else {
+            DropConnection.into_response()
         }
     };
-    let Ok(place) = place else {
-        return delayed.await;
+    to_the_end(&app, delayed).await
+}
+
+/// Runs `work` in a task of its own. A client that gives up then still leaves an
+/// entry in the request log, which shows where the count of a fault went.
+///
+/// There are as many places for such tasks as for connections. Without a free
+/// place, the work ends when the client leaves.
+pub(crate) async fn to_the_end(
+    app: &App,
+    work: impl Future<Output = Response> + Send + 'static,
+) -> Response {
+    let Ok(place) = Arc::clone(&app.lasting_requests).try_acquire_owned() else {
+        return work.await;
     };
     let lasting = async move {
-        let answer = delayed.await;
+        let answer = work.await;
         drop(place);
         answer
     };
@@ -232,10 +231,7 @@ fn refuse_method(
 
 async fn user_info(State(app): State<Arc<App>>, request: HttpRequest) -> Response {
     let (parts, _) = request.into_parts();
-    let token = authorization(&parts.headers, "bearer")
-        .map_or_else(BearerToken::default, |token| {
-            BearerToken::new(token.to_owned())
-        });
+    let token = bearer_token(&parts.headers);
     let operation = Operation::UserInfo { token };
     let mut response = answer(app, parts, operation, Endpoint::Other).await;
     if response.status() == StatusCode::UNAUTHORIZED {
@@ -378,6 +374,12 @@ fn authorization<'a>(headers: &'a HeaderMap, scheme: &str) -> Option<&'a str> {
         .then(|| str::from_utf8(text).unwrap_or_default().trim())
 }
 
+pub(crate) fn bearer_token(headers: &HeaderMap) -> BearerToken {
+    authorization(headers, "bearer").map_or_else(BearerToken::default, |token| {
+        BearerToken::new(token.to_owned())
+    })
+}
+
 /// Hands the parts of an HTTP request that the core reads to `run`.
 fn with_request<T>(
     parts: &Parts,
@@ -494,12 +496,7 @@ fn respond(app: &App, reply: Reply, endpoint: Endpoint) -> Response {
         headers.insert(X_FRAME_OPTIONS, HeaderValue::from_static("DENY"));
     }
     add_common_headers(headers);
-    if !is_localhost(app.emulator.base_url().host()) {
-        headers.insert(
-            STRICT_TRANSPORT_SECURITY,
-            HeaderValue::from_static("max-age=31536000; includeSubDomains"),
-        );
-    }
+    add_strict_transport(app, headers, "max-age=31536000; includeSubDomains");
     add_guid(
         headers,
         HeaderName::from_static("x-ms-request-id"),
@@ -551,11 +548,18 @@ fn respond(app: &App, reply: Reply, endpoint: Endpoint) -> Response {
     response
 }
 
-/// Whether every port of `host` belongs to the computer of the browser. A
-/// browser that keeps to HTTPS on such a name also does so for an application
-/// that listens there without it.
-fn is_localhost(host: &str) -> bool {
-    host == "localhost" || host.ends_with(".localhost")
+/// Adds `Strict-Transport-Security`, unless one of the public names of the
+/// emulator is localhost.
+///
+/// Every port of such a name belongs to the computer of the browser. A browser
+/// that keeps to HTTPS there also does so for an application that listens
+/// without it, and the emulator can answer each request under both names.
+pub(crate) fn add_strict_transport(app: &App, headers: &mut HeaderMap, value: &'static str) {
+    let hosts = [app.emulator.base_url(), app.emulator.graph_url()].map(BaseUrl::host);
+    let is_localhost = |host: &str| host == "localhost" || host.ends_with(".localhost");
+    if !hosts.into_iter().any(is_localhost) {
+        headers.insert(STRICT_TRANSPORT_SECURITY, HeaderValue::from_static(value));
+    }
 }
 
 fn add_common_headers(headers: &mut HeaderMap) {

@@ -46,12 +46,15 @@ pub enum Certificates {
 pub struct Config {
     pub(crate) address: SocketAddr,
     pub(crate) base_url: Option<BaseUrl>,
+    pub(crate) graph_base_url: Option<BaseUrl>,
     pub(crate) certificates: Certificates,
     pub(crate) seed: Option<Vec<u8>>,
     pub(crate) outbound_ca_file: Option<PathBuf>,
     pub(crate) limits: Limits,
     pub(crate) protocol_body_bytes: usize,
     pub(crate) control_body_bytes: usize,
+    pub(crate) graph_body_bytes: usize,
+    pub(crate) graph_answer_bytes: usize,
     pub(crate) connections: NonZeroUsize,
     pub(crate) idle_timeout: Duration,
     pub(crate) body_timeout: Duration,
@@ -62,12 +65,15 @@ impl Default for Config {
         Self {
             address: Self::DEFAULT_ADDRESS,
             base_url: None,
+            graph_base_url: None,
             certificates: Certificates::Generated { ca_file: None },
             seed: None,
             outbound_ca_file: None,
             limits: Limits::default(),
             protocol_body_bytes: Self::DEFAULT_PROTOCOL_BODY_BYTES,
             control_body_bytes: Self::DEFAULT_CONTROL_BODY_BYTES,
+            graph_body_bytes: Self::DEFAULT_GRAPH_BODY_BYTES,
+            graph_answer_bytes: Self::DEFAULT_GRAPH_ANSWER_BYTES,
             connections: Self::DEFAULT_CONNECTIONS,
             idle_timeout: Duration::from_secs(60),
             body_timeout: Duration::from_secs(30),
@@ -82,6 +88,10 @@ impl Config {
     pub const DEFAULT_PROTOCOL_BODY_BYTES: usize = 64 * 1024;
     /// The default of [`Config::with_control_body_bytes`].
     pub const DEFAULT_CONTROL_BODY_BYTES: usize = 4 * 1024 * 1024;
+    /// The default of [`Config::with_graph_body_bytes`].
+    pub const DEFAULT_GRAPH_BODY_BYTES: usize = 1024 * 1024;
+    /// The default of [`Config::with_graph_answer_bytes`].
+    pub const DEFAULT_GRAPH_ANSWER_BYTES: usize = 256 * 1024 * 1024;
     /// The default of [`Config::with_connections`].
     pub const DEFAULT_CONNECTIONS: NonZeroUsize = NonZeroUsize::MIN.saturating_add(1023);
 
@@ -97,6 +107,15 @@ impl Config {
     #[must_use]
     pub fn with_base_url(mut self, base_url: BaseUrl) -> Self {
         self.base_url = Some(base_url);
+        self
+    }
+
+    /// Sets the public address of Microsoft Graph, which is that of the emulator
+    /// by default. The server listens on no other address for it, and a supplied
+    /// certificate has to name its host.
+    #[must_use]
+    pub fn with_graph_base_url(mut self, base_url: BaseUrl) -> Self {
+        self.graph_base_url = Some(base_url);
         self
     }
 
@@ -136,6 +155,22 @@ impl Config {
     #[must_use]
     pub const fn with_protocol_body_bytes(mut self, bytes: usize) -> Self {
         self.protocol_body_bytes = bytes;
+        self
+    }
+
+    /// Sets the largest request body of Microsoft Graph in bytes, 1 MiB by
+    /// default.
+    #[must_use]
+    pub const fn with_graph_body_bytes(mut self, bytes: usize) -> Self {
+        self.graph_body_bytes = bytes;
+        self
+    }
+
+    /// Limits the memory for all answers of Microsoft Graph above 64 KiB that
+    /// are not sent yet. An answer that finds none becomes an error.
+    #[must_use]
+    pub const fn with_graph_answer_bytes(mut self, bytes: usize) -> Self {
+        self.graph_answer_bytes = bytes;
         self
     }
 
@@ -182,11 +217,14 @@ impl fmt::Debug for Config {
             .debug_struct("Config")
             .field("address", &self.address)
             .field("base_url", &self.base_url)
+            .field("graph_base_url", &self.graph_base_url)
             .field("certificates", &self.certificates)
             .field("outbound_ca_file", &self.outbound_ca_file)
             .field("limits", &self.limits)
             .field("protocol_body_bytes", &self.protocol_body_bytes)
             .field("control_body_bytes", &self.control_body_bytes)
+            .field("graph_body_bytes", &self.graph_body_bytes)
+            .field("graph_answer_bytes", &self.graph_answer_bytes)
             .field("connections", &self.connections)
             .field("idle_timeout", &self.idle_timeout)
             .field("body_timeout", &self.body_timeout)

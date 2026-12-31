@@ -1,6 +1,6 @@
 //! The groups of a tenant and their members.
 
-use std::collections::BTreeSet;
+mod properties;
 
 use serde::{Deserialize, Serialize};
 
@@ -38,15 +38,12 @@ pub(crate) struct MemberSpec {
 
 /// A security group.
 #[derive(Clone, Debug)]
-pub(crate) struct Group {
+pub struct Group {
     pub(crate) id: ObjectId,
     pub(crate) display_name: String,
     description: Option<String>,
     mail_nickname: Option<String>,
     mail_enabled: bool,
-    /// The object IDs of users and groups, also of deleted ones, which come
-    /// back with their memberships.
-    pub(crate) members: BTreeSet<ObjectId>,
     pub(crate) lifetime: Lifetime,
 }
 
@@ -107,7 +104,6 @@ impl Group {
             description: None,
             mail_nickname: None,
             mail_enabled: false,
-            members: BTreeSet::new(),
             lifetime: Lifetime::new(now),
         };
         group.apply(spec)?;
@@ -137,7 +133,7 @@ impl Group {
             display_name: &self.display_name,
             description: self.description.as_deref(),
             mail_nickname: self.mail_nickname.as_deref(),
-            security_enabled: self.lifetime.deleted.is_none(),
+            security_enabled: self.is_security_enabled(),
             mail_enabled: self.mail_enabled,
             owners,
             lifetime: self.lifetime,

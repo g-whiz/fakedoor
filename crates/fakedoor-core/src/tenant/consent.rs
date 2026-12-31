@@ -6,6 +6,7 @@ use super::{Tenant, no_principal};
 use crate::control::{ControlError, List};
 use crate::error::Failure;
 use crate::form::words;
+use crate::graph_permission::ConsentBy;
 use crate::id::{ClientId, ObjectId};
 use crate::model::Application;
 use crate::permission::{
@@ -75,6 +76,15 @@ impl Tenant {
         }
         let resource = self.resource_of_principal(parties.resource)?;
         let scopes: Vec<_> = words(&spec.scope).collect();
+        let without_id = scopes.iter().find(|value| {
+            self.is_graph(resource) && self.graph_permissions.has_scope_without_id(value)
+        });
+        if let Some(value) = without_id {
+            return Err(ControlError::invalid(
+                "scope",
+                format!("{value} cannot be granted, because its GUID is not known"),
+            ));
+        }
         if scopes.is_empty()
             || scopes
                 .iter()
@@ -193,6 +203,13 @@ impl Tenant {
         let mut scopes = self.granted_scopes(actors, resource.app_id);
         scopes.retain(|scope| !(self.is_graph(resource) && *scope == "offline_access"));
         scopes
+    }
+
+    /// Whether only an administrator can consent to `scope` of `resource`.
+    pub(crate) fn needs_admin(&self, resource: ClientId, scope: &str) -> bool {
+        self.registration(resource)
+            .and_then(|application| application.permission_scope(scope))
+            .is_some_and(|scope| scope.consent_by == ConsentBy::Admin)
     }
 
     /// Records that the user of `actors` lets the client use the scopes.

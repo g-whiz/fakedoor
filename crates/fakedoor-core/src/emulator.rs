@@ -5,7 +5,7 @@ mod objects;
 mod provisioning;
 mod signing;
 
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fmt;
 use std::num::NonZeroUsize;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, RwLock};
@@ -16,6 +16,7 @@ use crate::control::{ControlBody, ControlError, ControlErrorCode, List, Object, 
 use crate::entropy::{Entropy, Generator};
 use crate::error::{Aadsts, Failure, Ids};
 use crate::fault::{AppliedFault, FaultSpec, Traits};
+use crate::graph_permission::GraphPermissions;
 use crate::id::{Guid, TenantId};
 use crate::keys::KeyRing;
 use crate::log::{Entry, Parameters};
@@ -193,7 +194,10 @@ impl Directory {
 /// ```
 pub struct Emulator {
     base_url: BaseUrl,
+    graph_url: BaseUrl,
     limits: Limits,
+    graph_permissions: GraphPermissions,
+    graph_paths: HashSet<String>,
     keys: KeyRing,
     directory: RwLock<Directory>,
     generator: Mutex<Generator>,
@@ -204,6 +208,7 @@ impl fmt::Debug for Emulator {
         formatter
             .debug_struct("Emulator")
             .field("base_url", &self.base_url)
+            .field("graph_url", &self.graph_url)
             .field("limits", &self.limits)
             .finish_non_exhaustive()
     }
@@ -215,7 +220,7 @@ impl fmt::Debug for Emulator {
 /// them is valid. A tenant has
 /// no faults while it compares them with a request, so a panic there loses
 /// them.
-fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
     mutex.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -253,12 +258,39 @@ impl Emulator {
     #[must_use]
     pub fn new(base_url: BaseUrl, limits: Limits, entropy: &Entropy) -> Self {
         Self {
+            graph_url: base_url.clone(),
             base_url,
             limits,
+            graph_permissions: GraphPermissions::default(),
+            graph_paths: HashSet::new(),
             keys: KeyRing::load(),
             directory: RwLock::default(),
             generator: Mutex::new(Generator::from_entropy(entropy)),
         }
+    }
+
+    /// Sets the public address of Microsoft Graph, which is that of the emulator
+    /// by default.
+    #[must_use]
+    pub fn with_graph_url(mut self, url: BaseUrl) -> Self {
+        self.graph_url = url;
+        self
+    }
+
+    /// Sets the permissions of Microsoft Graph that tenants know. Without them, a
+    /// tenant knows none, so nothing can be granted for Microsoft Graph.
+    #[must_use]
+    pub fn with_graph_permissions(mut self, permissions: GraphPermissions) -> Self {
+        self.graph_permissions = permissions;
+        self
+    }
+
+    /// Sets the path templates of Microsoft Graph that a fault can name. Without
+    /// them, no fault can name a path.
+    #[must_use]
+    pub fn with_graph_paths(mut self, paths: impl IntoIterator<Item = String>) -> Self {
+        self.graph_paths = paths.into_iter().collect();
+        self
     }
 
     /// The public address of the emulator.
@@ -267,12 +299,24 @@ impl Emulator {
         &self.base_url
     }
 
+    /// The public address of Microsoft Graph.
+    #[must_use]
+    pub const fn graph_url(&self) -> &BaseUrl {
+        &self.graph_url
+    }
+
     pub(crate) const fn keys(&self) -> &KeyRing {
         &self.keys
     }
 
+    /// Draws an identifier for a request that names no tenant.
+    pub(crate) fn draw_guid(&self) -> Guid {
+        let mut generator = lock(&self.generator);
+        generator.guid()
+    }
+
     /// Finds a tenant by its GUID or by one of its domains.
-    fn find_tenant(&self, segment: &str) -> Option<Arc<Mutex<Tenant>>> {
+    pub(crate) fn find_tenant(&self, segment: &str) -> Option<Arc<Mutex<Tenant>>> {
         let directory = self
             .directory
             .read()
@@ -482,7 +526,13 @@ impl Emulator {
         entropy: &Entropy,
         now: UnixTime,
     ) -> Result<ControlBody, ControlError> {
-        let tenant = Tenant::from_spec(spec, entropy, self.limits, now)?;
+        let tenant = Tenant::from_spec(
+            spec,
+            entropy,
+            self.limits,
+            self.graph_permissions.clone(),
+            now,
+        )?;
         let body = ControlBody::new(&tenant.created_view(&self.base_url.to_string()));
         let id = tenant.id;
         let domains = tenant.settings.domains.clone();
@@ -646,7 +696,9 @@ impl Emulator {
     pub fn create_fault(&self, tenant: &str, json: &[u8]) -> Result<ControlBody, ControlError> {
         let spec: FaultSpec = parse(json)?;
         self.with_tenant(tenant, |tenant| {
-            Ok(ControlBody::new(tenant.create_fault(spec)?))
+            Ok(ControlBody::new(
+                tenant.create_fault(spec, &self.graph_paths)?,
+            ))
         })
     }
 

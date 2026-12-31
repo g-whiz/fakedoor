@@ -5,6 +5,7 @@ pub(crate) mod change_log;
 mod consent;
 mod deletion;
 pub(crate) mod directory;
+mod graph;
 mod history;
 pub(crate) mod memberships;
 mod owners;
@@ -13,6 +14,7 @@ mod provisioning;
 mod roles;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet, VecDeque};
+use std::sync::Arc;
 
 use aws_lc_rs::digest;
 use base64::Engine;
@@ -29,6 +31,7 @@ use crate::emulator::Limits;
 use crate::entropy::{Entropy, Generator};
 use crate::error::Aadsts;
 use crate::fault::{AppliedFault, Fault, FaultSpec, Faults, Traits};
+use crate::graph_permission::GraphPermissions;
 use crate::group::{Group, GroupSpec, GroupView};
 use crate::id::{ClientId, Guid, ObjectId, RoleId, TenantId};
 use crate::keys::ActiveKey;
@@ -61,8 +64,9 @@ const MOST_DOMAINS: usize = 1000;
 /// The names in the place of a tenant in a path that never name one.
 pub(crate) const RESERVED_SEGMENTS: [&str; 3] = ["common", "organizations", "consumers"];
 
-/// The first segments of the paths of Microsoft Graph.
-const GRAPH_SEGMENTS: [&str; 2] = ["v1.0", "beta"];
+/// The first segments of the paths of Microsoft Graph, which no tenant can have
+/// as its domain.
+pub const GRAPH_VERSIONS: [&str; 3] = ["v1.0", "beta", "v2"];
 
 const MOST_RETURNED_CLAIMS: usize = 100;
 
@@ -147,7 +151,7 @@ impl Settings {
             }
             if Guid::parse(&domain).is_some()
                 || RESERVED_SEGMENTS.contains(&&*domain)
-                || GRAPH_SEGMENTS.contains(&&*domain)
+                || GRAPH_VERSIONS.contains(&&*domain)
             {
                 return Err(ControlError::invalid(
                     field,
@@ -215,13 +219,18 @@ pub(crate) struct Tenant {
     offset_seconds: u64,
     pub(crate) active_key: ActiveKey,
     pub(crate) generator: Generator,
-    users: BTreeMap<ObjectId, User>,
+    /// A shared pointer lets a reader keep the users after it gives the lock
+    /// back, and so do those of the groups.
+    users: BTreeMap<ObjectId, Arc<User>>,
     /// The object ID of the user with each user principal name, in lowercase.
     /// It leaves deleted users out.
     user_names: BTreeMap<String, ObjectId>,
-    deleted_users: BTreeMap<ObjectId, User>,
-    groups: BTreeMap<ObjectId, Group>,
-    deleted_groups: BTreeMap<ObjectId, Group>,
+    deleted_users: BTreeMap<ObjectId, Arc<User>>,
+    groups: BTreeMap<ObjectId, Arc<Group>>,
+    deleted_groups: BTreeMap<ObjectId, Arc<Group>>,
+    /// The users and groups in each group, also the deleted ones and those of
+    /// deleted groups, which come back with their memberships.
+    members_of: HashMap<ObjectId, BTreeSet<ObjectId>>,
     /// The groups of which each user or group is a direct member, also the
     /// deleted ones.
     groups_of: HashMap<ObjectId, BTreeSet<ObjectId>>,
@@ -234,6 +243,7 @@ pub(crate) struct Tenant {
     /// deleted ones.
     application_ids: HashMap<ObjectId, ClientId>,
     graph: Application,
+    pub(crate) graph_permissions: GraphPermissions,
     service_principals: BTreeMap<ClientId, ServicePrincipal>,
     /// The deleted service principals, of which an application can have
     /// several.
@@ -273,6 +283,7 @@ impl Tenant {
         spec: TenantSpec,
         entropy: &Entropy,
         limits: Limits,
+        graph_permissions: GraphPermissions,
         real: UnixTime,
     ) -> Result<Self, ControlError> {
         let settings = Settings::new(spec.domains, spec.v1_issuer)?
@@ -282,7 +293,12 @@ impl Tenant {
         let history = History::new(fresh.guid());
         let mut generator = spec.seed.map_or(fresh, Generator::from_seed);
         let id = TenantId(spec.id.unwrap_or_else(|| generator.guid()));
-        let graph = Application::graph(MICROSOFT_GRAPH, ObjectId(generator.guid()), real);
+        let graph = Application::graph(
+            MICROSOFT_GRAPH,
+            ObjectId(generator.guid()),
+            &graph_permissions,
+            real,
+        );
         let subject_secret = generator.text::<32>();
         let identifier_uris = graph
             .identifier_uris
@@ -300,6 +316,7 @@ impl Tenant {
             deleted_users: BTreeMap::new(),
             groups: BTreeMap::new(),
             deleted_groups: BTreeMap::new(),
+            members_of: HashMap::new(),
             groups_of: HashMap::new(),
             membership_count: 0,
             owners: Owners::default(),
@@ -307,6 +324,7 @@ impl Tenant {
             deleted_applications: BTreeMap::new(),
             application_ids: HashMap::new(),
             graph,
+            graph_permissions,
             service_principals: BTreeMap::new(),
             deleted_principals: BTreeMap::new(),
             assignments: BTreeMap::new(),
@@ -503,6 +521,9 @@ impl Tenant {
                 tenant: self.id,
             },
         )?;
+        if !principal.account_enabled {
+            return Err(Aadsts::ClientDisabled);
+        }
         Ok((application, principal))
     }
 
@@ -585,16 +606,20 @@ impl Tenant {
         ))
     }
 
-    /// The API that [`Tenant::resource`] finds, or the error for an unknown one.
+    /// The API that [`Tenant::resource`] finds, or the error for one that is
+    /// unknown or disabled.
     pub(crate) fn known_resource(
         &self,
         identifier: &str,
     ) -> Result<(&Application, &ServicePrincipal), Aadsts> {
-        self.resource(identifier)
+        let found = self
+            .resource(identifier)
             .ok_or_else(|| Aadsts::ResourceNotFound {
                 name: identifier.to_owned(),
                 tenant: self.id,
-            })
+            })?;
+        found.1.check_enabled(identifier)?;
+        Ok(found)
     }
 
     /// The client ID that a name of a resource stands for. A GUID stands for
@@ -606,8 +631,12 @@ impl Tenant {
         }
     }
 
-    pub(crate) fn create_fault(&mut self, spec: FaultSpec) -> Result<&Fault, ControlError> {
-        self.faults.add(spec, &mut self.generator)
+    pub(crate) fn create_fault(
+        &mut self,
+        spec: FaultSpec,
+        graph_paths: &HashSet<String>,
+    ) -> Result<&Fault, ControlError> {
+        self.faults.add(spec, &mut self.generator, graph_paths)
     }
 
     pub(crate) fn take_fault(
@@ -773,6 +802,7 @@ impl Tenant {
         let id = self.object_id(spec.id);
         let mut application = Application::from_spec(app_id, id, spec, &mut self.generator, now)?;
         auto_approve_user.apply_to_option(&mut application.auto_approve_user);
+        self.refuse_unknown_graph_access(&application)?;
         self.refuse_taken_client_id(app_id)?;
         self.refuse_taken_identifier_uris(&application)?;
         let owners = self.changed_owners(id, owners, 0)?;
@@ -809,6 +839,7 @@ impl Tenant {
         let owners = spec.take_owners();
         let mut updated = current.updated(spec, &mut self.generator, now)?;
         auto_approve_user.apply_to_option(&mut updated.auto_approve_user);
+        self.refuse_unknown_graph_access(&updated)?;
         let form = |application: &Application| {
             json_value(&application.view(&Secrets::New(Vec::new()), Vec::new()))
         };
@@ -825,6 +856,15 @@ impl Tenant {
         let object = (ObjectType::Application, id);
         self.history.record_update(object, &changed, now);
         self.set_owners(object, owners, now);
+        Ok(())
+    }
+
+    fn refuse_unknown_graph_access(&self, application: &Application) -> Result<(), ControlError> {
+        for (index, access) in application.required_resource_access.iter().enumerate() {
+            access
+                .check(&self.graph_permissions)
+                .map_err(|error| error.within(&format!("requiredResourceAccess[{index}]")))?;
+        }
         Ok(())
     }
 
@@ -1194,6 +1234,7 @@ mod tests {
     use super::{Tenant, TenantSpec};
     use crate::emulator::Limits;
     use crate::entropy::Entropy;
+    use crate::graph_permission::GraphPermissions;
     use crate::time::UnixTime;
 
     #[test]
@@ -1203,6 +1244,7 @@ mod tests {
             TenantSpec::default(),
             &entropy,
             Limits::default(),
+            GraphPermissions::default(),
             UnixTime::EPOCH,
         )
         .expect("an empty tenant is valid");

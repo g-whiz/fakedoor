@@ -15,6 +15,7 @@ import requests
 from certificate import Certificate
 
 LOGIN_HOST = "login.microsoftonline.com"
+GRAPH_HOST = "graph.microsoft.com"
 CLIENT = "11111111-2222-3333-4444-555555555555"
 API = "66666666-7777-8888-9999-aaaaaaaaaaaa"
 GRAPH = "00000003-0000-0000-c000-000000000000"
@@ -25,14 +26,15 @@ START_SECONDS = 20
 
 
 def refuse_the_real_service(mode):
-    """Fails unless no request for the login host can leave this computer."""
-    try:
-        found = {entry[4][0] for entry in socket.getaddrinfo(LOGIN_HOST, 443)}
-    except socket.gaierror:
-        found = set()
+    """Fails unless no request for the login host or for Microsoft Graph can leave this computer."""
     expected = {"a": set(), "b": {os.environ.get("FAKEDOOR_ADDRESS", "127.0.0.1")}}[mode]
-    if found != expected:
-        raise RuntimeError(f"{LOGIN_HOST} resolves to {sorted(found)}, and mode {mode} needs {sorted(expected)}")
+    for host in (LOGIN_HOST, GRAPH_HOST):
+        try:
+            found = {entry[4][0] for entry in socket.getaddrinfo(host, 443)}
+        except socket.gaierror:
+            found = set()
+        if found != expected:
+            raise RuntimeError(f"{host} resolves to {sorted(found)}, and mode {mode} needs {sorted(expected)}")
 
 
 class Emulator:
@@ -49,7 +51,8 @@ class Emulator:
             self.ca_file = os.environ["FAKEDOOR_CA_FILE"]
             return
         self.ca_file = directory / "ca.pem"
-        address = {"a": ["--bind", "127.0.0.1:0"], "b": ["--bind", "127.0.0.1:443", "--base-url", f"https://{LOGIN_HOST}"]}
+        hosts = ["--base-url", f"https://{LOGIN_HOST}", "--graph-base-url", f"https://{GRAPH_HOST}"]
+        address = {"a": ["--bind", "127.0.0.1:0"], "b": ["--bind", "127.0.0.1:443", *hosts]}
         self.process = subprocess.Popen(
             [os.environ["FAKEDOOR_BINARY"], *address[mode], "--ca-file", self.ca_file],
             stdout=subprocess.PIPE,

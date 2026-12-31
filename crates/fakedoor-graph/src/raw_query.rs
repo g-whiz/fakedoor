@@ -3,6 +3,7 @@
 use std::fmt;
 
 use fakedoor_core::{decode_form_text, is_loggable_parameter};
+use percent_encoding::{AsciiSet, CONTROLS, PercentEncode, utf8_percent_encode};
 
 const OPTIONS: [&str; 13] = [
     "$apply",
@@ -134,6 +135,10 @@ impl RawQuery {
         })
     }
 
+    pub(crate) fn has_search(&self) -> bool {
+        self.recognized_names().any(|name| name == "$search")
+    }
+
     /// The names of the query options that the emulator knows, including those
     /// that it answers with an error.
     pub fn recognized_names(&self) -> impl Iterator<Item = &str> {
@@ -177,12 +182,15 @@ impl RawQuery {
 
     /// The query string of the link to the next page, which has the original
     /// options and the `token` of [`Page::next_token`](crate::Page::next_token).
+    ///
+    /// The item of a batch can have characters in its query that an address
+    /// cannot, so they are encoded.
     #[must_use]
     pub fn next_page(&self, token: &str) -> String {
         let mut query = String::new();
         for parameter in &self.parameters {
             if !matches!(parameter.name, Name::Option("$skiptoken")) {
-                query.push_str(&parameter.encoded);
+                query.extend(encoded(&parameter.encoded));
                 query.push('&');
             }
         }
@@ -219,6 +227,28 @@ impl Parameter {
             value: decode_form_text(value.as_bytes()),
         }
     }
+}
+
+/// The characters that neither a path nor a query can have. A `%` starts an
+/// escape and stays.
+const INVALID_IN_ADDRESS: &AsciiSet = &CONTROLS
+    .add(b' ')
+    .add(b'"')
+    .add(b'#')
+    .add(b'<')
+    .add(b'>')
+    .add(b'[')
+    .add(b'\\')
+    .add(b']')
+    .add(b'^')
+    .add(b'`')
+    .add(b'{')
+    .add(b'|')
+    .add(b'}');
+
+/// Encodes what an address cannot have in `text`, which is a path or a query.
+pub(crate) fn encoded(text: &str) -> PercentEncode<'_> {
+    utf8_percent_encode(text, INVALID_IN_ADDRESS)
 }
 
 /// Whether `name` is an option without its dollar sign.

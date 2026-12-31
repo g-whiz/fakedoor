@@ -12,6 +12,7 @@ publish.workspace = true
 aws-lc-rs.workspace = true
 axum.workspace = true
 fakedoor-core.workspace = true
+fakedoor-graph.workspace = true
 http-body-util.workspace = true
 hyper = { workspace = true, features = ["client", "server"] }
 hyper-util = { workspace = true, features = ["service"] }

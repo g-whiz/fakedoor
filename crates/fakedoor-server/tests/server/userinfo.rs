@@ -2,6 +2,7 @@ use hyper::{Method, StatusCode};
 use serde_json::{Value, json};
 
 use crate::code::{ADA, claims, seed_with_public_client, tokens};
+use crate::mint::mint;
 use crate::support::{Answer, CLIENT, TENANT, TestServer};
 use crate::token::grant;
 
@@ -103,6 +104,38 @@ async fn token_that_is_not_a_valid_one_for_microsoft_graph_is_refused() {
         .change(Method::POST, "/clock/advance", &json!({"seconds": 1901}))
         .await;
     assert_unauthorized(&ask(&server, Method::GET, &valid).await);
+}
+
+#[tokio::test]
+async fn token_without_an_object_id_finds_its_user_by_the_subject() {
+    let server = TestServer::seeded(&seed_with_public_client()).await;
+    let token = tokens(&server, &GRAPH_SCOPES, &[]).await;
+    let subject = claims(&token, "access_token")["sub"].clone();
+    let claims = json!({"scp": "openid", "oid": null, "sub": subject});
+    let changes = json!({"resource": "https://graph.microsoft.com", "claims": claims});
+    let minted = mint(&server.client, changes).await;
+    let fault = json!({"match": {"userId": ADA}, "outcome": {"status": 503}});
+    server.client.change(Method::POST, "/faults", &fault).await;
+    for expected in [StatusCode::SERVICE_UNAVAILABLE, StatusCode::OK] {
+        assert_eq!(ask(&server, Method::GET, &minted).await.status, expected);
+    }
+}
+
+#[tokio::test]
+async fn token_of_a_client_without_a_service_principal_is_refused() {
+    let server = TestServer::seeded(&seed_with_public_client()).await;
+    let token = tokens(&server, &GRAPH_SCOPES, &[])
+        .await
+        .text_field("access_token");
+    server
+        .client
+        .change(
+            Method::DELETE,
+            &format!("/applications/{CLIENT}"),
+            &Value::Null,
+        )
+        .await;
+    assert_unauthorized(&ask(&server, Method::GET, &token).await);
 }
 
 #[tokio::test]

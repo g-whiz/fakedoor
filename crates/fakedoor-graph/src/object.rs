@@ -2,6 +2,7 @@
 
 use std::borrow::Cow;
 use std::cell::OnceCell;
+use std::sync::Arc;
 
 use fakedoor_core::{Guid, UnixTime};
 
@@ -43,6 +44,16 @@ pub trait Object {
 }
 
 impl<T: Object + ?Sized> Object for &T {
+    fn id(&self) -> Cow<'_, str> {
+        (**self).id()
+    }
+
+    fn value(&self, path: &str) -> Value<'_> {
+        (**self).value(path)
+    }
+}
+
+impl<T: Object + ?Sized> Object for Arc<T> {
     fn id(&self) -> Cow<'_, str> {
         (**self).id()
     }

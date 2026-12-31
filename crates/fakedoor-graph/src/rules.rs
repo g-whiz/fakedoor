@@ -424,7 +424,7 @@ pub(crate) fn held(resource: &dyn ResourceType, path: &str) -> Result<Held, Grap
 pub(crate) fn visible(resource: &dyn ResourceType, path: &str) -> Result<Held, GraphError> {
     let property = held(resource, path)?;
     if is_hidden(resource, path) {
-        return Err(GraphError::hidden_property());
+        return Err(GraphError::request_denied());
     }
     Ok(property)
 }

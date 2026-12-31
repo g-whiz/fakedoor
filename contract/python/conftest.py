@@ -32,7 +32,7 @@ def pytest_runtest_call(item):
 @pytest.fixture(scope="session")
 def emulator(tmp_path_factory):
     started = Emulator(os.environ["CONTRACT_MODE"], tmp_path_factory.mktemp("emulator"))
-    os.environ["REQUESTS_CA_BUNDLE"] = str(started.ca_file)
+    os.environ["REQUESTS_CA_BUNDLE"] = os.environ["SSL_CERT_FILE"] = str(started.ca_file)
     yield started
     unknown = f"{started.base}/{uuid.uuid4()}/oauth2/v2.0/token"
     requests.post(unknown, data={"client_secret": "secret-for-no-tenant"}, timeout=10)
